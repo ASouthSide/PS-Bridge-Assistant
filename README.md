@@ -1,0 +1,33 @@
+# PS 桥接助手
+
+![PS 桥接助手](panel/panel-icon.png)
+
+由南城pp制作的 Windows 桌面助手与 Photoshop CEP 插件。支持多渠道生成图片、优化提示词、图层参考、选区重绘、校色对齐、透明 PNG 分层导出及预览确认置入。
+
+## 安装与使用
+
+1. 在 [Releases](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/latest) 下载 Windows x64 安装程序与 SHA256 校验文件，核对哈希。程序未进行商业代码签名。
+2. 保存 Photoshop 文档，关闭旧版助手或在重新登录 Windows 后运行安装程序。安装会为当前用户添加桌面和开始菜单快捷方式、独立 Node.js 运行时及 CEP 插件，并将 CSXS.11 和 CSXS.12 的 PlayerDebugMode 设为 1。该设置允许加载同一运行时的其他未签名扩展，请只使用可信扩展。
+3. 启动助手，可跳过教程，也可在侧边栏重新查看。重启 Photoshop，在「窗口 → 扩展功能（旧版）」打开面板，核对两端交接目录。新安装默认使用文档目录下的 PS Bridge Exchange。
+4. 在「API 设置」配置自己的供应商。在插件选择来源、提示词及出图服务，生成后先预览再确认置入。外部服务可能计费。
+
+## 兼容范围
+
+目标为 Windows x64 上提供 CEP 11 或 12 的 Photoshop 23.x 至 27.x（2022–2026），需要 Windows PowerShell 5.1 和 .NET Framework 4.8。不同版本的菜单、扩展加载和部分 JSX 命令可能有差异。未逐版本做真机验证。网页自动化依赖网站页面结构和本人登录状态。
+
+## 额度与数据
+
+「API 设置 → 额度与用量」可设置每个服务的本机月调用次数和累计总次数。0 表示不限制，统计成功调用，不拦截请求。已支持的余额查询约每五分钟更新，双端可手动刷新。平台只返回余额时不反推历史充值总额。New API 兼容查询只在指定服务或手动勾选后向服务同域请求。网络异常时保留上次结果及时间。
+
+密钥、用量、浏览器登录和面板偏好存储在本机。密钥文件按当前 Windows 用户权限保存，并未加密。交接目录包含原图、提示词、任务和日志，切勿公开或作为仓库上传。生成或优化会把所选素材发给相应服务，使用前请确认有权处理这些素材。反馈不会自动附带文件。
+
+## 构建与卸载
+
+在 Windows x64 使用 PowerShell 7 运行 `./packaging/Build.ps1`，首次构建会下载并验证 Node.js 发行包。依赖的 Playwright Core 和 Node.js 的许可分别随 vendor 和安装包 runtime 目录保留。详见 [操作指南](操作指南.md)。
+
+卸载面板时，在应用安装目录执行 `powershell.exe -NoProfile -File .\Install-CEP.ps1 -Uninstall`，再重启 Photoshop。退出桌面端后可移除应用目录和快捷方式。个人设置和交接文件保留。
+
+## 反馈
+
+[填写问卷](https://wj.qq.com/s2/29048082/ou0c/) · [邮件反馈](mailto:2170224306@qq.com) · QQ 群 894822156 · [GitHub Issues](https://github.com/ASouthSide/PS-Bridge-Assistant/issues)
+

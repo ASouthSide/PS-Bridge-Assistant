@@ -1,0 +1,2438 @@
+const node = window.cep_node;
+const disk = node.require("fs");
+const path = node.require("path");
+const buffers = node.require("buffer").Buffer;
+const formats = { binary: "binary" };
+class Entry {
+    constructor(nativePath) { this.nativePath = nativePath; }
+    get name() { return path.basename(this.nativePath); }
+    get isFile() { return disk.lstatSync(this.nativePath).isFile(); }
+    async getEntry(name) {
+        const file = path.join(this.nativePath, name);
+        if (!disk.existsSync(file)) throw Error("文件不存在：" + name);
+        return new Entry(file);
+    }
+    async getEntries() { return disk.readdirSync(this.nativePath).map(name => new Entry(path.join(this.nativePath, name))); }
+    async createFile(name) { return new Entry(path.join(this.nativePath, name)); }
+    async createFolder(name) {
+        const dir = path.join(this.nativePath, name);
+        disk.mkdirSync(dir);
+        return new Entry(dir);
+    }
+    async read(options) {
+        if (!options || options.format !== formats.binary) return disk.readFileSync(this.nativePath, "utf8");
+        const data = disk.readFileSync(this.nativePath);
+        return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+    }
+    async write(data) {
+        disk.writeFileSync(this.nativePath, typeof data === "string" ? data : buffers.from(data));
+    }
+    async delete() {
+        if (disk.lstatSync(this.nativePath).isDirectory()) disk.rmdirSync(this.nativePath);
+        else disk.unlinkSync(this.nativePath);
+    }
+}
+function pick(result) {
+    const data = result && result.data;
+    const selected = Array.isArray(data) ? data[0] : data;
+    return typeof selected === "string" && selected ? new Entry(selected) : null;
+}
+const fs = {
+    async getFolder() { return pick(window.cep.fs.showOpenDialog(false, true, "选择交接目录")); },
+    async getEntryForPersistentToken(value) {
+        if (!disk.statSync(value).isDirectory()) throw Error("交接目录不存在。");
+        return new Entry(value);
+    },
+    async createPersistentToken(entry) { return entry.nativePath; },
+    async getFileForOpening({ types }) { return pick(window.cep.fs.showOpenDialog(false, false, "打开文件", "", types)); },
+    async getFileForSaving(name, { types }) { return pick(window.cep.fs.showSaveDialogEx("保存文件", "", types, name)); }
+};
+function photoshopCall(method, values) {
+    const base = decodeURIComponent(window.__adobe_cep__.getSystemPath("extension"))
+        .replace(/^file:\/+/i, "").replace(/^\/(?=[a-z]:)/i, "").replace(/\\/g, "/");
+    // Rebuild missing ExtendScript globals before dispatch. Never retry an operation
+    // after dispatch: it could already have changed the user's document.
+    return '(function(){try{' +
+        'var folder=' + JSON.stringify(base) + ';' +
+        'function load(name){var f=new File(folder+"/"+name);' +
+        'if(!f.exists)throw Error("缺少插件脚本 "+name);' +
+        'f.encoding="UTF-8";if(!f.open("r"))throw Error("无法读取 "+name);' +
+        'var src;try{src=f.read();}finally{f.close();}eval(src);}' +
+        'var g=$.global, name=' + JSON.stringify(method) + ';' +
+        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || (/^(capture|place|placeArchive)$/.test(name) && g.PSGPT.selectionRevision!==4))load("photoshop.jsx");' +
+        'if(name==="previewMatch" && typeof g.PSGPTContentOffset!=="function")load("content-align.jsx");' +
+        'return g.PSGPT[name](' + values.join(",") + ');' +
+        '}catch(e){return "ERR|"+e.message+(e.line?"（JSX "+e.line+"）":"");}}())';
+}
+function host(method, args) {
+    const values = args.map(value => JSON.stringify(value).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029"));
+    return new Promise((resolve, reject) => {
+        window.__adobe_cep__.evalScript(photoshopCall(method, values), result => {
+            if (typeof result !== "string" || !result.startsWith("OK|")) {
+                reject(Error(result && result.startsWith("ERR|") ? result.slice(4)
+                    : "Photoshop 未能执行 " + method + "，请关闭弹窗或结束当前编辑后重试。" + (result || "")));
+                return;
+            }
+            resolve(result.slice(3));
+        });
+    });
+}
+async function getContext() {
+    const [version, id, width, height] = (await host("context", [])).split("|");
+    return { version, doc: id ? { id: Number(id), width: Number(width), height: Number(height) } : null };
+}
+async function capture(job, doc, kind) {
+    if (kind === "text") return null;
+    if (!doc) throw Error("参考图或局部重绘需要打开 Photoshop 文档。");
+    const result = await host("capture", [job.nativePath, doc.id, kind]);
+    if (!result) return null;
+    const [left, top, right, bottom] = result.split(",").map(Number);
+    return { left, top, right, bottom };
+}
+function layerInfo(task, id) {
+    return [id, task.presetName || "", task.providerName || task.provider || ""];
+}
+async function place(job, task, result) {
+    const bounds = task.bounds;
+    await host("place", [job.nativePath, task.documentId || 0, task.documentWidth || 0, task.documentHeight || 0,
+        task.kind, bounds ? [bounds.left, bounds.top, bounds.right, bounds.bottom].join(",") : "",
+        result.width, result.height, ...layerInfo(task, task.id)]);
+}
+const $ = id => document.getElementById(id);
+const fields = ["prompt", "kind", "model", "size", "quality", "background"];
+const kinds = ["text", "promptImages", "imagesOnly", "layer", "layerOnly", "selection", "edit"];
+const imageSources = ["promptImages", "imagesOnly", "selection", "edit"];
+const documentSources = ["layer", "layerOnly", "selection", "edit"];
+const presetKey = "ps-gpt-presets-v1";
+const defaultCategories = ["人像", "场景", "道具", "特效", "我的"];
+const originalPresets = {
+    人像: {
+        "自然精修": "自然精修人物，保留身份、五官比例和皮肤纹理，局部均匀肤色、清理小瑕疵，保持原有光线与构图。",
+        "清理碎发": "清理遮挡五官和破坏轮廓的少量杂乱碎发，保持原有发型、发量、发际线和发丝质感。",
+        "精致妆容": "沿原有五官形状细化眼妆、睫毛、高光与唇妆，保留人物身份、肤质和原有光影。"
+    },
+    场景: {
+        "背景去杂": "清理背景里分散注意力的杂物，保持主体、原始构图、透视与光影，按周围纹理自然补全。",
+        "清空背景": "只编辑主体以外的背景。移除所有背景人物、物件、灯架、天花板、窗户、文字和场景结构，替换为干净、无物体、无图案的纯色摄影棚背景，底色取自原图背景主色。完整保留前景主体、发丝、饰品、手持道具、原始构图和主体光影，不要新增物件或改变主体。",
+        "去除路人": "去除主体身后的无关路人，保留主体和原有场景结构，合理恢复地面、墙面及遮挡区域。",
+        "去除灯架": "移除背景中穿帮的灯架、线材和柔光附件，连续补全被遮挡的材质与阴影。",
+        "人物融景": "保留人物与背景布局，细调接触阴影、局部色温和边缘反光，让人物自然融入场景。"
+    },
+    道具: {
+        "清理穿帮": "移除道具周围可见的支撑、固定胶带与线材，保留道具形状、材质、结构和原有反光。",
+        "材质增强": "细化道具材质及微小高光层次，保留原本结构、比例和颜色，避免过度锐化。"
+    },
+    特效: {
+        "景深氛围": "保持主体清晰，通过自然景深、空气透视和环境明暗增强空间层次，保留原有场景。",
+        "电影氛围": "保持构图与人物身份，细化电影感光影、空间层次和亮暗过渡，保留高光、暗部细节及肤质。",
+        "图像细化": "在保留构图和原始纹理的基础上适度增强真实细节与清晰度，避免伪纹理和过度锐化。"
+    }
+};
+// Prompt-only defaults, in the supplied category order. Keep earlier variants accessible.
+const starterPresets = {};
+for (const [category, name, prompt] of [
+    ["人像","磨皮修脸","严格保持五官，严格保持图片明暗，禁止生成皮肤油腻，使图中人物皮肤变光滑并变为影视CG质感."],
+    ["人像","飘动头发","他的长发被风吹起，向一侧飘动。头发并没有凌乱四散，而是保持着整齐的束状感。发量蓬松但结构清晰，每一缕头发都顺着风的方向延伸，展现出精致的CG渲染质感。保持原图光影不变，保持发型不变。"],
+    ["人像","飘动衣物","严格保持人物五官和姿态，保持构图，将人物的衣物裙摆和飘带修改为被微风轻轻吹动的自然飘扬状态，布料褶皱自然，保持衣物原本的颜色和材质纹理不变."],
+    ["人像","战损伤痕","将人物衣物修改为轻微的破损状态，布料边缘呈现被火焰灼烧后的焦黑和碳化质感，大量布料有撕裂，布料撕裂处自然露出下方的皮肤。在皮肤裸露处添加轻微的擦伤，在脸部几乎无伤痕。严格保持人物五官特征、发型结构和肢体动作."],
+    ["人像","人像去糊","修复此模糊人像的像素，并增强其纹理质感。重点提升皮肤毛孔、眉毛睫毛、嘴唇纹理以及头发丝的光泽与细节，让人物看起来清晰、生动且具有摄影棚级别的质感。避免塑料感或过度处理."],
+    ["人像","丰胸丰乳","将人物的胸部尺寸大幅度增大，乳沟清晰可见。严格保持衣物材质、纹理和装饰不变。"],
+    ["人像","皮肤抹油","在人物的皮肤上均匀地涂抹薄薄的一层婴儿油。"],
+    ["人像","换装JK","将人物的服装换成jk，jk的颜色样式参考人物原本的服装，严格保持人物的动作不变，保持图片的构图不变。"],
+    ["人像","自然感修容","保持原有构图、背景、光影与色彩（色相/饱和度/明度/伽马值）不变，不旋转拉伸画面。锁定五官位置与比例，保持人物动作与肤色不变。分析人种与角色，在保持原妆容前提下消除黑眼圈、眼袋、法令纹、鱼尾纹、唇纹、痘印、皱纹与面部杂发。柔和唇妆、腮红与修容。统一肤色，增加柔和补光，使皮肤水嫩细腻，光影过渡呈现影视棚拍级的高级质感。"],
+    ["人像","三维质感修容","将实拍原图转换为高精度3D写实游戏美术风格。保持姿势妆容构图，面部修正为韩式精致写实风。采用16K扫描皮肤纹理，展现逼真毛孔，肤色红润，强调高光。消除双下巴，强化清晰下颌线，减弱唇纹。移除所有独立杂发、枯燥发尾与披肩发，生成精细毛发材质。消除衣物多余褶皱。按写实路径追踪渲染重新打光，强化主光、辅助光与轮廓光，营造戏剧性阴影与电影感。"],
+    ["人像","厚涂质感修容","保持原有构图、背景、光影及各项色彩参数不变。锁定五官位置不变形。分析角色属性，添加精致手绘睫毛、眼妆、高光、修容及唇妆。消除各类面部衰老痕迹、瑕疵及多余碎发。使肤色过渡自然水润，呈现影视棚拍级光影，最终达到高级厚涂修图的精致感。"],
+    ["人像","面部特征重塑","在不改变人物原有表情、姿势、构图和服饰色彩的前提下，针对面部进行高精度重构。消除面部所有瑕疵与深重阴影，重塑清晰下颌线，柔化唇纹。赋予面部极其细腻真实的毛孔质感与自然高光，使肤色均匀一致，达到极致唯美写实的视觉效果。"],
+    ["人像","头发写实优化","将头发转化为高度写实风格，显著增强发丝精细度，增加单根发丝与自然碎发细节。发质呈现细腻、柔顺且富有弹性的真实质感，添加自然明暗交替与高光，强化体积感与层次。自然模拟发根生长走向，严格保持五官、发型结构与动作不变。"],
+    ["人像","全局去除碎发","彻底移除头部周围、头发内部、面部多余的杂乱碎发、过曝毛发与单根杂发。使头发明暗过渡柔和自然，移除打卷与枯燥发尾，使发尾收紧为一缕。移除所有散落在手臂与肩部的披发。保持画面原本色彩及明暗参数不变。"],
+    ["人像","发丝细节重绘","将整个头发区域视为一个整体，重建顺滑、统一且具有3D动态感的发丝结构。消除毛躁、断发、分叉及多余披发。在完美的三维结构之上，覆盖具有真实摄影质感的高频细节，模拟真实角蛋白纤维、自然透射光以及微小的环境光衰减，呈现高端商业摄影质感。"],
+    ["人像","胸部饱满优化","在不改动人物服饰款式、身体动作、视角及肤色的前提下，大幅增加胸部体积，呈现饱满浑圆的轮廓与清晰细节。光影过渡必须自然真实符合物理逻辑，衣服材质保持平整丝滑，紧绷感自然。肤色均匀细腻，反射轻薄的自然光泽。"],
+    ["人像","沙漏身材优化","优化模特身材比例，呈现丰满曲线与女性审美的沙漏型身材。微调腰腹臀腿线条，使腰线收紧，保持身体结构真实自然。使服装紧贴身体，展现高细节材质纹理。保持原有阴影与高光，移除不合理的布料堆积与褶皱。"],
+    ["人像","柔和马甲线","结合人物原有的体脂率，在腹部和腰部生成自然轻度的女性马甲线（11字腹肌）。肌肉线条柔和，隐藏在自然软组织之下，不过度发达或生硬。保持肤色光影及修身紧身衣物的材质质感不变。"],
+    ["人像","全身抹油光泽","保持动作、光影与材质参数不变。在全身暴露的皮肤表面均匀涂抹轻薄SPA润肤油，呈现自然丝缎般的水润光泽。减弱生硬的肌肉纹理，使皮肤光影过渡柔和细腻，避免局部油腻不均、夸张高光或塑料质感。"],
+    ["人像","丝袜质感替换","将腿部区域替换为半透明黑丝或白丝透肉质感。保留细腻的针织织物纹理，让真实肤色自然透出，避免厚重塑料或皮革反光。边缘过渡平滑，呈现高级商业摄影的柔和光影与圆柱状立体感。"],
+    ["人像","丝袜厚度调整","保持原有丝袜款式与图案不变，增加或减少材质的厚度（丹尼尔数）。增加厚度时提升材质重量感与遮盖力，减少肤色显露；减少厚度时提升轻薄透肉感。光影过渡自然，紧密贴合腿部解剖结构。"],
+    ["人像","旗袍透肉还原","精准移除旗袍高开叉处露出的白色内衬或不透明安全裤，替换为自然的裸露皮肤或半透明白丝质感。生成真实的室内暖光与周围肢体投射的遮蔽阴影，肤色过渡自然无缝，彻底消除材质断层。"],
+    ["人像","腿部光影磨皮","精准消除腿部、腰部及腹部皮肤上所有杂乱、不规则的深色阴影。对皮肤进行中性灰级别的磨皮处理，展现平滑细腻质感，肤色与周围身体高度统一。增添均匀的水光光泽，使腿部结构更加立体。"],
+    ["场景","漫展去杂","严格保持图片颜色，保持图片构图，去除图片主体人物背后大部分人物，去除图片主体人物背后黑色的灯架和柔光箱，去除图片中黑色的灯架和柔光箱，去除图片中大部分杂物。"],
+    ["场景","去除梯子","去除图片主体人物下方的梯子，保持人物自然。"],
+    ["场景","去除毯子","严格保持人物姿态和构图，去除人物下方的毯子、地垫或布料，用与周围地面一致的纹理自然填充，保持地面光影连贯。"],
+    ["场景","去除路人","严格保持主体人物和构图不变，去除背景中的其他行人和路人，用周围环境自然填充被移除区域，保持背景连贯完整。"],
+    ["场景","人物融景","保持图片角度，保持图片构图，将图中的人物光影的跟场景融合，生成自然的人物投影和反射，使人物光影与场景匹配。"],
+    ["场景","深度图","参考原图生成一张3D深度图 (depth map)。画面必须完全由黑白灰的渐变组成，不要有任何其他颜色、纹理或光影细节。距离镜头最近的物体是纯白色的，随着距离变远，物体的颜色逐渐变暗，最远的背景应当是纯黑色的，呈现出平滑的三维空间纵深感。"],
+    ["场景","语义分割图","参考原图生成一张计算机视觉语义分割图 (semantic segmentation map)。画面应当完全由没有光影、没有渐变、没有纹理的纯色色块拼接而成。请用极其鲜明且高饱和度、互不相同的纯颜色来区分不同类别的物体（例如：人物用一种亮色，武器用一种颜色，建筑用另一种纯色）。整体看起来像是一张扁平的标签色块图。"],
+    ["场景","法线贴图","参考原图生成一张关于3D法线贴图 (tangent space normal map)。画面不要呈现物体本来的颜色和光影，整体必须呈现出经典的蓝紫色调。请用青色、粉红色和明黄绿色的高光色彩来勾勒物体的边缘、衣服的褶皱和表面的凹凸起伏，以此来展现模型强烈的3D几何立体感和表面朝向。"],
+    ["场景","环境光遮蔽图","参考原图生成一张3D白膜渲染图 (white clay render)。画面中所有的物体（包括人物、衣服、道具和背景）都不要有任何色彩和纹理贴图，全部统一为干净的哑光纯白材质。请使用柔和的全局光照和细腻的环境光遮蔽阴影 (ambient occlusion shadows) 来凸显物体的体积感、边缘层次和轮廓线，整体看起来像是一个未上色的、极其精致的3D树脂素模。"],
+    ["场景","背景杂物清理","保持主模特、衣物及材质不变，不改变画面任何色彩与明度参数。彻底移除画面中主模特以外的所有摄影灯架、柔光箱、三脚架等摄影器材，移除背景中所有的杂乱物品、线缆以及路人。通过无缝背景延伸填补画面，做到完美融合。"],
+    ["场景","画质提升放大","将画面精度提升至4K或8K以上的极高清晰度。不改变原有图片的对比度、色彩及明度。智能判断并增强画面中不同物体的材质细节。人物皮肤毛孔保持细腻自然不过于密集，强化不同材质与物体边缘的清晰区分。"],
+    ["场景","伤感颓废氛围","在不改变画面主体结构与人物动作的前提下，为整个场景渲染出雨后阴云密布的光影效果。调整环境氛围，营造出带有颓废感与伤感气息的色调与阴影质感。"],
+    ["道具","道具金属","严格保持人物和构图不变，将图中人物手持或佩戴的道具材质修改为真实金属质感，表面呈现金属光泽和反射，添加细微的磨损划痕和高光，保持道具原本造型和颜色倾向，避免塑料感。"],
+    ["道具","道具转3D","严格保持物体纹理，保持角度，保持构图，将图中物体变为影视CG渲染质感，保持物体原本结构颜色。"],
+    ["道具","武器燃烧","严格保持人物和构图不变，在人物手持武器的刃部或顶端添加燃烧的火焰效果，火焰自然跳动呈橙红色，带有火星飞溅和热气扭曲效果，火光照亮武器表面和人物手部附近区域。"],
+    ["道具","溶图多图","将参考图中的道具自然地添加到主图人物的手中或身上，道具的光影与主图场景一致，透视角度匹配，道具与人物的接触部分自然衔接，保持人物姿态不变。"],
+    ["道具","FuFu玩偶","1.不能改变模特的动作，不能改变画面的构图，根据画面中人物当前的服装在画面中添加相同服饰的可爱fufu玩偶并让玩偶互相互动以增加画面的趣味性。2.请务必让Fufu玩偶呈现超写实的实体周边质感：头发和皮肤必须是细腻的微距毛绒与毛毡材质（Plush/Felt），面部五官必须是带有立体反光的精致刺绣工艺（Embroidery），身体和衣物需带有清晰的布料拼接接缝线。在逆光或侧光下，玩偶的边缘需要有细微的真实绒毛透光感。3.严格提取原图的环境光数据，在玩偶身上生成与原图完全一致的光源方向、色温、柔和接触投影和环境色反射，确保玩偶完美融入当前场景，且绝对不改变原画面的伽马值和对比度。"],
+    ["道具","去除衣物褶皱","彻底消除衣服、裤子、裙子、袖子或袜子上的所有不规则褶皱、折痕与挤压松垮感。使布料表面平整光滑、紧绷贴合。同时必须保留衣物原有的材质、颜色、图案及光泽细节，呈现出如同刚刚熨烫过的专业商业修图质感。"],
+    ["道具","衣物紧身贴合","收紧衣物多余的松弛与下垂部分，使其紧密贴合优化后的身体曲线。将内层衣物或下摆干净利落地扎入腰带中，保持织物张力自然。严禁改变服装的原始设计、颜色图案及配饰，保持缝线与材质细节完整。"],
+    ["道具","生成写实底座","在人物脚下精确沿绿色引导线生成写实影视级的底座道具。材质（金属、石材或木材）需呈现逼真纹理与厚重感。底座倾斜度与人物站立重心保持平衡自然。生成完毕后彻底擦除画面中所有的绿色引导线痕迹。"],
+    ["道具","圈定物品替换","将原图中绿色圆圈内的物品，完全替换为参考图中所指代的物品。1:1严格还原参考物的设计、材质与比例，透视调整自然。完美匹配原图的光影色彩。若含毛发需匹配原图发色。最终画面必须彻底清除所有绿色引导标记。"],
+    ["道具","二维转三维","将当前二维平面图片转化为Blender三维渲染风格素材。充分考虑映射光与能量粒子在场景中的配合，严格保持原图的基本轮廓与外貌特征。生成的素材需模拟出佳能EF35 f1.4镜头的真实景深与虚化效果。"],
+    ["特效","添加晨雾","严格保持人物清晰可见，在场景中添加轻柔的晨雾和薄雾效果，雾气在中远景逐渐浓厚，近景人物处雾气稀薄，营造仙境般的朦胧氛围，保持整体光影自然。"],
+    ["特效","火焰绿引","将绿色区域改变成燃烧的火焰特效，火焰自然跳动呈橙红色带有火星飞溅，特效发出的光也影响周围的物体和人物皮肤，保持其余区域的明暗和颜色不变。"],
+    ["特效","雷电绿引","将绿色区域改变成雷电特效，电弧呈亮蓝紫色带有分叉闪电和电火花，特效发出的光也影响周围的物体和人物皮肤，保持其余区域的明暗和颜色不变。"],
+    ["特效","按向生成飘发","严格按照画面中红色箭头指向的方向、弯曲度与形状，生成被微风轻轻吹起的飘动发丝。若箭头处原本无头发，则自然延展生成补充。发丝质感柔顺，不遮挡面部，无打结碎发。生成完美效果后自动移除红色箭头。"],
+    ["特效","补光与轮廓光","在不改变画面原始色相、饱和度与伽马值的前提下，在场景现有灯光的基础上，精准增添边缘轮廓光与暗部填充光。通过光影提升，更好地展现模特的服装材质、身体轮廓与人物边缘立体感。"],
+    ["人像","移除绿引","移除并填充画面中绿色画笔涂抹。"]
+]) {
+    if (!starterPresets[category]) starterPresets[category] = {};
+    starterPresets[category][name] = prompt;
+}
+for (const [category, group] of Object.entries(originalPresets)) {
+    for (const [name, prompt] of Object.entries(group)) {
+        const target = starterPresets[category];
+        target[target[name] ? name + "（原版）" : name] = prompt;
+    }
+}
+let activePresetCategory = "场景";
+let activePresetCard = "";
+let appliedPreset = "";
+function clearAppliedPreset() {
+    appliedPreset = activePresetCard = "";
+    renderPresetCards();
+}
+$("prompt").addEventListener("input", () => {
+    if (appliedPreset || activePresetCard) clearAppliedPreset();
+});
+const folderKey = "ps-gpt-folder-v1";
+const soundTypes = ["mp3", "wav", "ogg"];
+const appData = node.require("process").env.APPDATA || path.join(node.require("os").homedir(), "AppData", "Roaming");
+const soundDirectory = path.join(appData, "PS-GPT-Bridge");
+// Restore only this panel's preferences. Credentials and job data live elsewhere.
+const preferences = (() => {
+    const file = path.join(soundDirectory, "panel-settings.json");
+    const cache = Object.create(null);
+    const valid = key => /^ps-gpt-/.test(key);
+    let dirty = false, timer, writable = true;
+    try {
+        if (disk.existsSync(file)) {
+            const saved = JSON.parse(disk.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+            for (const [key, value] of Object.entries(saved)) {
+                if (valid(key) && typeof value === "string") cache[key] = value;
+            }
+        }
+    } catch (_) { writable = false; }
+    try {
+        for (let i=0; i<localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (!valid(key)) continue;
+            const value = localStorage.getItem(key);
+            if (cache[key] !== value) { cache[key] = value; dirty = true; }
+        }
+    } catch (_) {}
+    function flush() {
+        clearTimeout(timer);
+        if (!dirty || !writable) return;
+        const temp = file + ".tmp";
+        try {
+            disk.mkdirSync(soundDirectory, {recursive:true});
+            disk.writeFileSync(temp, JSON.stringify(cache), "utf8");
+            disk.renameSync(temp, file);
+            dirty = false;
+        } catch (_) { console.warn("无法写入面板设置备份。"); }
+    }
+    function update(key, value) {
+        if (cache[key] === value) return;
+        let stored = false;
+        try {
+            if (value === undefined) localStorage.removeItem(key);
+            else localStorage.setItem(key, value);
+            stored = true;
+        } catch (_) {}
+        if (value === undefined) delete cache[key]; else cache[key] = value;
+        dirty = true;
+        clearTimeout(timer);
+        if (stored && key.startsWith("ps-gpt-order-")) flush();
+        else if (stored) timer = setTimeout(flush, 250);
+        else {
+            flush();
+            if (dirty) throw Error("面板设置保存失败，请检查本地存储空间。");
+        }
+    }
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    if (dirty) timer = setTimeout(flush, 250);
+    return { getItem:key => cache[key] ?? null, setItem:(key,value) => update(key,String(value)),
+        removeItem:key => update(key,undefined), flush };
+})();
+const completionSound = { key: "ps-gpt-completion-sound-v1", file: "completion-sound", notes: [660, 880] };
+const failureSound = { key: "ps-gpt-failure-sound-v1", file: "failure-sound", notes: [440, 294] };
+let folder;
+let running;
+let audioContext;
+let modes = [];
+let references = [];
+const maxReferences = 8;
+const referenceTypes = ["png", "jpg", "jpeg", "bmp"];
+const maxReferenceBytes = 20 * 1024 * 1024;
+
+if (!preferences.getItem(folderKey)) {
+    try {
+        const shared=disk.readFileSync(path.join(soundDirectory,"exchange.txt"),"utf8").replace(/^\uFEFF/,"").trim();
+        if(path.isAbsolute(shared)&&disk.statSync(shared).isDirectory()) preferences.setItem(folderKey,shared);
+    } catch (_) {}
+}
+const draftKey = "ps-gpt-panel-draft-v2";
+const draftFields = [...fields, "roleName", "halfComposite", "linkSkill", "upscale4k", "layerAlignMode",
+    "matchLightness", "matchIntensity", "matchFade", "name", "presetCategory", "preset", "presetPrompt", "presetSettings", "replaceSettings"];
+function readPreference(key, fallback) {
+    try { return JSON.parse(preferences.getItem(key)) || fallback; } catch (_) { return fallback; }
+}
+const draft = readPreference(draftKey, {});
+let roleResult = draft.roleResult || null;
+function saveDraft() {
+    for (const id of draftFields) {
+        const input = $(id);
+        draft[id] = input.type === "checkbox" ? input.checked : input.value;
+    }
+    draft.category = activePresetCategory;
+    draft.presetCard = activePresetCard;
+    draft.appliedPreset = appliedPreset;
+    draft.referencePaths = references.slice();
+    draft.roleResult = roleResult && roleResult.output === draft.prompt ? roleResult : null;
+    try { preferences.setItem(draftKey, JSON.stringify(draft)); }
+    catch (_) { show("无法保存草稿，请检查插件本地存储空间。"); }
+}
+function renderRoleMode() {
+    const enabled = $("halfComposite").checked;
+    const linked = $("linkSkill").checked;
+    $("linkSkillHint").hidden = !linked;
+    $("linkSkillHint").textContent = "优化、写词或应用技能时，将" + (enabled ? "半合成要求、" : "") +
+        "所选技能、当前提示词和角色一起提交。使用 PS 选区，图层来源时使用当前图层。生成使用回填后的提示词。";
+    $("applySkill").textContent = linked ? "融合并回填" : "应用选区技能";
+    $("rolePrompt").textContent = enabled ? "写半合成提示词" : "根据角色写提示词";
+    $("rolePrompt").title = linked ? $("linkSkillHint").textContent : enabled ? "发送当前图层或指定选区，结合角色与文字写半合成提示词" : "根据角色和上方要求编写提示词，不发送图片";
+}
+function restoreDraft() {
+    if (presetCategories.includes(draft.category)) activePresetCategory = draft.category;
+    appliedPreset = typeof draft.appliedPreset === "string" ? draft.appliedPreset : "";
+    activePresetCard = appliedPreset && typeof draft.presetCard === "string" ? draft.presetCard : "";
+    if (Array.isArray(draft.referencePaths)) references = draft.referencePaths.filter(file =>
+        typeof file === "string" && path.isAbsolute(file) && referenceTypes.includes(path.extname(file).slice(1).toLowerCase())).slice(0, maxReferences);
+    for (const id of draftFields) {
+        const input = $(id);
+        if (typeof draft[id] === "boolean" && input.type === "checkbox") input.checked = draft[id];
+        if (typeof draft[id] === "string" && (!input.options || Array.from(input.options).some(o => o.value === draft[id]))) input.value = draft[id];
+        if (input.type === "range") input.nextElementSibling.value = input.value;
+        input.addEventListener("input", saveDraft);
+        input.addEventListener("change", saveDraft);
+    }
+    $("halfComposite").addEventListener("change", renderRoleMode);
+    $("linkSkill").addEventListener("change", renderRoleMode);
+    renderRoleMode();
+    const commit = () => { saveDraft(); preferences.flush(); };
+    window.addEventListener("pagehide", commit);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) commit(); });
+}
+const folds = new Map();
+function installFolds() {
+    for (const card of document.querySelectorAll("main .card")) {
+        const first = card.firstElementChild;
+        const isBar = first.classList.contains("bar");
+        const caption = isBar ? first.firstElementChild : first;
+        const title = caption.textContent.trim();
+        const key = "ps-gpt-fold-" + card.closest("section").id + "-" + title;
+        const folded = preferences.getItem(key) === "1";
+        if (card.tagName === "DETAILS") {
+            card.open = !folded;
+            card.addEventListener("toggle", () => preferences.setItem(key, card.open ? "0" : "1"));
+            continue;
+        }
+        const head = isBar ? first : document.createElement("div");
+        if (!isBar) { first.before(head); head.appendChild(first); }
+        head.classList.add("bar", "fold-head");
+        const toggle = document.createElement("button");
+        toggle.className = "fold-toggle";
+        toggle.type = "button";
+        toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+        head.appendChild(toggle);
+        const setFold = (closed, persist = true) => {
+            card.classList.toggle("folded", closed);
+            toggle.setAttribute("aria-expanded", String(!closed));
+            toggle.title = (closed ? "展开" : "收起") + title;
+            toggle.setAttribute("aria-label", toggle.title);
+            if (persist) preferences.setItem(key, closed ? "1" : "0");
+            if (persist && !closed && card.id === "exchangeCard") refreshExchange();
+        };
+        head.addEventListener("click", event => {
+            if (event.target.closest("button") && !toggle.contains(event.target)) return;
+            if (!toggle.contains(event.target) && event.target !== head && !caption.contains(event.target)) return;
+            event.preventDefault();
+            setFold(!card.classList.contains("folded"));
+        });
+        folds.set(card, setFold);
+        setFold(folded, false);
+    }
+}
+function revealField(id) {
+    const field = $(id);
+    const card = field.closest(".card");
+    if (card && folds.has(card)) folds.get(card)(false);
+    if (card && card.tagName === "DETAILS") card.open = true;
+    field.scrollIntoView({ block:"nearest" });
+}
+let finishDeck;
+function changePage(previous, next) {
+    if (finishDeck) finishDeck();
+    if (!previous || previous === next) return;
+    const main = $("panelContent");
+    const offset = main.scrollTop;
+    main.scrollTop = 0;
+    if (!next.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const direction = tabs.findIndex(t => t.getAttribute("aria-controls") === next.id) >
+        tabs.findIndex(t => t.getAttribute("aria-controls") === previous.id) ? 1 : -1;
+    previous.classList.add("deck-back");
+    previous.style.top = "calc(var(--pad) - " + offset + "px)";
+    previous.setAttribute("aria-hidden", "true");
+    previous.inert = true;
+    next.classList.add("deck-front");
+    const timing = { duration:290, easing:"cubic-bezier(.2,.7,.25,1)", fill:"both" };
+    const back = previous.animate([
+        { transform:"none", opacity:1 },
+        { transform:"translateY(10px) scale(.94)", opacity:.72, offset:.52 },
+        { transform:"translateY(16px) scale(.89)", opacity:0 }
+    ], timing);
+    const front = next.animate([
+        { transform:"translate(" + direction*74 + "%, 20px) rotate(" + direction*3 + "deg) scale(.94)", opacity:.3 },
+        { transform:"translate(" + direction*10 + "%, 4px) scale(.985)", opacity:1, offset:.58 },
+        { transform:"none", opacity:1 }
+    ], timing);
+    const finish = () => {
+        if (finishDeck !== finish) return;
+        finishDeck = null;
+        previous.hidden = true;
+        previous.style.top = "";
+        previous.inert = false;
+        previous.removeAttribute("aria-hidden");
+        previous.classList.remove("deck-back");
+        next.classList.remove("deck-front");
+        front.cancel(); back.cancel();
+    };
+    finishDeck = finish;
+    front.onfinish = finish;
+}
+function selectTab(id, focus = false) {
+    const current = document.querySelector('[role="tab"][aria-selected="true"]');
+    const previous = current && $(current.getAttribute("aria-controls"));
+    changePage(previous, $(id));
+    preferences.setItem("ps-gpt-tab", id);
+    if (id === "connection") requestAnimationFrame(() => refreshExchange());
+    for (const tab of document.querySelectorAll('[role="tab"]')) {
+        const panelId = tab.getAttribute("aria-controls");
+        const selected = id === panelId;
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+        $(panelId).hidden = !selected && !$(panelId).classList.contains("deck-back");
+        if (selected && focus) tab.focus();
+    }
+}
+const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+tabs.forEach(tab => {
+    tab.addEventListener("click", () => selectTab(tab.getAttribute("aria-controls")));
+    tab.addEventListener("keydown", event => {
+        const offset = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+        if (!offset) return;
+        event.preventDefault();
+        const next = tabs[(tabs.indexOf(tab) + offset + tabs.length) % tabs.length];
+        selectTab(next.getAttribute("aria-controls"), true);
+    });
+});
+function referenceSlots(kind = $("kind").value) {
+    return maxReferences - (["selection", "edit"].includes(kind) ? 1 : 0);
+}
+function renderReferences() {
+    const kind = $("kind").value;
+    const hasPS = documentSources.includes(kind);
+    const usesLocal = imageSources.includes(kind);
+    $("referenceCount").textContent = String((usesLocal ? references.length : 0) + (hasPS ? 1 : 0));
+    $("referenceHelp").textContent = "本地参考图 " + references.length + " / " + referenceSlots()
+        + " · PNG、JPEG、BMP，每张最多 20 MB"
+        + (usesLocal ? (hasPS ? "。PS 来源将作为第 1 张图。" : "。") : "。当前出图模式不会发送下方图片。");
+    $("clearReferences").disabled = Boolean(running) || references.length === 0;
+    $("addReferences").disabled = Boolean(running) || references.length >= referenceSlots();
+    const list = $("referenceList");
+    list.textContent = "";
+    references.forEach((file, index) => {
+        const item = document.createElement("li");
+        const name = document.createElement("span");
+        name.textContent = (index + (hasPS && usesLocal ? 2 : 1)) + ". " + path.basename(file);
+        name.title = path.basename(file);
+        const remove = document.createElement("button");
+        remove.textContent = "移除";
+        remove.disabled = Boolean(running);
+        remove.setAttribute("aria-label", "移除 " + path.basename(file));
+        remove.addEventListener("click", () => { references.splice(index, 1); saveDraft(); renderReferences(); });
+        const thumbnail = document.createElement("img");
+        thumbnail.alt = "";
+        thumbnail.loading = "lazy";
+        thumbnail.src = node.require("url").pathToFileURL(file).href;
+        thumbnail.addEventListener("error", () => { thumbnail.remove(); name.textContent += "（文件不可用）"; });
+        item.appendChild(thumbnail);
+        item.appendChild(name);
+        item.appendChild(remove);
+        list.appendChild(item);
+    });
+}
+function validateReference(file) {
+    const ext = path.extname(file).slice(1).toLowerCase();
+    const stat = disk.statSync(file);
+    if (!referenceTypes.includes(ext) || !stat.isFile() || stat.size <= 0 || stat.size > maxReferenceBytes) {
+        throw Error("参考图格式或大小不符：" + path.basename(file));
+    }
+    return ext;
+}
+function stageReferences(job, files) {
+    return files.map((file, index) => {
+        const ext = validateReference(file);
+        const name = "attachment-" + (index + 1) + "." + ext;
+        disk.copyFileSync(file, path.join(job.nativePath, name), disk.constants.COPYFILE_EXCL);
+        return name;
+    });
+}
+const categoryKey = "ps-gpt-preset-categories-v1";
+const savedCategories = readPreference(categoryKey, {});
+const isCategory = name => typeof name === "string" && name.trim() === name && name.length > 0 && name.length <= 32 && !/[\r\n\0]/.test(name);
+const categoryNames = Array.isArray(savedCategories.names) ? [...new Set(savedCategories.names.filter(isCategory))] : [];
+if (!categoryNames.length) categoryNames.push(...defaultCategories);
+const priorCategories = savedCategories.order || readPreference("ps-gpt-order-v1-choices-presetCategories",
+    readPreference("ps-gpt-order-v1-choices-presetCategory", []));
+const presetCategories = [...new Set([...(Array.isArray(priorCategories) ? priorCategories : []), ...categoryNames])]
+    .filter(name => categoryNames.includes(name));
+const categoryOrigins = Object.fromEntries(defaultCategories.map(name => [name,
+    categoryNames.includes(savedCategories.origins?.[name]) ? savedCategories.origins[name] :
+    categoryNames.includes(name) ? name : presetCategories[0]]));
+if (!presetCategories.includes(activePresetCategory)) activePresetCategory = categoryOrigins["场景"];
+let presets = readPresets();
+for (const item of presets) if (!categoryNames.includes(item.category)) item.category = categoryOrigins["我的"];
+function storeCategories() {
+    preferences.setItem(categoryKey, JSON.stringify({names:categoryNames, order:presetCategories, origins:categoryOrigins}));
+}
+function fillCategories(selected) {
+    $("presetCategory").replaceChildren();
+    for (const name of presetCategories) option($("presetCategory"), name, name);
+    $("presetCategory").value = presetCategories.includes(selected) ? selected : presetCategories[0];
+}
+const hiddenPresetKey = "ps-gpt-hidden-presets-v1";
+const hiddenPresets = new Set(readPreference(hiddenPresetKey, []));
+const builtinPresets = Object.entries(starterPresets).flatMap(([category, group]) =>
+    Object.entries(group).map(([name, prompt]) => ({ name, prompt, category:categoryOrigins[category], promptOnly:true, builtin:true })));
+function hideBuiltin(name) {
+    if (builtinPresets.some(item => item.name === name)) hiddenPresets.add(name);
+}
+function allPresets() {
+    const names = new Set(presets.map(p => p.name));
+    return presets.concat(builtinPresets.filter(p => !hiddenPresets.has(p.name) && !names.has(p.name)));
+}
+
+function readPresets() {
+    try { return JSON.parse(preferences.getItem(presetKey) || "[]"); }
+    catch (_) { return []; }
+}
+const progressStages = {
+    prepare: [0, "准备素材", "第 1 / 4 阶段"],
+    upload: [1, "上传参考图", "第 2 / 4 阶段"],
+    generating: [1, "正在生成", "第 2 / 4 阶段"],
+    upscaling: [2, "正在放大", "Gemini 官方 API · 4K"],
+    download: [2, "接收成图", "第 3 / 4 阶段"],
+    place: [2, "置入 Photoshop", "第 3 / 4 阶段"],
+    preview: [2, "等待预览确认", "第 3 / 4 阶段"],
+    cleanup: [3, "清理临时文件", "第 4 / 4 阶段"],
+    optimizePrepare: [0, "准备提示词和参考图", "第 1 / 3 阶段"],
+    optimizing: [1, "GPT 正在优化", "第 2 / 3 阶段"],
+    optimizeApply: [3, "回填提示词", "第 3 / 3 阶段"],
+    optimized: [4, "提示词已回填", "100%"],
+    complete: [4, "已完成", "100%"]
+};
+let progressStage = "idle";
+let progressCheckpoint = 0;
+function setProgress(stage, actionLabel) {
+    progressStage = stage;
+    const panel = $("taskProgress");
+    const track = $("progressTrack");
+    const checkpoint = progressStages[stage];
+    const terminal = stage === "error" || stage === "cancelled";
+    if (checkpoint) progressCheckpoint = checkpoint[0];
+    const label = actionLabel || (checkpoint ? checkpoint[1] : stage === "error" ? "任务失败" : "已取消");
+    panel.hidden = false;
+    panel.dataset.state = ["generating", "upload", "optimizing", "upscaling"].includes(stage) ? "active"
+        : ["complete", "optimized"].includes(stage) ? "complete" : terminal ? stage : "running";
+    $("progressLabel").textContent = label;
+    $("progressDetail").textContent = checkpoint ? checkpoint[2] : "";
+    $("progressFill").style.width = (100 * progressCheckpoint / 4) + "%";
+    track.setAttribute("aria-valuetext", label + (checkpoint ? "，" + checkpoint[2] : ""));
+    if (panel.dataset.state === "active") track.removeAttribute("aria-valuenow");
+    else track.setAttribute("aria-valuenow", String(progressCheckpoint));
+}
+function show(text) { $("status").textContent = text; }
+function bind(id, handler) {
+    $(id).addEventListener("click", async () => {
+        try { await handler(); } catch (error) { show(error.message || String(error)); }
+    });
+}
+function unlockSound() {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) throw Error("当前 Photoshop 面板不支持音频播放。");
+    if (!audioContext) audioContext = new AudioContext();
+    return audioContext.state === "running" ? Promise.resolve() : audioContext.resume();
+}
+function decodeSound(data) {
+    return audioContext.decodeAudioData(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+}
+function playDefaultSound(notes) {
+    notes.forEach((frequency, index) => {
+        const start = audioContext.currentTime + index * 0.12;
+        const tone = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        tone.frequency.value = frequency;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.12, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.17);
+        tone.connect(gain);
+        gain.connect(audioContext.destination);
+        tone.start(start);
+        tone.stop(start + 0.18);
+    });
+}
+async function playSound(sound, preview = false) {
+    await unlockSound();
+    if (preferences.getItem(sound.key)) {
+        try {
+            const source = audioContext.createBufferSource();
+            source.buffer = await decodeSound(disk.readFileSync(path.join(soundDirectory, sound.file)));
+            source.connect(audioContext.destination);
+            source.start();
+            return;
+        } catch (_) {
+            if (preview) throw Error("自定义提示音无法播放，请重新选择音频。");
+        }
+    }
+    playDefaultSound(sound.notes);
+}
+function bindSound(sound, suffix = "") {
+    const soundFile = path.join(soundDirectory, sound.file);
+    function render() {
+        const customName = preferences.getItem(sound.key);
+        $("soundName" + suffix).textContent = customName || "默认提示音";
+        $("resetSound" + suffix).disabled = !customName;
+    }
+    bind("chooseSound" + suffix, async () => {
+        await unlockSound();
+        const file = await fs.getFileForOpening({ types: soundTypes });
+        if (!file) return;
+        const stat = disk.statSync(file.nativePath);
+        if (!soundTypes.includes(path.extname(file.name).slice(1).toLowerCase()) ||
+            !stat.isFile() || stat.size <= 0 || stat.size > 10 * 1024 * 1024) {
+            throw Error("请选择不超过 10 MB 的 MP3、WAV 或 OGG 音频。");
+        }
+        const data = disk.readFileSync(file.nativePath);
+        try { await decodeSound(data); }
+        catch (_) { throw Error("无法解码这段音频，请选择其他文件。"); }
+        disk.mkdirSync(soundDirectory, { recursive: true });
+        const temporary = soundFile + ".tmp";
+        disk.writeFileSync(temporary, data);
+        disk.renameSync(temporary, soundFile);
+        preferences.setItem(sound.key, file.name);
+        render();
+        show("已保存自定义提示音。");
+    });
+    bind("previewSound" + suffix, () => playSound(sound, true));
+    bind("resetSound" + suffix, () => {
+        if (disk.existsSync(soundFile)) disk.unlinkSync(soundFile);
+        preferences.removeItem(sound.key);
+        render();
+        show("已恢复默认提示音。");
+    });
+    render();
+}
+function option(select, value, text) {
+    const item = document.createElement("option");
+    item.value = value;
+    item.textContent = text;
+    select.appendChild(item);
+}
+function updatePresets(selected = "") {
+    $("preset").innerHTML = "";
+    option($("preset"), "", "选择预设");
+    for (const item of allPresets()) option($("preset"), item.name, (item.category || "我的") + " · " + item.name);
+    $("restorePresets").hidden = !hiddenPresets.size;
+    $("preset").value = selected;
+    renderPresetCards();
+}
+function renderPresetCards() {
+    const categories = $("presetCategories");
+    const cards = $("presetCards");
+    categories.textContent = cards.textContent = "";
+    for (const category of presetCategories) {
+        const button = document.createElement("button");
+        button.textContent = category;
+        button.setAttribute("aria-pressed", String(category === activePresetCategory));
+        button.addEventListener("click", () => { activePresetCategory = category; renderPresetCards(); saveDraft(); });
+        categories.appendChild(button);
+    }
+    const visible = allPresets().filter(item => (item.category || "我的") === activePresetCategory);
+    for (const preset of visible) {
+        const button = document.createElement("button");
+        const cardKey = activePresetCategory + ":" + preset.name;
+        button.className = "preset-card";
+        button.textContent = preset.name;
+        button.title = preset.prompt || preset.name;
+        button.setAttribute("aria-pressed", String(activePresetCard === cardKey));
+        button.addEventListener("click", () => {
+            if ($("prompt").readOnly) return;
+            applyPreset(preset);
+            revealField("prompt");
+            show("已套用预设：" + preset.name);
+        });
+        cards.appendChild(button);
+    }
+    if (!visible.length) {
+        const empty = document.createElement("p");
+        empty.className = "help";
+        empty.textContent = "可在「管理预设」中保存当前提示词。";
+        cards.appendChild(empty);
+    }
+}
+function persist(selected) {
+    preferences.setItem(presetKey, JSON.stringify(presets));
+    preferences.setItem(hiddenPresetKey, JSON.stringify([...hiddenPresets]));
+    updatePresets(selected);
+    saveDraft();
+}
+function validate(preset, categories = presetCategories) {
+    if (!preset || typeof preset.name !== "string" || !preset.name.trim() || preset.name.length > 100)
+        throw Error("预设名应为 1–100 个字符。");
+    const clean = { name: preset.name.trim(), category: categories.includes(preset.category) ? preset.category : categoryOrigins["我的"] };
+    for (const field of fields) {
+        const value = preset[field];
+        if (value !== undefined && (typeof value !== "string" || value.length > 20000))
+            throw Error("预设字段无效：" + field);
+        clean[field] = value || "";
+    }
+    if (preset.promptOnly === true) return {name:clean.name, category:clean.category, prompt:clean.prompt, promptOnly:true};
+    if (!kinds.includes(clean.kind)) clean.kind = "text";
+    if (!clean.model) clean.model = "default";
+    return clean;
+}
+async function readJson(dir, name) {
+    try {
+        const file = await dir.getEntry(name);
+        return JSON.parse((await file.read()).replace(/^\uFEFF/, ""));
+    } catch (_) { return null; }
+}
+async function write(dir, name, data, binary = false) {
+    const file = await dir.createFile(name, { overwrite: true });
+    await file.write(data, { format: binary ? formats.binary : formats.utf8 });
+}
+async function getFolder() {
+    const saved = preferences.getItem(folderKey);
+    if (!saved) throw Error("请先选择桥接助手使用的交接目录。");
+    try {
+        if (!folder || folder.nativePath !== saved) folder = await fs.getEntryForPersistentToken(saved);
+        else if (!disk.statSync(saved).isDirectory()) throw Error();
+    } catch (_) {
+        folder = null;
+        throw Error("交接目录暂不可用，已保留原路径。请检查磁盘或网络。");
+    }
+    return folder;
+}
+let resolutionCapabilities = {};
+let resolutionSignature = "";
+function renderResolution() {
+    const provider = $("imageProvider").value;
+    $("jimengUrlField").hidden = provider !== "jimeng";
+    $("jimengWebHint").hidden = provider !== "jimengWeb";
+    const gemini = provider === "gemini" || provider === "geminiApp";
+    $("resolutionField").hidden = !gemini;
+    $("geminiModelField").hidden = provider !== "gemini";
+    $("geminiThinkingField").hidden = true;
+    $("upscaleField").hidden = !gemini || !resolutionCapabilities.geminiUpscale4k;
+    if (!gemini) return;
+    const capability = resolutionCapabilities[provider] || {};
+    const models = capability.models || [];
+    const selectedModel = preferences.getItem("ps-gpt-gemini-image-model");
+    const chosen = models.find(item => item.id === selectedModel) || models.find(item => item.id === capability.model);
+    $("geminiThinkingField").hidden = provider !== "gemini" || !chosen?.thinking?.length;
+    const sizes = chosen ? Object.keys(chosen.prices) : capability.sizes || [];
+    const signature = JSON.stringify([provider, capability.model, chosen?.id, models, sizes]);
+    if (signature === resolutionSignature) return;
+    resolutionSignature = signature;
+    const modelSelect = $("geminiModel");
+    modelSelect.textContent = "";
+    option(modelSelect, "", capability.model ? "桌面默认 · " + capability.model : "桌面默认");
+    for (const item of models) option(modelSelect, item.id, item.name);
+    if (models.some(item => item.id === selectedModel)) modelSelect.value = selectedModel;
+    const thinking = $("geminiThinking");
+    thinking.textContent = "";
+    option(thinking, "", "模型默认");
+    const levels = { minimal: "快速", medium: "均衡", high: "深度" };
+    for (const level of chosen?.thinking || []) option(thinking, level, levels[level] || level);
+    const savedThinking = preferences.getItem("ps-gpt-gemini-thinking");
+    if (chosen?.thinking.includes(savedThinking)) thinking.value = savedThinking;
+    const select = $("resolution");
+    select.textContent = "";
+    if (provider !== "geminiApp" || !sizes.length) option(select, "", "模型默认");
+    for (const size of sizes) {
+        const price = chosen?.prices[size];
+        option(select, size, price ? size + " · 约 US$" + price + "/张" : size);
+    }
+    const saved = preferences.getItem("ps-gpt-resolution-" + provider);
+    if (sizes.includes(saved)) select.value = saved;
+    $("resolutionHelp").textContent = provider === "geminiApp"
+        ? "静默回传支持 1K。请先退出前台 Gemini，任务期间会短暂使用剪贴板。"
+        : chosen?.id ? "标准图像输出参考价，文字、参考图及思考另计。" : "连接新版桥接助手后显示可选档位。";
+}
+$("imageProvider").addEventListener("change", renderResolution);
+$("geminiModel").addEventListener("change", () => {
+    preferences.setItem("ps-gpt-gemini-image-model", $("geminiModel").value);
+    renderResolution();
+});
+$("geminiThinking").addEventListener("change", () => {
+    preferences.setItem("ps-gpt-gemini-thinking", $("geminiThinking").value);
+});
+$("resolution").addEventListener("change", () => {
+    preferences.setItem("ps-gpt-resolution-" + $("imageProvider").value, $("resolution").value);
+});
+const originalChoices = new Map();
+function syncServices(services) {
+    if (!Array.isArray(services)) return;
+    const signature = JSON.stringify(services);
+    for (const id of ["imageProvider", "optimizeProvider"]) {
+        const field = $(id);
+        if (field.dataset.services === signature) continue;
+        if (!originalChoices.has(id)) originalChoices.set(id,
+            Array.from(field.options, item => [item.value, item.textContent]));
+        const defaults = originalChoices.get(id);
+        const wanted = preferences.getItem("ps-gpt-" + id) || field.value;
+        const choices = services.filter(s => id === "imageProvider" ? s.image : s.chat);
+        field.textContent = "";
+        for (const [value, label] of defaults) {
+            const service = choices.find(s => s.id === value);
+            if (service || ["geminiApp", "codex"].includes(value)) option(field, value, service?.name || label);
+        }
+        for (const service of choices) {
+            if (/^svc_[a-f0-9]{32}$/.test(service.id)) option(field, service.id, service.name);
+        }
+        field.value = wanted;
+        if (!field.value) {
+            option(field, "", "原服务不可用，请重新选择");
+            field.value = "";
+        }
+        field.dataset.services = signature;
+    }
+}
+bind("copyGroup",async()=>{await copyPath("894822156");show("QQ群号已复制。");});
+for(const [id,url] of Object.entries({
+    surveyLink:"https://wj.qq.com/s2/29048082/ou0c/",mailLink:"mailto:2170224306@qq.com",
+    projectLink:"https://github.com/ASouthSide/PS-Bridge-Assistant"
+}))bind(id,()=>window.cep.util.openURLInDefaultBrowser(url));
+bind("refreshQuota",async()=>{
+    const root=await getFolder();
+    if(!freshBridge(await readJson(root,"bridge.json"))) throw Error("请先启动桥接助手。");
+    try { disk.writeFileSync(path.join(root.nativePath,"quota-refresh.request"),"1",{flag:"wx"}); }
+    catch(e) { if(e.code!=="EEXIST") throw e; }
+    show("额度刷新请求已发送，结果将自动更新。");
+});
+function renderServiceUsage(rows) {
+    const box=$("serviceUsage"), signature=JSON.stringify(rows||[]);
+    if(box.dataset.stamp===signature) return;
+    box.dataset.stamp=signature;
+    const top=box.scrollTop;
+    box.replaceChildren();
+    if(!rows?.length) box.textContent="等待助手同步…";
+    for(const item of [...(rows||[])].sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned))){
+        const card=document.createElement("article");
+        const add=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;card.appendChild(el);};
+        add("strong",item.name);
+        add("p",item.quota);
+        if(item.unavailable) add("p","本机用量暂不可用");
+        else {
+            if(item.budget) add("p",item.budget);
+            add("p",item.totalCap ? "本机累计剩余 "+item.totalLeft+" / 总量 "+item.totalCap+" 次" : "本机总额度未设置");
+            if(item.cap) add("p","本机月额度剩余 "+item.left+" / "+item.cap+" 次");
+            add("p","本月 "+item.current+" 次 · 累计 "+item.total+" 次");
+            add("small",item.reported ? "累计 "+item.tokens.toLocaleString()+" tokens"+(item.reported<item.total?"（仅 "+item.reported+" 次有数据）":"") : "未提供 token 统计");
+        }
+        box.appendChild(card);
+    }
+    box.scrollTop=top;
+}
+function refreshResolution(state) {
+    renderServiceUsage(state?.imageCapabilities?.serviceUsage);
+    syncServices(state?.imageCapabilities?.services);
+    resolutionCapabilities = state?.imageCapabilities || {};
+    resolutionCapabilities.codex = { models: state?.codexModels || [] };
+    renderResolution();
+    renderAdditionalModels();
+    if (state?.skills) builtinSkills = state.skills.filter(skill => skill.id !== "cos-orbit-effects-prompts");
+    updateRoleService();
+    renderSkills();
+    const usage = resolutionCapabilities.geminiApiUsage;
+    const usd = value => Number.isFinite(value) ? "$" + value.toFixed(4) : "—";
+    $("geminiCost").textContent = usd(usage?.monthlyUsd);
+    $("geminiRemaining").textContent = usd(usage?.remaining);
+    const lines = [];
+    if (!usage) lines.push("等待桥接助手同步。");
+    else if (usage.unavailable) lines.push("本机费用记录暂时无法读写。");
+    else {
+        if (usage.limited) lines.push("最近请求触发限流（HTTP 429）。");
+        lines.push("本月本机 " + (usage.count || 0) + " 次 · 按官方标准价估算。");
+        if (Number.isFinite(usage.tokens)) lines.push("最近一次 " + usage.tokens + " tokens · " + usd(usage.usd));
+        if (usage.unknown) lines.push(usage.unknown + " 次缺少计价数据，未计入费用。");
+        else if (usage.remaining == null) lines.push("在桌面助手的 API 设置中可填写月预算。");
+    }
+    $("geminiQuota").textContent = lines.join(" ");
+}
+let additionalSignature = "";
+function renderAdditionalModels() {
+    const provider = $("imageProvider").value;
+    const field = $("additionalModelFields");
+    field.hidden = !["openai", "codex"].includes(provider);
+    if (field.hidden) return;
+    const cap = resolutionCapabilities[provider] || {};
+    const items = cap.models || [];
+    const key = "ps-gpt-model-" + provider;
+    const selected = preferences.getItem(key);
+    const detail = items.find(item => item.id === selected) || items.find(item => item.id === cap.model);
+    const signature = JSON.stringify([provider, selected, cap.model, items]);
+    if (additionalSignature === signature) return;
+    additionalSignature = signature;
+    const models = $("additionalModel");
+    const quality = $("additionalQuality");
+    models.textContent = quality.textContent = "";
+    option(models, "", cap.model ? "默认 · " + cap.model : "模型默认");
+    for (const model of items) option(models, model.id, model.name);
+    if (items.some(item => item.id === selected)) models.value = selected;
+    option(quality, "", "模型默认");
+    const levels = provider === "codex" ? (selected ? detail?.thinking || [] : [])
+        : detail?.extended ? ["low","medium","high","xhigh","max"] : ["low","medium","high"];
+    const labels = { minimal:"极低", low:"低", medium:"中", high:"高", xhigh:"极高", max:"最高" };
+    for (const level of levels) option(quality, level, labels[level] || level);
+    const saved = preferences.getItem("ps-gpt-quality-" + provider);
+    if (levels.includes(saved)) quality.value = saved;
+    $("additionalPrice").textContent = provider === "codex" ? "思考档影响 Codex 处理，使用登录账户的额度。"
+        : detail?.outputRate ? "图像输出 US$" + detail.outputRate + "/百万 tokens。单张随尺寸和质量变化，输入另计。"
+        : "此模型按官方账单计费。";
+}
+$("imageProvider").addEventListener("change", renderAdditionalModels);
+$("additionalModel").addEventListener("change", () => {
+    preferences.setItem("ps-gpt-model-" + $("imageProvider").value, $("additionalModel").value);
+    renderAdditionalModels();
+});
+$("additionalQuality").addEventListener("change", () => {
+    preferences.setItem("ps-gpt-quality-" + $("imageProvider").value, $("additionalQuality").value);
+});
+bind("geminiApiLimits", () => window.cep.util.openURLInDefaultBrowser("https://aistudio.google.com/rate-limit"));
+bind("geminiBilling", () => window.cep.util.openURLInDefaultBrowser("https://aistudio.google.com/billing"));
+bind("geminiSpend", () => window.cep.util.openURLInDefaultBrowser("https://aistudio.google.com/spend"));
+bind("geminiAppLimits", () => window.cep.util.openURLInDefaultBrowser("https://gemini.google.com/app"));
+
+async function reportPanelStatus() {
+    let entry;
+    try {
+        entry = await getFolder();
+    } catch (_) {
+        showConnectionState(preferences.getItem(folderKey) ? "交接目录暂不可用，已保留原路径。" : "等待选择交接目录");
+        updateExchangePath();
+        return;
+    }
+    try {
+        const hostInfo = JSON.parse(window.__adobe_cep__.getHostEnvironment());
+        const target = path.join(entry.nativePath, "photoshop-panel.json");
+        const temporary = target + ".tmp";
+        disk.writeFileSync(temporary, JSON.stringify({
+            updatedAt: new Date().toISOString(),
+            photoshopVersion: hostInfo.appVersion, panelBuild:"1.0.0", sortHandles:document.querySelectorAll("main .card-grip").length
+        }), "utf8");
+        disk.renameSync(temporary, target);
+    } catch (_) {
+        showConnectionState("无法写入插件连接状态");
+        return;
+    }
+    const state = await readJson(entry, "bridge.json");
+    refreshResolution(freshBridge(state) ? state : null);
+    if (!freshBridge(state)) {
+        showConnectionState("桥接助手离线");
+    } else if (!state.available) {
+        showConnectionState(state.apiProviders ? "桥接已连接，Codex 未登录。已配置的 API 可用。" : state.message || "桥接助手暂不可用", !!state.apiProviders);
+    } else {
+        showConnectionState("桥接助手已连接", true);
+    }
+}
+function showConnectionState(message, ready = false) {
+    const indicator = $("connectionState");
+    if (indicator.textContent !== message) indicator.textContent = message;
+    indicator.dataset.state = ready ? "ready" : "waiting";
+    $("connectionDot").dataset.state = indicator.dataset.state;
+    $("tab-connection").title = message;
+}
+function freshBridge(state) {
+    return state && Math.abs(Date.now() - Date.parse(state.updatedAt)) <= 20000;
+}
+async function checkBridge(requireCodex = true) {
+    const state = await readJson(await getFolder(), "bridge.json");
+    if (!freshBridge(state))
+        throw Error("桥接助手离线。请启动助手，并确认两边选择了同一目录。");
+    refreshResolution(state);
+    const current = $("model").value;
+    modes = Array.isArray(state.modes) ? state.modes : [];
+    $("model").innerHTML = "";
+    option($("model"), "default", state.provider === "codex" ? "Codex 图像生成（默认）" : "当前默认模式");
+    for (const mode of modes) option($("model"), mode, mode);
+    $("model").value = modes.includes(current) ? current : "default";
+    if (requireCodex && !state.available) throw Error(state.message || "ChatGPT 桌面端不可用。");
+    return state;
+}
+async function removeTask(job) {
+    const known = ["ready", "task.json", "status.json", "status.json.tmp", "reference.raw", "reference.json",
+        "mask.raw", "mask.json", "cancel", "result.png", "reference.png", "selection.png", "cleanup", "result.tmp", "optimized.txt", "app-prompt.txt", "app-result.png", "app-status.txt", "app-submitted", "pending-placement"];
+    for (let attempt = 0; attempt < 12; attempt++) {
+        try {
+            if (!disk.existsSync(job.nativePath)) return true;
+            const entries = await job.getEntries();
+            for (const entry of entries) {
+                if (entry.isFile && (known.includes(entry.name) || /^attachment-[1-8]\.(png|jpe?g|bmp)$/.test(entry.name))) await entry.delete();
+            }
+            if ((await job.getEntries()).length) return false;
+            await job.delete();
+            return true;
+        } catch (error) {
+            if (error.code === "ENOENT") continue;
+            if (error.code !== "EBUSY" && error.code !== "EPERM" && error.code !== "EACCES") throw error;
+            if (attempt < 11) await sleep(750);
+        }
+    }
+    if (disk.existsSync(job.nativePath)) await write(job, "cleanup", "1");
+    return false;
+}
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+bind("jumpReferences", () => { selectTab("references", true); revealField("addReferences"); });
+bind("addReferences", async () => {
+    const selection = await host("pickReferences", []);
+    const selected = selection ? selection.split("|").map(decodeURIComponent) : [];
+    if (!selected.length || running) return;
+    const found = new Set(references.map(file => path.resolve(file).toLowerCase()));
+    const added = [];
+    for (const file of selected) {
+        const normalized = path.resolve(file).toLowerCase();
+        if (found.has(normalized)) continue;
+        validateReference(file);
+        added.push(file);
+        found.add(normalized);
+    }
+    if (references.length + added.length > referenceSlots())
+        throw Error("参考图总数最多 8 张，含 Photoshop 来源。请减少选择。");
+    references = references.concat(added);
+    saveDraft();
+    renderReferences();
+});
+bind("clearReferences", () => { references = []; saveDraft(); renderReferences(); });
+$("kind").addEventListener("change", renderReferences);
+// Browsing subfolders never changes the root used for submitting tasks.
+let exchangeSubdir = preferences.getItem("ps-gpt-browse-subdir") || "";
+let exchangeStamp = "", exchangeRequest = 0;
+let exchangeFile = "", exchangeBlob = "";
+function checkedExchangePath(root, relative) {
+    if (relative && (path.isAbsolute(relative) || relative.split(/[\\/]/).some(part => !part || part === ".." || part === "." || part.includes(":")))) {
+        throw Error("无法读取交接目录之外的路径。");
+    }
+    const base = disk.realpathSync(root);
+    const target = disk.realpathSync(path.join(base, relative));
+    const diff = path.relative(base, target);
+    if (path.isAbsolute(diff) || diff === ".." || diff.startsWith(".." + path.sep)) throw Error("无法访问目录外的链接。");
+    return target;
+}
+function updateExchangePath() {
+    const saved = preferences.getItem(folderKey);
+    const label = saved || "尚未选择交接目录。";
+    if ($("folderPath").textContent !== label) $("folderPath").textContent = label;
+    const current = saved && exchangeSubdir ? path.join(saved, exchangeSubdir) : label;
+    if ($("exchangePath").textContent !== current) $("exchangePath").textContent = current;
+    $("exchangeCopy").disabled = !saved;
+    $("exchangeOpen").disabled = $("exchangeResults").disabled = !folder;
+    $("exchangeUp").disabled = $("exchangeRoot").disabled = !exchangeSubdir;
+}
+async function copyPath(value) {
+    try { await navigator.clipboard.writeText(value); }
+    catch (_) {
+        const input = document.createElement("textarea");
+        input.value = value;
+        const parent = $("exchangeView").open ? $("exchangeView") : document.body;
+        parent.appendChild(input);
+        input.select();
+        try { if (!document.execCommand("copy")) throw Error("请选中路径后复制。"); }
+        finally { input.remove(); }
+    }
+    show("路径已复制。");
+}
+let thumbStamp = "", placingArchive = false;
+async function refreshThumbs(root, relative, request, force) {
+    const grid = $("exchangeThumbs");
+    if (relative && relative !== "results") { grid.replaceChildren(); thumbStamp = ""; return; }
+    try {
+        const dir = checkedExchangePath(root, "results");
+        const stamp = dir + "|" + (await disk.promises.stat(dir)).mtimeMs + "|" + relative;
+        if (request !== exchangeRequest || (!force && stamp === thumbStamp)) return;
+        const files = (await disk.promises.readdir(dir,{withFileTypes:true}))
+            .filter(f => f.isFile() && /\.png$/i.test(f.name)).sort((a,b)=>b.name.localeCompare(a.name));
+        if (request !== exchangeRequest) return;
+        thumbStamp = stamp;
+        grid.replaceChildren();
+        let offset = 0;
+        const more = document.createElement("button");
+        more.className = "more";
+        more.onclick = () => {
+            more.remove();
+            for (const entry of files.slice(offset,offset+(relative ? 12 : 4))) {
+                const key = path.join("results",entry.name);
+                const tile = document.createElement("button"), img = new Image();
+                tile.title = entry.name;
+                img.alt = entry.name;
+                img.loading = "lazy";
+                img.src = node.require("url").pathToFileURL(checkedExchangePath(root,key)).href;
+                tile.appendChild(img);
+                tile.onclick = () => viewExchangeFile(key).catch(e=>show(e.message));
+                grid.appendChild(tile);
+                offset++;
+            }
+            if (offset < files.length) {
+                more.textContent = "更多成图  ·  还有 " + (files.length-offset) + " 张";
+                grid.appendChild(more);
+            }
+        };
+        more.onclick();
+    } catch (_) {
+        if (request === exchangeRequest) { thumbStamp = ""; grid.replaceChildren(); }
+    }
+}
+$("exchangeView").addEventListener("cancel", event => { if (placingArchive) event.preventDefault(); });
+function releaseExchangePreview() {
+    $("exchangePlace").hidden = true;
+    $("exchangePlace").onclick = null;
+    $("exchangeImage").onload = $("exchangeImage").onerror = null;
+    $("exchangeImage").removeAttribute("src");
+    if (exchangeBlob) URL.revokeObjectURL(exchangeBlob);
+    exchangeBlob = exchangeFile = "";
+    $("exchangeText").textContent = "";
+}
+async function viewExchangeFile(relative) {
+    const root = await getFolder();
+    const file = checkedExchangePath(root.nativePath, relative);
+    const stat = disk.statSync(file);
+    if (!stat.isFile()) throw Error("此文件已移动或不可用。");
+    releaseExchangePreview();
+    exchangeFile = file;
+    $("exchangeName").textContent = path.basename(file);
+    const image = $("exchangeImage"), text = $("exchangeText");
+    image.hidden = text.hidden = true;
+    const size = stat.size < 1048576 ? Math.ceil(stat.size / 1024) + " KB" : (stat.size / 1048576).toFixed(1) + " MB";
+    $("exchangeMeta").textContent = size + " · " + stat.mtime.toLocaleString();
+    const ext = path.extname(file).toLowerCase();
+    const mime = {".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".bmp":"image/bmp"}[ext];
+    if (mime && stat.size <= 64*1024*1024) {
+        const data = await disk.promises.readFile(file);
+        if (exchangeFile !== file) return;
+        exchangeBlob = URL.createObjectURL(new Blob([new Uint8Array(data)], {type:mime}));
+        image.hidden = false;
+        image.onload = () => {
+            const meta = $("exchangeMeta"), button = $("exchangePlace");
+            meta.textContent = image.naturalWidth+" × "+image.naturalHeight+" px · "+size;
+            if (!/^results[\\/][^\\/]+\.png$/i.test(relative)) return;
+            meta.textContent += " · 置入当前文档，无文档时新建";
+            button.hidden = false;
+            button.onclick = async () => {
+                if (placingArchive) return;
+                placingArchive = button.disabled = $("exchangeClose").disabled = true;
+                try {
+                    const base = (await getFolder()).nativePath;
+                    const now = disk.statSync(checkedExchangePath(base,relative));
+                    if (file !== checkedExchangePath(base,relative) || now.size !== stat.size || now.mtimeMs !== stat.mtimeMs)
+                        throw Error("文件已变更，请重新预览。");
+                    const id = path.basename(file).slice(0,-4);
+                    let job = null, task = {};
+                    if (/^psgpt-\d{13}-[a-f0-9]+$/.test(id) && disk.existsSync(path.join(base,id,"pending-placement"))) {
+                        const dir = checkedExchangePath(base,id);
+                        if (dir !== path.join(disk.realpathSync(base),id)) throw Error("任务目录异常。");
+                        job = new Entry(dir);
+                        task = await readJson(job,"task.json");
+                        if (task?.id !== id || (await readJson(job,"status.json"))?.stage !== "done") throw Error("任务尚未就绪。");
+                    }
+                    let recipe = task;
+                    if (!job && /^psgpt-\d{13}-[a-f0-9]+$/.test(id)) {
+                        try {
+                            const sidecar = checkedExchangePath(base, path.join("results", id + ".json"));
+                            const saved = JSON.parse(disk.readFileSync(sidecar, "utf8"));
+                            if (saved.id === id) recipe = saved;
+                        } catch (_) { /* Older archives may contain only a PNG. */ }
+                    }
+                    const b = task.bounds;
+                    meta.textContent = "正在置入…";
+                    await host("placeArchive",[file,image.naturalWidth,image.naturalHeight,job ? job.nativePath : "",
+                        Number(task.documentId)||0,Number(task.documentWidth)||0,Number(task.documentHeight)||0,
+                        task.kind==="edit"?"edit":"text",b?[b.left,b.top,b.right,b.bottom].join(","):"", ...layerInfo(recipe,id)]);
+                    $("exchangeView").close();
+                    show("已置入 Photoshop，成图保留在交接目录。");
+                    if (job) try { await removeTask(job); } catch (_) { show("已置入，任务缓存清理失败。"); }
+                } catch (e) { meta.textContent = e.message; }
+                finally { placingArchive = button.disabled = $("exchangeClose").disabled = false; }
+            };
+        };
+        image.onerror = () => { $("exchangeMeta").textContent = "无法解码图片。"; };
+        image.src = exchangeBlob;
+    } else {
+        text.hidden = false;
+        if ([".txt",".json",".md",".log"].includes(ext)) {
+            const length = Math.min(stat.size, 128*1024);
+            const bytes = buffers.alloc(length);
+            const fd = disk.openSync(file, "r");
+            try { disk.readSync(fd,bytes,0,length,ext === ".log" ? stat.size-length : 0); }
+            finally { disk.closeSync(fd); }
+            text.textContent = bytes.toString("utf8");
+            if (length < stat.size) $("exchangeMeta").textContent += ext === ".log" ? " · 仅显示末尾" : " · 仅显示开头";
+        } else text.textContent = mime ? "图片超过 64 MB，请在文件夹中查看。" : "该文件仅支持查看文件信息。";
+    }
+    if (!$("exchangeView").open) $("exchangeView").showModal();
+    if (ext === ".log") text.scrollTop = text.scrollHeight;
+}
+function exchangeRow(entry) {
+    const dir = entry.isDirectory();
+    const row = document.createElement("button");
+    row.type = "button";
+    row.innerHTML = dir
+        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6a2 2 0 0 1 2-2h6l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></svg>'
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8M8 17h6"/></svg>';
+    const label = document.createElement("span"), meta = document.createElement("small");
+    label.textContent = row.title = entry.name;
+    meta.textContent = dir ? "›" : path.extname(entry.name).slice(1,7).toUpperCase();
+    row.append(label,meta);
+    const relative = path.join(exchangeSubdir,entry.name);
+    row.addEventListener("click", async () => {
+        try {
+            if (dir) await refreshExchange(relative,true);
+            else await viewExchangeFile(relative);
+        } catch (_) { show("文件暂时无法读取，请刷新交接目录。"); }
+    });
+    return row;
+}
+async function refreshExchange(relative = exchangeSubdir, force = false) {
+    if (!force && (document.hidden || $("connection").hidden || $("exchangeCard").classList.contains("folded"))) return;
+    const request = ++exchangeRequest;
+    const list = $("exchangeList");
+    try {
+        const root = await getFolder();
+        const target = checkedExchangePath(root.nativePath, relative);
+        const stat = await disk.promises.stat(target);
+        await refreshThumbs(root.nativePath,relative,request,force);
+        const stamp = target + "|" + stat.mtimeMs;
+        if (request !== exchangeRequest || (!force && stamp === exchangeStamp)) return;
+        const entries = (await disk.promises.readdir(target, {withFileTypes:true})).filter(entry => entry.isDirectory() || entry.isFile());
+        if (request !== exchangeRequest) return;
+        entries.sort((a,b) => Number(b.isDirectory()) - Number(a.isDirectory()) || b.name.localeCompare(a.name, "zh-CN", {numeric:true}));
+        const same = relative === exchangeSubdir;
+        exchangeSubdir = relative;
+        preferences.setItem("ps-gpt-browse-subdir",relative);
+        exchangeStamp = stamp;
+        updateExchangePath();
+        $("exchangeCount").textContent = entries.length + " 项";
+        $("exchangeTrail").textContent = entries.length ? "点击文件预览，点击文件夹进入" : "当前目录为空。";
+        const scroll = same ? list.scrollTop : 0;
+        list.replaceChildren();
+        let end = 0;
+        const more = document.createElement("button");
+        more.textContent = "加载更多";
+        const append = () => {
+            more.remove();
+            for (const item of entries.slice(end,end+60)) list.appendChild(exchangeRow(item));
+            end += 60;
+            if (end < entries.length) list.appendChild(more);
+        };
+        more.onclick = append;
+        append();
+        list.scrollTop = scroll;
+    } catch (_) {
+        if (request !== exchangeRequest) return;
+        if (relative !== exchangeSubdir && relative) { show(relative === "results" ? "还没有成图目录。" : "该文件夹暂不可用。"); return; }
+        exchangeStamp = thumbStamp = "";
+        $("exchangeThumbs").replaceChildren();
+        list.replaceChildren();
+        $("exchangeCount").textContent = "";
+        $("exchangeTrail").textContent = preferences.getItem(folderKey) ? "目录暂不可用，已保留原路径。" : "请先选择助手使用的交接目录。";
+        updateExchangePath();
+    }
+}
+bind("exchangeRefresh", () => refreshExchange(exchangeSubdir,true));
+bind("exchangeRoot", () => refreshExchange("",true));
+bind("exchangeUp", () => refreshExchange(exchangeSubdir.split(/[\\/]/).slice(0,-1).join(path.sep),true));
+bind("exchangeResults", () => refreshExchange("results",true));
+bind("exchangeCopy", () => copyPath($("exchangePath").textContent));
+bind("exchangeFileCopy", () => copyPath(exchangeFile));
+bind("exchangeClose", () => $("exchangeView").close());
+$("exchangeView").addEventListener("close", releaseExchangePreview);
+bind("exchangeOpen", async () => host("openFolder", [checkedExchangePath((await getFolder()).nativePath, exchangeSubdir)]));
+bind("browseExchange", () => { selectTab("connection"); revealField("exchangePath"); refreshExchange(exchangeSubdir,true); });
+async function chooseExchange() {
+    if (running || $("run").disabled) return;
+    const picked = await fs.getFolder();
+    if (!picked || running) return;
+    const selected = await fs.getEntryForPersistentToken(picked.nativePath);
+    if (preferences.getItem(folderKey) !== selected.nativePath) {
+        exchangeSubdir = exchangeStamp = "";
+        preferences.setItem("ps-gpt-browse-subdir", "");
+    }
+    preferences.setItem(folderKey, await fs.createPersistentToken(selected));
+    preferences.flush();
+    folder = selected;
+    updateExchangePath();
+    await refreshExchange(exchangeSubdir,true);
+    await reportPanelStatus();
+    show("已选择交接目录。");
+}
+bind("folder", chooseExchange);
+bind("exchangeChoose", chooseExchange);
+bind("check", async () => {
+    const { doc, version } = await getContext();
+    const ps = "Photoshop " + version + (doc ? " · 文档已打开" : " · 无文档");
+    try {
+        const state = await checkBridge();
+        show(ps + (state.provider === "codex" ? "\nCodex 后台已连接（ChatGPT 登录）。" : "\nGPT 桌面窗口可用。"));
+    }
+    catch (error) { show(ps + "\n" + error.message); }
+});
+bind("loadPrompt", async () => {
+    const file = await fs.getFileForOpening({ types: ["txt"] });
+    if (file) { clearAppliedPreset(); $("prompt").value = (await file.read()).replace(/^\uFEFF/, ""); saveDraft(); }
+});
+const categoryGroup = "choices-presetCategories";
+let managedCategory;
+function syncCategories(selected = $("presetCategory").value) {
+    storeCategories();
+    fillCategories(selected);
+    persist($("preset").value);
+    updatePresetEditor();
+    registerCategoryOrder();
+}
+function registerCategoryOrder() {
+    const ids = categoryNames.slice(), order = presetCategories.slice();
+    groups.set(categoryGroup,{ids, labels:ids, order, apply(save) {
+        if (!save) return;
+        presetCategories.splice(0,presetCategories.length,...order);
+        syncCategories();
+    }});
+    $("orderGroup").querySelector('option[value="'+categoryGroup+'"]').disabled = ids.length < 2;
+}
+function remapCategory(from, to) {
+    const selected = $("presetCategory").value;
+    for (const key of defaultCategories) if (categoryOrigins[key] === from) categoryOrigins[key] = to;
+    for (const item of [...presets,...builtinPresets]) if (item.category === from) item.category = to;
+    if (activePresetCategory === from) activePresetCategory = to;
+    if (appliedPreset && activePresetCard === from + ":" + appliedPreset) activePresetCard = to + ":" + appliedPreset;
+    const key = "ps-gpt-order-v1-choices-presetCards-";
+    const oldOrder = readPreference(key+from, []);
+    if (oldOrder.length) preferences.setItem(key+to, JSON.stringify([...new Set([...readPreference(key+to, []),...oldOrder])]));
+    preferences.removeItem(key+from);
+    syncCategories(selected === from ? to : selected);
+}
+function renderCategories(name, notice = "") {
+    managedCategory = name;
+    $("categoryName").value = name;
+    $("categoryNotice").textContent = notice;
+    $("categoryDelete").hidden = true;
+    $("categoryEdit").hidden = false;
+    $("deleteCategory").disabled = presetCategories.length < 2;
+    const list = $("categoryList");
+    list.replaceChildren();
+    const items = allPresets();
+    renderMoves(list, presetCategories, (from,to) => {
+        const moved = presetCategories[from];
+        presetCategories.splice(to,0,presetCategories.splice(from,1)[0]);
+        syncCategories();
+        renderCategories(moved, "顺序已保存");
+    }, (row, title) => {
+        const pick = document.createElement("button");
+        pick.textContent = "⠿  " + title + "  ·  " + items.filter(p => p.category === title).length;
+        pick.setAttribute("aria-pressed", String(title === name));
+        pick.onclick = () => { renderCategories(title); $("categoryName").select(); };
+        row.appendChild(pick);
+    });
+    list.children[presetCategories.indexOf(name)]?.scrollIntoView({block:"nearest"});
+}
+bind("manageCategories", () => {
+    $("categoryDialog").showModal();
+    renderCategories($("presetCategory").value || activePresetCategory);
+});
+bind("categoryDone", () => $("categoryDialog").close());
+for (const action of ["addCategory","renameCategory"]) bind(action, () => {
+    const name = $("categoryName").value.trim();
+    if (!isCategory(name) || presetCategories.includes(name)) {
+        $("categoryNotice").textContent = !name ? "请填写分类名称。" : "分类名重复或无效，请换一个名称。";
+        $("categoryName").select();
+        return;
+    }
+    for (const list of [categoryNames,presetCategories]) {
+        if (action === "addCategory") list.push(name);
+        else list[list.indexOf(managedCategory)] = name;
+    }
+    if (action === "renameCategory") remapCategory(managedCategory,name);
+    else syncCategories($("preset").value ? $("presetCategory").value : name);
+    renderCategories(name, "分类已保存");
+});
+bind("deleteCategory", () => {
+    if (presetCategories.length < 2) return;
+    const count = allPresets().filter(item => item.category === managedCategory).length;
+    $("categoryTarget").replaceChildren();
+    for (const name of presetCategories) if (name !== managedCategory) option($("categoryTarget"),name,name);
+    $("categoryDeleteNote").textContent = "删除「" + managedCategory + "」？其中 " + count + " 个预设将保留并移至所选分类。";
+    $("categoryNotice").textContent = "";
+    $("categoryEdit").hidden = true;
+    $("categoryDelete").hidden = false;
+    $("categoryTarget").focus();
+});
+bind("cancelCategoryDelete", () => renderCategories(managedCategory));
+bind("confirmCategoryDelete", () => {
+    const to = $("categoryTarget").value;
+    if (!presetCategories.includes(to) || to === managedCategory) return;
+    for (const list of [categoryNames,presetCategories]) list.splice(list.indexOf(managedCategory),1);
+    remapCategory(managedCategory,to);
+    renderCategories(to,"分类已删除，预设已移至「" + to + "」");
+});
+function selectedPreset() {
+    return allPresets().find(item => item.name === $("preset").value);
+}
+function updatePresetEditor() {
+    const current = selectedPreset();
+    $("presetEditTitle").textContent = current ? "编辑预设" : "新建预设";
+    $("remove").disabled = !current;
+    $("save").textContent = current ? "保存修改" : "保存";
+    $("replaceSettingsRow").hidden = !current || !!current.promptOnly || !$("presetSettings").checked;
+    if ($("replaceSettingsRow").hidden) $("replaceSettings").checked = false;
+    $("presetSettingsHelp").textContent = !$("presetSettings").checked ? "仅套用提示词，保留生成页参数。" :
+        current && !current.promptOnly && !$("replaceSettings").checked ? "保留预设原有的生成参数。" :
+        "保存当前来源、出图模式、尺寸、质量和背景。";
+}
+function editPreset(item) {
+    $("preset").value = item?.name || "";
+    $("name").value = item?.name || "";
+    $("presetCategory").value = item?.category || (item ? "我的" : activePresetCategory);
+    $("presetPrompt").value = item ? item.prompt : $("prompt").value;
+    $("presetSettings").checked = !!item && !item.promptOnly;
+    $("replaceSettings").checked = false;
+    updatePresetEditor();
+    saveDraft();
+}
+function editorValue() {
+    const current = selectedPreset();
+    const data = {name:$("name").value, category:$("presetCategory").value,
+        prompt:$("presetPrompt").value, promptOnly:!$("presetSettings").checked};
+    if (!data.prompt.trim() && data.promptOnly) throw Error("请填写预设提示词。");
+    for (const field of fields.slice(1)) {
+        if (!data.promptOnly) data[field] = current && !current.promptOnly && !$("replaceSettings").checked ? current[field] : $(field).value;
+    }
+    return validate(data);
+}
+bind("managePresets", () => {
+    selectTab("presets", true);
+    revealField("preset");
+});
+bind("newPreset", () => {
+    editPreset(null);
+    revealField("name");
+    $("name").focus();
+});
+bind("copyPresetPrompt", () => {
+    $("presetPrompt").value = $("prompt").value;
+    saveDraft();
+});
+$("presetSettings").addEventListener("change", updatePresetEditor);
+$("replaceSettings").addEventListener("change", updatePresetEditor);
+$("preset").addEventListener("change", () => {
+    editPreset(selectedPreset());
+    revealField("name");
+});
+function savePreset() {
+    const previous = selectedPreset();
+    const valid = editorValue();
+    if (previous?.name !== valid.name && allPresets().some(p => p.name === valid.name))
+        throw Error("已有同名预设，请换一个名称。");
+    if (previous && previous.name !== valid.name) hideBuiltin(previous.name);
+    const index = presets.findIndex(p => p.name === previous?.name);
+    if (index < 0) presets.push(valid);
+    else presets[index] = valid;
+    if (previous && appliedPreset === previous.name) {
+        appliedPreset = valid.name;
+        activePresetCard = valid.category + ":" + valid.name;
+    }
+    activePresetCategory = valid.category;
+    persist(valid.name);
+    editPreset(valid);
+    show("已保存预设「" + valid.name + "」");
+    return valid;
+}
+bind("save", savePreset);
+bind("usePreset", () => {
+    if (running || $("prompt").readOnly) throw Error("请等待当前任务完成。");
+    const item = selectedPreset();
+    if (!item || item.name !== $("name").value || (item.category || "我的") !== $("presetCategory").value ||
+        item.prompt !== $("presetPrompt").value || !!item.promptOnly === $("presetSettings").checked || $("replaceSettings").checked)
+        throw Error("请先保存预设，再套用。");
+    applyPreset(item);
+    selectTab("generate", true);
+    revealField("prompt");
+    show("已套用预设：" + item.name);
+});
+bind("remove", async () => {
+    const item = selectedPreset();
+    if (!item) return;
+    const dialog = $("deletePresetDialog");
+    $("deletePresetText").textContent = "将从预设页和生成页移除「" + item.name + "」。当前生成提示词会保留。";
+    dialog.returnValue = "cancel";
+    dialog.showModal();
+    await new Promise(resolve => dialog.addEventListener("close", resolve, {once:true}));
+    if (dialog.returnValue !== "remove") return;
+    hideBuiltin(item.name);
+    presets = presets.filter(p => p.name !== item.name);
+    if (appliedPreset === item.name) appliedPreset = activePresetCard = "";
+    persist("");
+    editPreset(null);
+    show("已删除预设「" + item.name + "」");
+});
+bind("restorePresets", () => {
+    hiddenPresets.clear();
+    persist($("preset").value);
+    show("已恢复内置预设，同名自定义内容保留。");
+});
+bind("import", async () => {
+    const file = await fs.getFileForOpening({ types: ["json"] });
+    if (!file) return;
+    const packet = JSON.parse((await file.read()).replace(/^\uFEFF/, ""));
+    if (packet.version !== 1 || !Array.isArray(packet.presets) || packet.presets.length > 200) throw Error("不支持的预设文件。");
+    const incoming = Array.isArray(packet.categories) ? packet.categories.filter(isCategory) : [];
+    const merged = [...new Set([...categoryNames, ...incoming])];
+    const imported = packet.presets.map(item => validate(item, merged));
+    for (const name of merged) if (!categoryNames.includes(name)) {
+        categoryNames.push(name);
+        presetCategories.push(name);
+    }
+    if (Array.isArray(packet.hiddenPresets)) packet.hiddenPresets.forEach(hideBuiltin);
+    for (const value of imported) presets = presets.filter(item => item.name !== value.name).concat(value);
+    syncCategories();
+    editPreset(null);
+    show("已导入 " + imported.length + " 个预设。同名预设已覆盖。");
+});
+bind("export", async () => {
+    const file = await fs.getFileForSaving("ps-gpt-presets.json", { types: ["json"] });
+    if (file) await file.write(JSON.stringify({ version: 1, presets, categories:presetCategories, hiddenPresets:[...hiddenPresets] }, null, 2));
+});
+function matchingPresetName(text) {
+    const prompt = text.trim();
+    if (!prompt) return "";
+    const names = new Set();
+    for (const item of allPresets()) if (item.prompt.trim() === prompt) names.add(item.name);
+    return names.size === 1 ? [...names][0] : "";
+}
+function applyPreset(value) {
+    appliedPreset = value.name;
+    activePresetCard = (value.category || "我的") + ":" + value.name;
+    activePresetCategory = value.category || "我的";
+    $("prompt").value = value.prompt;
+    if (!value.promptOnly) for (const field of fields.slice(1)) {
+        if (field === "model" && value.model !== "default" && !modes.includes(value.model)) {
+            option($("model"), value.model, value.model + "（待检测）");
+        }
+        $(field).value = value[field];
+    }
+    editPreset(value);
+    renderReferences();
+    renderPresetCards();
+}
+bind("cancel", async () => {
+    if (running) {
+        running.cancelled = true;
+        if (running.published) await write(running.job, "cancel", "1");
+        show("已请求取消。");
+    }
+});
+function previewPlacement(entries) {
+    const dialog = $("placementPreview");
+    const image = $("previewImage");
+    const choice = $("previewChoice");
+    const confirm = $("confirmPlacement");
+    const later = $("deferPlacement");
+    let imageUrl;
+    let outcome = "later";
+    const showEntry = () => {
+        if (imageUrl) URL.revokeObjectURL(imageUrl);
+        const entry = entries[Number(choice.value)];
+        $("previewDimensions").textContent = entry.result.width && entry.result.height
+            ? entry.result.width + " × " + entry.result.height + " px" : "";
+        $("previewDimensions").textContent += " · " + (entry.task.presetName || "自定义");
+        const data = disk.readFileSync(path.join(entry.job.nativePath, "result.png"));
+        imageUrl = URL.createObjectURL(new Blob([new Uint8Array(data)], { type: "image/png" }));
+        image.src = imageUrl;
+        $("previewError").textContent = entry.result.upscaleWarning || "";
+        confirm.disabled = false;
+    };
+    choice.innerHTML = "";
+    entries.forEach(({ job }, index) => option(choice, String(index), new Date(Number(job.name.split("-")[1])).toLocaleString()));
+    choice.hidden = entries.length === 1;
+    choice.value = "0";
+    showEntry();
+    choice.onchange = () => {
+        try { showEntry(); } catch (error) {
+            image.removeAttribute("src");
+            confirm.disabled = true;
+            $("previewError").textContent = error.message;
+        }
+    };
+    return new Promise(resolve => {
+        dialog.oncancel = event => { if (later.disabled) event.preventDefault(); };
+        dialog.onclose = () => {
+            if (imageUrl) URL.revokeObjectURL(imageUrl);
+            image.removeAttribute("src");
+            resolve(outcome);
+        };
+        $("openPreviewFolder").onclick = async () => {
+            const { job } = entries[Number(choice.value)];
+            const archive = path.join(path.dirname(job.nativePath), "results");
+            const target = disk.existsSync(path.join(archive, job.name + ".png")) ? archive : job.nativePath;
+            try { await host("openFolder", [target]); }
+            catch (error) { $("previewError").textContent = error.message; }
+        };
+        later.onclick = async () => {
+            confirm.disabled = later.disabled = choice.disabled = true;
+            try {
+                await removeTask(entries[Number(choice.value)].job);
+                outcome = "abandoned";
+                dialog.close();
+            } catch (error) {
+                $("previewError").textContent = "缓存清理失败：" + error.message;
+            } finally {
+                confirm.disabled = later.disabled = choice.disabled = false;
+            }
+        };
+        confirm.onclick = async () => {
+            confirm.disabled = later.disabled = choice.disabled = true;
+            const { job, task, result } = entries[Number(choice.value)];
+            $("previewError").textContent = "正在置入 Photoshop…";
+            try {
+                await place(job, task, result);
+                outcome = "inserted";
+                try { await removeTask(job); } catch (error) { console.warn(error.message); }
+                dialog.close();
+            } catch (error) {
+                $("previewError").textContent = error.message + " 图片已保留，可调整文档后再试。";
+            } finally {
+                confirm.disabled = later.disabled = choice.disabled = false;
+            }
+        };
+        dialog.showModal();
+    });
+}
+bind("pendingPreview", async () => {
+    if ($("run").disabled || $("placementPreview").open) return;
+    const root = await getFolder();
+    const entries = [];
+    for (const job of (await root.getEntries()).sort((a, b) => b.name.localeCompare(a.name))) {
+        if (!/^psgpt-[0-9]{13}-[a-f0-9]+$/.test(job.name) ||
+            !disk.existsSync(path.join(job.nativePath, "pending-placement"))) continue;
+        const task = await readJson(job, "task.json");
+        const result = await readJson(job, "status.json");
+        if (task?.id === job.name && result?.stage === "done") entries.push({ job, task, result });
+    }
+    if (!entries.length) { show("暂无待置入的成图。"); return; }
+    const outcome = await previewPlacement(entries);
+    if (outcome === "inserted") {
+        setProgress("complete");
+        show("已置入 Photoshop。");
+        playSound(completionSound).catch(error => console.warn(error.message));
+    } else if (outcome === "abandoned") { setProgress("cancelled"); show("已放弃置入，任务缓存已清理或交由后台清理。"); }
+});
+
+const skillStoreKey = "ps-gpt-custom-skills-v1";
+const skillLibrary = readPreference(skillStoreKey, { custom:[], removed:[] });
+let builtinSkills = [];
+let editingSkill = null;
+function currentCustomSkill() {
+    return skillLibrary.custom.find(item => item.id === $("promptSkill").value);
+}
+function refreshSkillControls() {
+    const id = $("promptSkill").value;
+    $("editSkill").disabled = !!running || !currentCustomSkill();
+    $("deleteSkill").disabled = !!running || !id;
+    $("deleteSkill").textContent = currentCustomSkill() ? "删除" : "移除";
+    $("restoreSkills").hidden = !skillLibrary.removed.length;
+    if (!running) $("applySkill").disabled = !id;
+}
+function renderSkills(selected = preferences.getItem("ps-gpt-active-skill")) {
+    const list = builtinSkills.filter(item => !skillLibrary.removed.includes(item.id)).concat(skillLibrary.custom);
+    const select = $("promptSkill");
+    const signature = JSON.stringify(list.map(s => [s.id, s.name]));
+    if (select.dataset.signature !== signature) {
+        select.textContent = "";
+        for (const item of list) option(select, item.id, item.name);
+        if (!list.length) option(select, "", "暂无技能");
+        select.dataset.signature = signature;
+    }
+    if (selected && list.some(item => item.id === selected)) select.value = selected;
+    refreshSkillControls();
+}
+function storeSkills(custom, removed, selected) {
+    preferences.setItem(skillStoreKey, JSON.stringify({ custom, removed }));
+    skillLibrary.custom = custom;
+    skillLibrary.removed = removed;
+    preferences.setItem("ps-gpt-active-skill", selected || "");
+    renderSkills(selected);
+}
+function openSkillEditor(item, remove = false) {
+    editingSkill = { id: item.id, remove };
+    $("skillTitle").textContent = remove ? "确认移除技能" : item.id ? "编辑 Skill" : "新建 Skill";
+    $("skillName").value = item.name;
+    $("skillText").value = item.text || "";
+    $("skillName").readOnly = remove;
+    $("skillText").parentElement.hidden = remove;
+    $("saveSkill").textContent = remove ? "确认移除" : "保存";
+    $("skillHint").textContent = remove ? (item.text ? "将删除此自定义技能的本地副本，原文件不受影响。" : "将从插件列表移除，之后可恢复内置技能。")
+        : "仅在应用时将技能说明和参考图发送给优化服务。支持 UTF-8 文本，最多 64 KB。";
+    $("skillDialog").showModal();
+}
+$("promptSkill").addEventListener("change", () => {
+    preferences.setItem("ps-gpt-active-skill", $("promptSkill").value);
+    refreshSkillControls();
+});
+bind("newSkill", () => openSkillEditor({name:""}));
+bind("editSkill", () => openSkillEditor(currentCustomSkill()));
+bind("deleteSkill", () => openSkillEditor(currentCustomSkill() || builtinSkills.find(s => s.id === $("promptSkill").value), true));
+bind("restoreSkills", () => storeSkills(skillLibrary.custom, [], $("promptSkill").value));
+bind("cancelSkill", () => $("skillDialog").close());
+bind("uploadSkill", async () => {
+    const file = await fs.getFileForOpening({types:["md","txt"]});
+    if (!file) return;
+    if (!file.isFile || !/\.(md|txt)$/i.test(file.name) || disk.statSync(file.nativePath).size > 65536)
+        throw Error("请选择 64 KB 以内的 SKILL.md、Markdown 或 TXT 文件。");
+    const text = (await file.read()).replace(/^\uFEFF/,"").trim();
+    if (!text || /[\0\uFFFD]/.test(text)) throw Error("技能文件为空或编码不正确，请使用 UTF-8。");
+    const name = text.match(/^name:\s*["']?([^\r\n"']+)/m)?.[1] ||
+        (/^skill\.md$/i.test(file.name) ? path.basename(path.dirname(file.nativePath)) : file.name.replace(/\.[^.]+$/,""));
+    openSkillEditor({name:name.trim().slice(0,48),text});
+});
+bind("saveSkill", () => {
+    try {
+        const { id, remove } = editingSkill;
+        if (remove) {
+            const custom = skillLibrary.custom.filter(item => item.id !== id);
+            const removed = custom.length === skillLibrary.custom.length ? [...skillLibrary.removed,id] : skillLibrary.removed;
+            storeSkills(custom,removed,"");
+        } else {
+            const name = $("skillName").value.trim(), text = $("skillText").value.trim();
+            if (!name || !text || buffers.byteLength(text,"utf8") > 65536) throw Error("请填写名称及 64 KB 以内的技能说明。");
+            if ([...builtinSkills,...skillLibrary.custom].some(s => s.id !== id && s.name === name)) throw Error("名称重复，请换一个名称。");
+            const item = {id:id || "local-" + Date.now(),name,text};
+            storeSkills([...skillLibrary.custom.filter(s => s.id !== id),item],skillLibrary.removed,item.id);
+        }
+        $("skillDialog").close();
+    } catch (error) { $("skillHint").textContent = error.message; }
+});
+
+function updateRoleService() {
+    const service = $("optimizeProvider");
+    $("roleService").textContent = service.selectedOptions[0]?.textContent || "请选择优化服务";
+    $("roleService").title = $("roleService").textContent;
+}
+$("optimizeProvider").addEventListener("change", updateRoleService);
+const roleActions = { identify: "识别角色", write: "根据角色写提示词", composite: "编写半合成提示词" };
+async function generateTask(optimizing, action, source) {
+    const linked = optimizing && action !== "identify" && $("linkSkill").checked;
+    const selectedSkill = linked || action === "skill" ? $("promptSkill").value : "";
+    const composite = linked && $("halfComposite").checked;
+    const roleName = linked || action === "write" || action === "composite" ? $("roleName").value.trim() : "";
+    if (action === "write" && !roleName) {
+        $("roleName").focus();
+        throw Error("请先识别当前图层，或手动输入角色名或外观描述。");
+    }
+    const imageOnly = !optimizing && ["layerOnly", "imagesOnly"].includes(source);
+    const referenceFiles = !action && (optimizing || imageSources.includes(source)) ? references.slice() : [];
+    const typed = $("prompt").value;
+    // Snapshot the name with the text, before bridge checks or PS capture can yield.
+    const presetName = imageOnly || optimizing ? "" : appliedPreset || matchingPresetName(typed);
+    const requirements = !linked && (action === "write" || action === "composite") && roleResult?.output === typed
+        ? roleResult.requirements : typed.trim();
+    const prompt = action === "identify" ? "" : imageOnly ? "根据参考图生成一张图片，保留其主体、构图、色彩和风格。" : requirements;
+    if (!prompt && !action && !linked && !(optimizing && referenceFiles.length)) throw Error("请输入提示词或添加参考图。");
+    if (!optimizing && ["promptImages", "imagesOnly"].includes(source) && !referenceFiles.length) {
+        throw Error("请在下方添加至少一张参考图。");
+    }
+    const model = $("model").value || "default";
+    const serviceField = $(optimizing ? "optimizeProvider" : "imageProvider");
+    const provider = serviceField.value;
+    const jimengUrls = provider === "jimeng" ? $("jimengUrls").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean) : undefined;
+    if (provider === "jimeng" && source !== "text")
+        throw Error("即梦官方 API 请选「仅提示词」并按需填写参考图网址。图层及本地文件请用即梦网页端或兼容 API。");
+    if (!provider) throw Error("请选择可用的 AI 供应商。");
+    const bridge = await checkBridge(provider === "codex");
+    if (serviceField.value !== provider) throw Error("供应商设置已变化，请重新选择。");
+    if (roleActions[action] && !bridge.roleActions) throw Error("请启动支持角色识别的新版桥接助手。");
+    if (action === "skill" && !bridge.halfComposite) throw Error("请启动支持选区技能的新版桥接助手。");
+    if (linked && !bridge.linkedSkill) throw Error("请更新并重启支持技能联动的桥接助手。");
+    if ((linked || action === "skill") && selectedSkill !== $("promptSkill").value) throw Error("技能列表已变化，请重新选择技能。");
+    const custom = linked || action === "skill" ? currentCustomSkill() : null;
+    if (custom && !bridge.customSkills) throw Error("请启动支持自定义技能的新版桥接助手。");
+    const skill = linked || action === "skill" ? $("promptSkill").value
+        : action === "composite" && bridge.skills?.some(s => s.id === "cos-orbit-effects-prompts") ? "cos-orbit-effects-prompts" : "";
+    if ((linked || action === "skill") && !skill) throw Error("请选择一个选区技能。");
+    if (provider !== "codex" && !bridge.apiProviders) throw Error("请启动支持 API 的新版桥接助手。");
+    if (["grs", "aji", "momo"].includes(provider) && !bridge.configurableChannels) throw Error("请启动支持该 API 渠道的新版助手。");
+    if (!optimizing && provider === "gemini" && !bridge.geminiImages) throw Error("请启动支持 Gemini 出图的新版助手。");
+    if (provider === "geminiApp" && !bridge.geminiAppSilent) throw Error("请先启动支持 Gemini App 静默模式的新版助手。");
+    if (optimizing && !bridge.promptOptimization) throw Error("请启动支持提示词优化的新版桥接助手。");
+    if (!optimizing && !bridge.placementPreview) throw Error("请启动支持成图预览的新版桥接助手。");
+    if (referenceFiles.length && bridge.protocol !== 2) throw Error("请启动支持多图的新版桥接助手。");
+    if (!optimizing && model !== "default" && !modes.includes(model)) throw Error("当前桥接校准不包含该模式。");
+    const analysisSource = linked ? (["layer","layerOnly"].includes(source) ? "layer" : "selection")
+        : action === "identify" ? "layer"
+        : action === "composite" ? (["selection", "edit"].includes(source) ? "selection" : "layer")
+        : action === "skill" ? (["layer", "layerOnly"].includes(source) ? "layer" : "selection") : "";
+    const { doc } = optimizing && !analysisSource ? { doc: null } : await getContext();
+    const kind = optimizing ? "optimize" : source === "layerOnly" ? "layer" : documentSources.includes(source) ? source : "text";
+    if (referenceFiles.length > (analysisSource ? maxReferences-1 : referenceSlots(optimizing ? "text" : source))) {
+        selectTab("references");
+        throw Error("参考图总数最多 8 张，含 Photoshop 来源。请移除一张本地图片。");
+    }
+    const root = await getFolder();
+    const id = "psgpt-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+    const job = await root.createFolder(id);
+    running = { job, published: false, cancelled: false };
+    $("run").disabled = $("exchangeChoose").disabled = $("folder").disabled = $("kind").disabled = true;
+    renderReferences();
+    $("cancel").disabled = false;
+    let acknowledged = false;
+    try {
+        show("正在准备素材…");
+        const bounds = optimizing && !analysisSource ? null : await capture(job, doc, analysisSource || kind);
+        const attachments = stageReferences(job, referenceFiles);
+        if (running.cancelled) { setProgress("cancelled"); show("已取消。"); return; }
+        const task = {
+            presetName, jimengUrls,
+            providerName: ["codex","geminiApp"].includes(provider) ? provider : serviceField.options[serviceField.selectedIndex].textContent,
+            id, kind, model, provider, prompt, bounds, attachments, documentId: doc && doc.id, confirmPlacement: !optimizing,
+            analysisSource, skill, skillText: custom?.text, linkedSkill: linked,
+            roleAction: linked ? (composite ? "composite" : "") : roleActions[action] ? action : "", roleName,
+            openaiModel: !optimizing && provider === "openai" ? $("additionalModel").value : "",
+            openaiQuality: !optimizing && provider === "openai" ? $("additionalQuality").value : "",
+            codexModel: !optimizing && provider === "codex" ? $("additionalModel").value : "",
+            codexThinking: !optimizing && provider === "codex" ? $("additionalQuality").value : "",
+            resolution: !optimizing && ["gemini", "geminiApp"].includes(provider) ? $("resolution").value : "",
+            geminiModel: !optimizing && provider === "gemini" ? $("geminiModel").value : "",
+            geminiThinking: !optimizing && provider === "gemini" ? $("geminiThinking").value : "",
+            upscale4k: !optimizing && ["gemini", "geminiApp"].includes(provider) && !$("upscaleField").hidden && $("upscale4k").checked,
+            documentWidth: doc && doc.width, documentHeight: doc && doc.height,
+            size: $("size").value, quality: $("quality").value, background: $("background").value
+        };
+        await write(job, "task.json", JSON.stringify(task));
+        await write(job, "ready", "1");
+        running.published = true;
+        if (running.cancelled) await write(job, "cancel", "1");
+        const start = Date.now();
+        while (Date.now() - start < 1000 * 60 * 15) {
+            const state = await readJson(job, "status.json");
+            if (state && ["done", "error", "cancelled"].includes(state.stage)) {
+                acknowledged = true;
+                if (state.stage === "cancelled" || running.cancelled) { setProgress("cancelled"); show("已取消。"); return; }
+                if (state.stage === "error") throw Error(state.message);
+                if (optimizing) {
+                    if (typeof state.optimizedPrompt !== "string" || !state.optimizedPrompt.trim()) {
+                        throw Error("未收到可回填的优化提示词。");
+                    }
+                    setProgress("optimizeApply", action === "identify" ? "回填角色" : "");
+                    $("cancel").disabled = true;
+                    try { await removeTask(job); } catch (error) { console.warn(error.message); }
+                    running.cleaned = true;
+                    if (action === "identify") {
+                        $("roleName").value = state.optimizedPrompt.trim().replace(/\s+/g, " ").slice(0, 120);
+                        selectTab("generate");
+                        saveDraft();
+                        revealField("roleName");
+                        setProgress("optimized", "角色已回填");
+                        show("角色栏已更新，可手动修正后再写提示词。");
+                        return;
+                    }
+                    const needsClarification = (linked || action) && state.optimizedPrompt.trim().startsWith("需要补充：");
+                    if (needsClarification) {
+                        setProgress("optimized", "需要补充信息");
+                        show(state.optimizedPrompt);
+                        return;
+                    }
+                    $("prompt").value = state.optimizedPrompt;
+                    roleResult = !linked && (action === "write" || action === "composite") ? { output: $("prompt").value, requirements } : null;
+                    saveDraft();
+                    selectTab("generate");
+                    revealField("prompt");
+                    setProgress("optimized");
+                    show(linked ? (composite ? "技能与半合成提示词已融合回填。" : "技能与提示词已融合回填。") : action === "composite" ? "半合成提示词已回填。" : action === "write" ? "角色提示词已回填。" : "提示词已回填。");
+                    return;
+                }
+                acknowledged = false;
+                setProgress("preview");
+                show("成图已就绪，请在预览中确认置入。");
+                $("cancel").disabled = true;
+                const outcome = await previewPlacement([{ job, task, result: state }]);
+                if (outcome === "abandoned") {
+                    setProgress("cancelled");
+                    show("已放弃置入，任务缓存已清理或交由后台清理。");
+                    return;
+                }
+                if (outcome !== "inserted") {
+                    show("成图已保留，可从「待置入」重新预览。");
+                    return;
+                }
+                setProgress("complete");
+                show("已置入 Photoshop。");
+                playSound(completionSound).catch(error => console.warn(error.message));
+                return;
+            }
+            if (!running.cancelled) {
+                if (state && progressStages[state.stage] && progressStage !== state.stage) {
+                    setProgress(state.stage, state.stage === "optimizing" && roleActions[action] ? "正在" + roleActions[action] : "");
+                }
+                const message = state ? state.message : "等待桥接助手接收任务";
+                show(message + " · " + Math.floor((Date.now() - start) / 1000) + " 秒");
+            }
+            await sleep(850);
+        }
+        await write(job, "cancel", "1");
+        throw Error("等待超时，已请求助手取消。");
+    } finally {
+        const shouldClean = !running.cleaned && (acknowledged || !running.published);
+        running = null;
+        $("exchangeChoose").disabled = $("folder").disabled = $("kind").disabled = false;
+        renderReferences();
+        $("cancel").disabled = true;
+        if (shouldClean) await removeTask(job);
+    }
+}
+const taskButtons = ["run", "optimizePrompt", "halfComposite", "linkSkill", "identifyRole", "rolePrompt", "applySkill", "promptSkill", "uploadSkill", "newSkill", "editSkill", "deleteSkill", "restoreSkills"];
+async function confirmPromptSource(source, text) {
+    const dialog = $("sourceDialog");
+    const label = source === "layerOnly" ? "仅图层参考" : "仅下方图片";
+    $("sourceNote").textContent = "当前来源为「" + label + "」，会忽略下方提示词。本次选择不改变已保存的来源。";
+    const preset = appliedPreset || matchingPresetName(text);
+    $("sourceExcerpt").textContent = (preset ? "预设 · " + preset + "\n" : "") + text;
+    $("sourceOmit").textContent = "忽略提示词，" + label;
+    dialog.returnValue = "cancel";
+    dialog.showModal();
+    await new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+    return dialog.returnValue;
+}
+async function runTask(optimizing, action = "") {
+    if (running || $("run").disabled) return;
+    if ($("sourceDialog").open) return;
+    let source = $("kind").value || "text";
+    const imageOnly = !optimizing && ["layerOnly", "imagesOnly"].includes(source);
+    if (imageOnly && $("prompt").value.trim()) {
+        const choice = await confirmPromptSource(source, $("prompt").value.trim());
+        if (choice === "include") source = source === "layerOnly" ? "layer" : "promptImages";
+        else if (choice !== "omit") return;
+    }
+    if (!action && !imageOnly && !$("prompt").value.trim() && !(optimizing && (references.length || $("linkSkill").checked))) {
+        throw Error(optimizing ? "请输入提示词或添加参考图。" : "请输入提示词。");
+    }
+    if (!optimizing) {
+        try { unlockSound().catch(() => {}); } catch (_) {}
+    }
+    for (const id of taskButtons) $(id).disabled = true;
+    $("roleName").readOnly = true;
+    if (optimizing) {
+        $("prompt").readOnly = true;
+        $("loadPrompt").disabled = $("preset").disabled = true;
+    }
+    setProgress(optimizing ? "optimizePrepare" : "prepare", roleActions[action] ? "准备" + roleActions[action] : "");
+    try { await generateTask(optimizing, action, source); }
+    catch (error) {
+        setProgress("error");
+        if (!optimizing) playSound(failureSound).catch(audioError => console.warn(audioError.message));
+        throw error;
+    }
+    finally {
+        for (const id of taskButtons) $(id).disabled = false;
+        $("roleName").readOnly = false;
+        refreshSkillControls();
+        if (optimizing) {
+            $("prompt").readOnly = false;
+            $("loadPrompt").disabled = $("preset").disabled = false;
+        }
+    }
+}
+bind("run", () => runTask(false));
+bind("optimizePrompt", () => runTask(true));
+bind("identifyRole", () => runTask(true, "identify"));
+bind("rolePrompt", () => runTask(true, $("halfComposite").checked ? "composite" : "write"));
+bind("applySkill", () => runTask(true, "skill"));
+bind("openLayerExport", async () => {
+    const root = await getFolder();
+    const directory = path.join(root.nativePath, "layer-exports");
+    disk.mkdirSync(directory, { recursive: true });
+    await host("openFolder", [directory]);
+});
+let layerMatch = null;
+let matchingLayer = false;
+const matchSliders = { lightness: $("matchLightness"), colorRange: $("matchIntensity"), fade: $("matchFade") };
+function matchSettings() {
+    return { lightness: Number(matchSliders.lightness.value), colorRange: Number(matchSliders.colorRange.value), fade: Number(matchSliders.fade.value) };
+}
+function lockLayerMatch(locked) {
+    $("layerMatchReference").disabled = locked || !!layerMatch?.token;
+    $("layerAlignMode").disabled = locked || !!layerMatch?.token;
+    $("layerColorSettings").disabled = locked;
+    for (const id of ["matchColor", "alignLayer", "layerMatchApply", "layerMatchPreview", "layerMatchCancel"]) $(id).disabled = locked;
+}
+function layerMatchAction(id, action) {
+    bind(id, async () => {
+        if (matchingLayer) return;
+        matchingLayer = true;
+        lockLayerMatch(true);
+        try { await action(); } finally { matchingLayer = false; lockLayerMatch(false); }
+    });
+}
+function matchHelp() {
+    if (layerMatch?.mode === "color") return "选择 RGB 像素图层。开启预览后，拖动滑杆可实时查看效果。";
+    return $("layerAlignMode").value === "content" ? "请先在原文档框选两个图层共有的清晰细节。"
+        : "将目标图层的内容中心移到参考图层的内容中心。";
+}
+$("layerAlignMode").addEventListener("change", () => { $("layerMatchHelp").textContent = matchHelp(); });
+async function updateMatchPreview(session) {
+    while (session.pending) {
+        const settings = session.pending;
+        session.pending = null;
+        try {
+            await host("updateMatch", [session.token, settings]);
+            session.error = null;
+        } catch (error) {
+            session.error = error;
+            show(error.message);
+        }
+    }
+}
+for (const input of Object.values(matchSliders)) {
+    input.addEventListener("input", () => {
+        input.nextElementSibling.value = input.value;
+        const session = layerMatch;
+        if (!session?.token || session.mode !== "color" || matchingLayer) return;
+        session.pending = matchSettings();
+        if (!session.updating) session.updating = updateMatchPreview(session).finally(() => { session.updating = null; });
+    });
+}
+async function chooseLayerMatch(mode) {
+    if (layerMatch?.token) throw Error("请先确认或取消当前图层预览。");
+    const [docId, targetId, targetName, ...layers] = (await host("matchOptions", [])).split("|");
+    layerMatch = { docId: Number(docId), targetId: Number(targetId), mode };
+    const select = $("layerMatchReference");
+    select.replaceChildren();
+    for (const layer of layers) {
+        const [id, name] = layer.split(",");
+        option(select, id, decodeURIComponent(name));
+    }
+    $("layerMatchTarget").textContent = "目标图层：" + decodeURIComponent(targetName);
+    $("layerColorSettings").hidden = mode !== "color";
+    $("layerAlignSettings").hidden = mode === "color";
+    // Reuse the last color and alignment settings when opening a preview.
+    $("layerMatchHelp").textContent = matchHelp();
+    $("layerMatchPreview").hidden = false;
+    $("layerMatchApply").hidden = true;
+    $("layerMatchControls").hidden = false;
+    $("matchColor").setAttribute("aria-pressed", String(mode === "color"));
+    $("alignLayer").setAttribute("aria-pressed", String(mode === "align"));
+    $("layerMatchControls").scrollIntoView({ block: "nearest" });
+}
+layerMatchAction("matchColor", () => chooseLayerMatch("color"));
+layerMatchAction("alignLayer", () => chooseLayerMatch("align"));
+layerMatchAction("layerMatchPreview", async () => {
+    const { docId, targetId } = layerMatch;
+    const mode = layerMatch.mode === "color" ? "color" : $("layerAlignMode").value;
+    const token = Date.now().toString(36);
+    await host("previewMatch", [docId, targetId, Number($("layerMatchReference").value), mode, token, matchSettings()]);
+    layerMatch.token = token;
+    $("layerMatchPreview").hidden = true;
+    $("layerMatchApply").hidden = false;
+    $("layerMatchHelp").textContent = mode === "color" ? "拖动滑杆可在预览文档中查看颜色变化，满意后确认生成新图层。"
+        : "请在预览文档中检查位置，满意后确认生成新图层。";
+});
+async function finishLayerMatch(apply) {
+    if (layerMatch?.token) {
+        if (!apply) layerMatch.pending = null;
+        await layerMatch.updating;
+        if (apply && layerMatch.error) throw layerMatch.error;
+        await host("finishMatch", [layerMatch.token, apply]);
+    }
+    layerMatch = null;
+    $("layerMatchControls").hidden = true;
+    $("matchColor").removeAttribute("aria-pressed");
+    $("alignLayer").removeAttribute("aria-pressed");
+    show(apply ? "已在原文档生成调整后的新图层。" : "已取消图层调整。");
+}
+layerMatchAction("layerMatchApply", () => finishLayerMatch(true));
+layerMatchAction("layerMatchCancel", () => finishLayerMatch(false));
+bind("exportLayers", async () => {
+    const button = $("exportLayers");
+    if (running || button.disabled) return;
+    button.disabled = true;
+    try {
+        const { doc } = await getContext();
+        if (!doc) throw Error("请先打开要导出的 Photoshop 文档。");
+        const root = await getFolder();
+        const directory = path.join(root.nativePath, "layer-exports", new Date().toISOString().replace(/[:.]/g, "-"));
+        disk.mkdirSync(directory, { recursive: true });
+        show("正在分别导出 Photoshop 图层…");
+        const result = await host("exportLayers", [directory, doc.id]);
+        const divider = result.indexOf("|");
+        const count = result.slice(0, divider);
+        const skipped = result.slice(divider + 1);
+        show("已导出 " + count + " 个图层 PNG。\n" + directory + (skipped ? "\n未导出：\n" + skipped : ""));
+    } finally { button.disabled = false; }
+});
+for (const id of ["imageProvider", "optimizeProvider"]) {
+    const field = $(id);
+    const key = "ps-gpt-" + id;
+    const saved = preferences.getItem(key);
+    if (saved && Array.from(field.options).some(option => option.value === saved)) field.value = saved;
+    else if (saved) { option(field, saved, "等待同步供应商…"); field.value = saved; }
+    field.addEventListener("change", () => preferences.setItem(key, field.value));
+}
+renderResolution();
+renderAdditionalModels();
+updateRoleService();
+fillCategories(categoryOrigins["我的"]);
+updatePresets();
+restoreDraft();
+if (typeof draft.presetPrompt !== "string") {
+    const current = selectedPreset();
+    $("presetPrompt").value = current ? current.prompt : $("prompt").value;
+    $("presetSettings").checked = !!current && !current.promptOnly;
+}
+updatePresetEditor();
+renderPresetCards();
+// Keep fixed slots so cards can cross the two columns without moving other controls.
+const groups = new Map();
+for (const option of $("orderGroup").options) {
+    const key = option.value;
+    const nodes = key === "tabs" ? tabs.slice() : Array.from($(key).querySelectorAll(".card"));
+    const slots = nodes.map(node => {
+        const slot = document.createComment("panel slot");
+        node.before(slot);
+        return slot;
+    });
+    const labels = nodes.map(node => key === "tabs" ? node.textContent.trim()
+        : node.querySelector("h2,summary,.field-title").textContent.trim());
+    const ids = nodes.map((node,i)=>node.id || labels[i]);
+    const storage = "ps-gpt-order-v1-" + key;
+    const saved = readPreference(storage,[]);
+    if(key==="connection" && Array.isArray(saved)) {
+        const old=saved.indexOf("额度与累计用量");
+        if(old>=0) saved[old]="额度与用量";
+    }
+    const order = Array.from(new Set([...(Array.isArray(saved)?saved:[]),...ids])).filter(id=>ids.includes(id));
+    function apply(save) {
+        const sorted = order.map(id=>nodes[ids.indexOf(id)]);
+        slots.forEach((slot,i)=>slot.after(sorted[i]));
+        if (key === "tabs") tabs.splice(0,tabs.length,...sorted);
+        if (save) preferences.setItem(storage,JSON.stringify(order));
+    }
+    groups.set(key,{ids,labels,order,apply,nodes});
+    apply(false);
+}
+// Register each row independently so a move never detaches a caption from its field.
+function orderOption(key, title) {
+    option($("orderGroup"),key,title);
+    return $("orderGroup").lastElementChild;
+}
+function registerControls(key,title,nodes,labels) {
+    const ids = nodes.map((node,i)=>node.id || node.querySelector("[id]")?.id || labels[i]);
+    const storage = "ps-gpt-order-v1-"+key;
+    const saved = readPreference(storage,[]);
+    const order = [...new Set([...(Array.isArray(saved)?saved:[]),...ids])].filter(id=>ids.includes(id));
+    const slots = nodes.map(node=>{
+        const slot=document.createComment("control");
+        node.before(slot);
+        return slot;
+    });
+    function apply(save) {
+        slots.forEach((slot,i)=>slot.after(nodes[ids.indexOf(order[i])]));
+        const parent=slots[0].parentElement;
+        if (parent.matches(".role-actions,.skill-row"))
+            parent.style.gridTemplateColumns = order[0]===ids[0] ? "" : "auto minmax(0,1fr)";
+        if(save) preferences.setItem(storage,JSON.stringify(order));
+    }
+    orderOption(key,title);
+    groups.set(key,{ids,labels,order,apply});
+    apply(false);
+}
+function registerFields(key,title,selector,names) {
+    const nodes=Array.from(document.querySelectorAll(selector));
+    registerControls(key,title,nodes,names.split("|"));
+}
+registerControls("services","模型与渠道 · 字段",[$("imageProvider").parentElement,$("optimizeProvider").parentElement],["出图服务","优化服务"]);
+registerFields("outputs","输出设置 · 字段",".output-fields > *","出图模式|尺寸与质量|分辨率|Gemini API 出图模型|思考深度|其他模型与质量档|放大至 4K|背景");
+registerFields("sizeQuality","尺寸与质量",".output-fields > .grid > label","尺寸或比例|质量");
+registerFields("extraFields","其他模型与质量档","#additionalModelFields > label","出图模型|质量档");
+registerFields("sliders","校色 · 滑块","#layerColorSettings > label","亮度|颜色强度|渐隐");
+registerFields("roleRows","角色与半合成 · 行",".role-tools > .skill-row,.role-tools > .role-actions","角色识别|角色提示词与半合成");
+registerFields("money","Gemini API · 用量","#connection .grid > div","本月预估费用|本月预算剩余");
+registerControls("presetFields","保存预设 · 字段",[$("name").parentElement,$("presetCategory").parentElement,$("presetPrompt").parentElement],["预设名","分类","提示词"]);
+const rowNames = {
+    optimizePrompt:"提示词", roleName:"角色识别", rolePrompt:"角色提示词", promptSkill:"选区技能", newSkill:"技能管理",
+    matchColor:"图层调整", layerMatchPreview:"调整预览", addReferences:"本地参考图", exportLayers:"图层导出",
+    save:"预设管理", import:"预设文件", folder:"桥接状态", exchangeChoose:"交接目录", exchangeUp:"目录导航",
+    geminiApiLimits:"Gemini API", chooseSound:"完成提示音", chooseSoundFailure:"失败提示音",run:"底部操作",
+    exchangeFileCopy:"成图预览",saveSkill:"技能编辑",confirmPlacement:"待置入预览"
+};
+for (const [first,title] of Object.entries(rowNames)) {
+    const nodes=Array.from($(first).parentElement.children);
+    const labels=nodes.map(node=>({roleName:"角色名",promptSkill:"技能列表",jumpReferences:"参考图"})[node.id] || node.textContent.trim());
+    registerControls("row-"+first,title+" · 按钮",nodes,labels);
+}
+// Reapply user order after model discovery, skill edits or preset changes.
+// Observe only replacement of children, and preserve the selected value.
+function watchChoices(container,title) {
+    const select=container.tagName==="SELECT";
+    const key="choices-"+container.id;
+    const menu=orderOption(key,title);
+    const observer=new MutationObserver(rebuild);
+    function rebuild(){
+        const nodes=Array.from(container.children).filter(n=>select || n.tagName==="BUTTON");
+        const ids=nodes.map(n=>select?n.value:n.textContent);
+        const labels=nodes.map(n=>n.textContent);
+        const storage="ps-gpt-order-v1-"+key+(container.id==="presetCards"?"-"+activePresetCategory:"");
+        const saved=readPreference(storage,[]);
+        const prior=Array.isArray(saved)?saved:[];
+        const order=[...new Set([...prior,...ids])].filter(id=>ids.includes(id));
+        menu.disabled=order.length<2 || order.length!==ids.length;
+        function apply(save) {
+            if (menu.disabled) return;
+            if (save) preferences.setItem(storage,JSON.stringify([...order,...prior.filter(id=>!ids.includes(id))]));
+            const sorted=order.map(id=>nodes[ids.indexOf(id)]);
+            if (sorted.every((n,i)=>container.children[i]===n)) return;
+            observer.disconnect();
+            const value=container.value;
+            container.append(...sorted);
+            if (select) container.value=value;
+            observer.observe(container,{childList:true});
+        }
+        groups.set(key,{ids,labels,order,apply});
+        apply(false);
+        if ($("orderDialog").open && ($("orderGroup").value===key || $("orderSearch").value)) filterOrderGroups();
+    }
+    observer.observe(container,{childList:true});
+    rebuild();
+}
+for(const [id,title] of Object.entries({
+    imageProvider:"出图服务", optimizeProvider:"优化服务", promptSkill:"选区技能",kind:"Photoshop 来源",
+    layerAlignMode:"对齐方式", model:"出图模式",resolution:"分辨率",geminiModel:"Gemini 模型",
+    geminiThinking:"思考深度",additionalModel:"出图模型",additionalQuality:"质量档",
+    preset:"全部预设",presetCards:"当前分类预设"
+})) watchChoices($(id),"选项 · "+title);
+orderOption(categoryGroup,"选项 · 预设分类");
+registerCategoryOrder();
+function filterOrderGroups(){
+    const menu=$("orderGroup"), query=$("orderSearch").value.trim().toLowerCase();
+    let found=null;
+    for(const item of menu.options){
+        const group=groups.get(item.value);
+        item.hidden=!!query && ![item.textContent,...group.labels].some(label=>label.toLowerCase().includes(query));
+        if(!item.hidden && !item.disabled && !found) found=item;
+    }
+    if(!found) menu.selectedIndex=-1;
+    else if(!menu.value || menu.selectedOptions[0].hidden || menu.selectedOptions[0].disabled) menu.value=found.value;
+    renderOrder();
+}
+$("orderSearch").oninput=filterOrderGroups;
+function renderOrder() {
+    const unavailable=!$("orderGroup").value || $("orderGroup").selectedOptions[0].disabled;
+    $("orderReset").disabled=unavailable;
+    if(unavailable) { $("orderList").textContent="没有可排序的匹配项，请尝试其他关键词。"; return; }
+    const {ids,labels,order,apply,nodes} = groups.get($("orderGroup").value);
+    // Skip invisible cards when moving one visible step. Keep their slots for later.
+    const positions=order.map((id,i)=>i).filter(i=>!nodes || !nodes[ids.indexOf(order[i])].hidden);
+    const visible=positions.map(i=>order[i]);
+    const list = $("orderList");
+    list.replaceChildren();
+    function move(from,to) {
+        if (from < 0 || from === to || to < 0 || to >= visible.length) return;
+        visible.splice(to,0,visible.splice(from,1)[0]);
+        positions.forEach((pos,i)=>order[pos]=visible[i]);
+        apply(true);
+        renderOrder();
+        list.children[to]?.scrollIntoView({block:"nearest"});
+    }
+    renderMoves(list, visible.map(id => labels[ids.indexOf(id)]), move, (row,title) => {
+        const label = document.createElement("span");
+        label.textContent = "⠿  " + title;
+        row.appendChild(label);
+    });
+}
+function renderMoves(list, visible, move, addLabel) {
+    let dragged = -1;
+    visible.forEach((title,i)=>{
+        const row = document.createElement("div");
+        row.className = "bar";
+        row.draggable = true;
+        addLabel(row,title);
+        row.ondragstart = e=>{ dragged=i; e.dataTransfer.setData("text/plain",title); e.dataTransfer.effectAllowed="move"; };
+        row.ondragover = e=>{ if (dragged>=0) { e.preventDefault(); row.classList.add("over"); } };
+        row.ondragleave = ()=>row.classList.remove("over");
+        row.ondragend = ()=>{ dragged=-1; list.querySelectorAll(".over").forEach(el=>el.classList.remove("over")); };
+        row.ondrop = e=>{ e.preventDefault(); row.classList.remove("over"); move(dragged,i); };
+        for (const delta of [-1,1]) {
+            const button = document.createElement("button");
+            button.textContent = delta<0?"↑":"↓";
+            button.setAttribute("aria-label",(delta<0?"上移":"下移")+title);
+            button.disabled = i+delta<0 || i+delta>=visible.length;
+            button.onclick = ()=>move(i,i+delta);
+            row.appendChild(button);
+        }
+        list.appendChild(row);
+    });
+}
+$("orderGroup").onchange = renderOrder;
+bind("sortPanel",()=>{ $("orderSearch").value=""; filterOrderGroups(); $("orderDialog").showModal(); });
+bind("orderDone",()=>$("orderDialog").close());
+bind("orderReset",()=>{
+    const {ids,order,apply} = groups.get($("orderGroup").value);
+    order.splice(0,order.length,...ids);
+    apply(true);
+    renderOrder();
+});
+function openPageOrder(page) {
+    $("orderSearch").value="";
+    $("orderGroup").value=page;
+    filterOrderGroups();
+    $("orderDialog").showModal();
+    $("orderList").scrollTop=0;
+}
+bind("pageSort",()=>openPageOrder(document.querySelector('.tabs [aria-selected="true"]').getAttribute("aria-controls")));
+function installCardGrips(page) {
+    const {nodes,ids,labels,order,apply}=groups.get(page);
+    const main=$("panelContent");
+    nodes.forEach((card,index)=>{
+        const head=card.querySelector(".fold-head,summary");
+        const grip=document.createElement("button");
+        grip.type="button";
+        grip.className="card-grip";
+        grip.innerHTML='<svg viewBox="0 0 16 20" aria-hidden="true">'+[4,10,16].map(y=>'<circle cx="5" cy="'+y+'" r="1.9"/><circle cx="11" cy="'+y+'" r="1.9"/>').join("")+'</svg>';
+        grip.title="拖动调整「"+labels[index]+"」的位置，单击打开排序";
+        grip.setAttribute("aria-label",grip.title);
+        head.appendChild(grip);
+        let drag=null, moved=false;
+        grip.onclick=e=>{
+            e.preventDefault();
+            e.stopPropagation();
+            if(moved && e.detail) return;
+            openPageOrder(page);
+        };
+        function locate() {
+            const area=main.getBoundingClientRect();
+            const d=drag;
+            d.dest=-1;
+            d.line.hidden=true;
+            if(d.x<area.left || d.x>area.right || d.y<area.top || d.y>area.bottom) return;
+            const single=page!=="generate" || !window.matchMedia("(min-width:720px)").matches;
+            const candidates=nodes.filter(node=>{
+                if(node.hidden) return false;
+                const r=node.parentElement.getBoundingClientRect();
+                return single || (d.x>=r.left-6 && d.x<=r.right+6);
+            }).sort((a,b)=>a.getBoundingClientRect().top-b.getBoundingClientRect().top);
+            if(!candidates.length) return;
+            const before=candidates.find(node=>{
+                const r=node.getBoundingClientRect();
+                return d.y<r.top+r.height/2;
+            });
+            const target=before || candidates[candidates.length-1];
+            const rect=target.getBoundingClientRect();
+            const pos=order.indexOf(ids[nodes.indexOf(target)])+(before?0:1);
+            d.dest=pos-(pos>d.from?1:0);
+            if(d.dest===d.from) return;
+            const edge=before?rect.top-6:rect.bottom+4;
+            d.line.style.cssText="left:"+rect.left+"px;width:"+rect.width+"px;top:"+Math.max(area.top,Math.min(area.bottom-3,edge))+"px";
+            d.line.hidden=false;
+        }
+        function tick(){
+            const area=main.getBoundingClientRect();
+            const y=drag.y;
+            if(y>=area.top && y<=area.bottom){
+                const dy=Math.max(0,y-area.bottom+42)-Math.max(0,area.top+42-y);
+                if(dy) main.scrollTop+=Math.sign(dy)*Math.ceil(Math.abs(dy)/4);
+            }
+            locate();
+            drag.frame=requestAnimationFrame(tick);
+        }
+        function finish(commit) {
+            if(!drag) return;
+            const d=drag;
+            drag=null;
+            cancelAnimationFrame(d.frame);
+            d.line.remove();
+            card.classList.remove("moving-card");
+            window.removeEventListener("blur",cancel);
+            document.removeEventListener("keydown",escape);
+            if(commit && moved && d.dest>=0 && d.from!==d.dest) {
+                order.splice(d.dest,0,order.splice(d.from,1)[0]);
+                apply(true);
+                head.scrollIntoView({block:"nearest"});
+            }
+        }
+        function cancel(){finish(false);}
+        function escape(e){if(e.key==="Escape") cancel();}
+        grip.onpointerdown=e=>{
+            if(!e.isPrimary || e.button!==0 || drag) return;
+            moved=false;
+            grip.setPointerCapture(e.pointerId);
+            const line=document.createElement("div");
+            line.className="card-insert";
+            line.hidden=true;
+            document.body.appendChild(line);
+            drag={id:e.pointerId,x:e.clientX,y:e.clientY,from:order.indexOf(ids[index]),dest:-1,line};
+            window.addEventListener("blur",cancel);
+            document.addEventListener("keydown",escape);
+        };
+        grip.onpointermove=e=>{
+            if(!drag || e.pointerId!==drag.id) return;
+            if(!moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5) return;
+            drag.x=e.clientX;
+            drag.y=e.clientY;
+            if(!moved) {
+                moved=true;
+                card.classList.add("moving-card");
+                tick();
+            }
+        };
+        grip.onpointerup=e=>{
+            if(!drag || e.pointerId!==drag.id) return;
+            if(moved){ drag.x=e.clientX; drag.y=e.clientY; locate(); }
+            finish(true);
+        };
+        grip.onlostpointercapture=grip.onpointercancel=cancel;
+    });
+}
+installFolds();
+for(const tab of tabs) installCardGrips(tab.getAttribute("aria-controls"));
+renderSkills();
+const savedPage = preferences.getItem("ps-gpt-tab");
+if (tabs.some(tab => tab.getAttribute("aria-controls") === savedPage)) selectTab(savedPage);
+renderReferences();
+bindSound(completionSound);
+bindSound(failureSound, "Failure");
+updateExchangePath();
+refreshExchange();
+setInterval(() => refreshExchange(), 3000);
+reportPanelStatus();
+setInterval(reportPanelStatus, 3000);
+
+
+
+
+
+
