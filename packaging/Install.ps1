@@ -24,6 +24,6 @@ foreach($folder in @($desk,[Environment]::GetFolderPath('Programs'))){
     $shortcut.WorkingDirectory=$PSScriptRoot
     $shortcut.Arguments=''
     $shortcut.IconLocation=(Join-Path $PSScriptRoot 'bridge.ico')+',0'
-    $shortcut.Description='PS 桥接助手 · 南城pp'
+    $shortcut.Description='打开 PS 桥接助手'
     $shortcut.Save()
 }

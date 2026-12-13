@@ -10,7 +10,7 @@ function Request-QuotaRefresh {
 }
 function Show-BridgeHelp {
     $win=New-BridgeDialog '反馈与帮助' 488 366
-    $heading=Add-Label 'PS 桥接助手  1.0.0.0' 24 12 430 42 $win
+    $heading=Add-Label 'PS 桥接助手  1.0.0.1' 24 12 430 42 $win
     $heading.Font=$displayFont
     [void](Add-Label '制作人  南城pp' 24 56 420 30 $win)
     $survey=Add-Button '填写反馈问卷 ↗' 24 102 209 $win -Primary

@@ -2,9 +2,9 @@
 using System.IO;
 using System.Diagnostics;
 using System.Windows.Forms;
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.1")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.0.1")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.0.1")]
 class BridgeLauncher {
  [STAThread] static void Main(string[] args) {
   string home=AppDomain.CurrentDomain.BaseDirectory;
