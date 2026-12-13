@@ -4,6 +4,10 @@
 
 由南城pp制作的 Windows 桌面助手与 Photoshop CEP 插件。支持多渠道生成图片、优化提示词、图层参考、选区重绘、校色对齐、透明 PNG 分层导出及预览确认置入。
 
+## 1.0.0.0 更新
+
+修复桌面助手左上角图标花屏。主页设置可显示、隐藏或移动额度区。侧边导航支持完整排序，反馈与帮助、制作人和 GitHub 项目三项常驻。原有排序会自动补齐新增项。
+
 ## 安装与使用
 
 1. 在 [Releases](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/latest) 下载 Windows x64 安装程序与 SHA256 校验文件，核对哈希。程序未进行商业代码签名。

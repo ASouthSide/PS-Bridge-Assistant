@@ -2,7 +2,7 @@
 $homeButton = Add-Button '主页设置' 8 574 171 $navigation
 Set-NavigationItem $homeButton 0xE9D2
 $homeButton.Anchor = 'Bottom, Left'
-$modules = [ordered]@{bridge='桥接状态'; codex='Codex 剩余用量'; gemini='Gemini API'; path='交接目录'; log='运行日志'; latest='最新成图'}
+$modules = [ordered]@{meters='额度与累计用量'; bridge='桥接状态'; codex='Codex 剩余用量'; gemini='Gemini API'; path='交接目录'; log='运行日志'; latest='最新成图'}
 $cardMap = @{bridge=$bridgeCard;codex=$usageCard;gemini=$geminiCard}
 $homeConfig = @{items=@($modules.Keys);motion=$true;folder=''}
 $folderShortcut = Add-Button '' 704 274 198
@@ -20,7 +20,10 @@ $folderShortcut.Add_Click({
 try {
     $storedHome = Get-Content -LiteralPath $homeFile -Raw -Encoding UTF8 | ConvertFrom-Json
     $chosen = @($storedHome.items | Where-Object { $_ -in $modules.Keys } | Select-Object -Unique)
-    if ($chosen.Count) { $homeConfig.items = $chosen }
+    if ($chosen.Count) {
+        if (!$storedHome.layoutVersion -and 'meters' -notin $chosen) { $chosen = @('meters') + $chosen }
+        $homeConfig.items = $chosen
+    }
     $homeConfig.motion = $storedHome.motion -ne $false
     if ($storedHome.folder -and [IO.Path]::IsPathRooted($storedHome.folder)) {
         $homeConfig.folder = [IO.Path]::GetFullPath($storedHome.folder)
@@ -52,10 +55,15 @@ function Update-HomeLayout {
     $directoryLabel.Visible = 'path' -in $items
     $hasCards = [bool]($items -match '^(bridge|codex|gemini)$')
     $hasPath = 'path' -in $items -or $startButton.Enabled -or $homeConfig.folder
-    $top = 74 + $usageState.height
+    $usageState.height = if ('meters' -in $items -and $usageState.rows.Count) { 130 } else { 0 }
+    $top = 74
     $height = [Math]::Max(20,$workspace.Height-137-$usageState.height-196*[int]$hasCards-52*[int]$hasPath)
     $contentTop = $top
     foreach ($part in (Get-LayoutOrder 'sections')) {
+        if ($part -eq 3 -and $usageState.height) {
+            foreach ($meter in $meterTiles) { $meter.Box.Top = $top }
+            $top += $usageState.height
+        }
         if ($part -eq 0 -and $hasCards) { $cards.Top = $top; $top += 196 }
         if ($part -eq 1 -and $hasPath) {
             $directoryLabel.Top = $startButton.Top = $folderShortcut.Top = $top
@@ -63,6 +71,7 @@ function Update-HomeLayout {
         }
         if ($part -eq 2 -and ($logOn -or $photoOn)) { $contentTop = $top; $top += $height+53 }
     }
+    Show-MeterTiles
     $top = $contentTop
     $folderShortcut.Visible = [bool]$homeConfig.folder
     if ($homeConfig.folder) {
@@ -157,12 +166,16 @@ function Show-HomeSettings {
     $win = New-BridgeDialog '主页设置' 506 488
     $heading = Add-Label '主页组件' 22 16 280 34 $win
     $customOrder = Add-Button '自定义排序' 356 16 126 $win
-    $customOrder.Add_Click({ Show-OrderSettings $win })
+    $customOrder.Add_Click({
+        $pending = @(foreach ($label in $choices.CheckedItems) { $modules.Keys | Where-Object { $modules[$_] -eq $label } })
+        Show-OrderSettings $win
+        Fill-Choices $pending
+    })
     $heading.Font = $displayFont
-    $help = Add-Label '勾选组件并在各区内排序。点击自定义排序可调整整个区域、导航和操作按钮。' 24 58 458 50 $win
+    $help = Add-Label '区内用上下按钮排序，跨区请选「自定义排序 → 主页区域」。额度卡片按 API 设置中勾选的服务显示。' 24 58 458 50 $win
     $help.ForeColor = $theme.Muted
     $choices = New-Object Windows.Forms.CheckedListBox
-    $choices.SetBounds(24,118,316,150)
+    $choices.SetBounds(24,108,316,164)
     $choices.Font = $headingFont
     $choices.BorderStyle = 'None'
     $choices.CheckOnClick = $true
@@ -189,10 +202,13 @@ function Show-HomeSettings {
     })
     $remove.Add_Click({ $folderHint.Text = '' })
     $win.Controls.Add($animate)
-    $groups = @(@('bridge','codex','gemini'),@('path'),@('log','latest'))
+    $groups = @(@('bridge','codex','gemini'),@('path'),@('log','latest'),@('meters'))
+    $choiceGroups = @{}
     function Fill-Choices($selected) {
         $choices.Items.Clear()
-        foreach ($group in $groups) {
+        foreach ($partId in (Get-LayoutOrder 'sections')) {
+            $group = $groups[$partId]
+            foreach ($key in $group) { $choiceGroups[$modules[$key]] = $partId }
             $ordered = @($selected | Where-Object { $_ -in $group }) + @($group | Where-Object { $_ -notin $selected })
             foreach ($key in $ordered) { [void]$choices.Items.Add($modules[$key],$key -in $selected) }
         }
@@ -201,7 +217,11 @@ function Show-HomeSettings {
     function Move-Choice($step) {
         $n = $choices.SelectedIndex
         $dest = $n + $step
-        if ($n -lt 0 -or $dest -lt 0 -or $dest -ge $choices.Items.Count -or $dest -eq 3 -or $n -eq 3) { return }
+        if ($n -lt 0 -or $dest -lt 0 -or $dest -ge $choices.Items.Count ) { return }
+        if ($choiceGroups[$choices.Items[$n]] -ne $choiceGroups[$choices.Items[$dest]]) {
+            $help.Text = '跨区域移动请打开「自定义排序」，在下拉列表中选择「主页区域」。'
+            return
+        }
         $label = $choices.Items[$n]
         $active = $choices.GetItemChecked($n)
         $choices.Items.RemoveAt($n)
@@ -220,7 +240,7 @@ function Show-HomeSettings {
         try {
             $ids = @(foreach ($label in $choices.CheckedItems) { $modules.Keys | Where-Object { $modules[$_] -eq $label } })
             if (!$ids.Count) { $help.Text = '请至少选择一个主页组件。'; return }
-            $next = @{items=$ids;motion=$animate.Checked;folder=$folderHint.Text}
+            $next = @{layoutVersion=2;items=$ids;motion=$animate.Checked;folder=$folderHint.Text}
             [void][IO.Directory]::CreateDirectory((Split-Path -Parent $homeFile))
             $tmp = $homeFile + '.' + [guid]::NewGuid().ToString('N')
             [IO.File]::WriteAllText($tmp,($next | ConvertTo-Json))

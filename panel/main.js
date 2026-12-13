@@ -949,7 +949,7 @@ async function reportPanelStatus() {
         const temporary = target + ".tmp";
         disk.writeFileSync(temporary, JSON.stringify({
             updatedAt: new Date().toISOString(),
-            photoshopVersion: hostInfo.appVersion, panelBuild:"1.0.0", sortHandles:document.querySelectorAll("main .card-grip").length
+            photoshopVersion: hostInfo.appVersion, panelBuild:"1.0.0.0", sortHandles:document.querySelectorAll("main .card-grip").length
         }), "utf8");
         disk.renameSync(temporary, target);
     } catch (_) {

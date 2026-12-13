@@ -48,7 +48,7 @@ $common=@('/nologo','/target:winexe','/platform:x64','/optimize+','/r:System.Dra
 if($LASTEXITCODE){throw 'Launcher failed'}
 $package=Join-Path $work 'payload.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($payload,$package)
-$setup=Join-Path $out 'PS-Bridge-Assistant-1.0.0-win-x64.exe'
+$setup=Join-Path $out 'PS-Bridge-Assistant-1.0.0.0-win-x64.exe'
 & $csc @common /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/resource:$package,payload" "/out:$setup" (Join-Path $PSScriptRoot 'Setup.cs')
 if($LASTEXITCODE){throw 'Setup failed'}
 $test=Start-Process -FilePath $setup -ArgumentList '--verify' -Wait -WindowStyle Hidden -PassThru

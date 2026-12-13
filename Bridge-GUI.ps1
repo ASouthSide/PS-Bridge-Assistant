@@ -149,8 +149,12 @@ function Set-NavigationItem($button, $glyph, [switch]$Selected) {
 
 $logo=New-Object Windows.Forms.PictureBox
 $logo.SetBounds(12,18,32,32)
-$logo.Image=$form.Icon.ToBitmap()
-$logo.SizeMode='Zoom'
+# Draw the native icon directly. Framework ToBitmap misreads PNG-compressed ICO frames.
+$brandIcon = [Drawing.Icon]::new((Join-Path $PSScriptRoot 'bridge.ico'),48,48)
+$logo.Add_Paint({
+    param($sender,$eventArgs)
+    $eventArgs.Graphics.DrawIcon($brandIcon, $sender.ClientRectangle)
+})
 $navigation.Controls.Add($logo)
 $brand = Add-Label 'PS 桥接助手' 48 16 137 36 $navigation
 $brand.Font = $headingFont
@@ -509,6 +513,7 @@ $meterTiles = @(foreach ($i in 0..2) {
 })
 function Show-MeterTiles {
     $rows = $usageState.rows
+    if ('meters' -notin $homeConfig.items) { $rows = @() }
     $capacity = if ($workspace.Width -lt 900) { 2 } else { 3 }
     $pages = [Math]::Max(1,[int][Math]::Ceiling($rows.Count/$capacity))
     $usageState.page = [Math]::Max(0,[Math]::Min([int]$usageState.page,($pages-1)))
@@ -525,7 +530,7 @@ function Show-MeterTiles {
         if ($i -ge $count) { $tile.Box.Visible = $false; continue }
         $item = $rows[$i+$offset]
         $x = [int]($i*$span)
-        $tile.Box.SetBounds((24+$x),74,([int](($i+1)*$span)-$x-12),116)
+        $tile.Box.SetBounds((24+$x),$tile.Box.Top,([int](($i+1)*$span)-$x-12),116)
         $tile.Caption.Text = $item.name
         $limits = @()
         if ($item.totalCap) { $limits += "总剩余 $($item.totalLeft)/$($item.totalCap) 次" }
@@ -552,12 +557,7 @@ function Update-ServiceUsage($rows) {
     if ($key -eq $usageState.stamp) { return }
     $usageState.stamp = $key
     $usageState.rows = $visibleRows
-    $height = if ($visibleRows.Count) { 130 } else { 0 }
-    Show-MeterTiles
-    if ($height -ne $usageState.height) {
-        $usageState.height = $height
-        Update-HomeLayout
-    }
+    Update-HomeLayout
 }
 function Update-BridgeStatus {
     $state = Read-BridgeState
@@ -636,8 +636,8 @@ $directoryLabel.Add_Click({ $openButton.PerformClick() })
 [BridgeGlass]::Surface($exchangePage,$false)
 [BridgeGlass]::Round($exchangePage,18,$false)
 . (Join-Path $PSScriptRoot 'Home-Settings.ps1')
-. (Join-Path $PSScriptRoot 'Desktop-Order.ps1')
 . (Join-Path $PSScriptRoot 'Support.ps1')
+. (Join-Path $PSScriptRoot 'Desktop-Order.ps1')
 [BridgeGlass]::Surface($workspace,$false)
 [BridgeGlass]::Surface($gallery,$false)
 [BridgeGlass]::Round($workspace,18,$false)
@@ -745,7 +745,8 @@ try {
     $copyMenu.Dispose()
     if ($picture.Image) { $picture.Image.Dispose() }
     if ($latestPicture.Image) { $latestPicture.Image.Dispose() }
-    foreach ($navItem in $overview, $resultsButton, $openButton, $homeButton, $apiButton) { $navItem.Image.Dispose() }
+    foreach ($navItem in $navItems) { if ($navItem.Image) { $navItem.Image.Dispose() } }
+    $brandIcon.Dispose()
     $navBold.Dispose()
     $tooltip.Dispose()
     $form.Dispose()
