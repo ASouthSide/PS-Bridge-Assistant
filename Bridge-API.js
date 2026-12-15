@@ -3,6 +3,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 const { setGlobalProxyFromEnv } = require("node:http");
+const { setTimeout: delay } = require("node:timers/promises");
 
 const settingsPath = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
     "PS-GPT-Bridge", "api.json");
@@ -13,6 +14,7 @@ const defaults = {
     custom: { key: "BRIDGE_CUSTOM_API_KEY" },
     grs: { key: "GRS_API_KEY" },
     aji: { base: "https://ai.ajiai.top/v1", key: "AJI_API_KEY" },
+    runninghub: { base: "https://www.runninghub.cn", key: "RUNNINGHUB_API_KEY" },
     jimeng: { base: "https://visual.volcengineapi.com" },
     jimengWeb: { base: "https://jimeng.jianying.com" },
     jimengProxy: { key: "JIMENG_PROXY_API_KEY" },
@@ -28,9 +30,10 @@ function serviceList(config) {
         .filter(id => isProvider(id, config)).map(id => {
             const entry = config[id] || {};
             const custom = id.startsWith("svc_");
-            return { id, name: String(entry.displayName || "").slice(0, 48),
+            return { id, name: String(entry.displayName || (id === "runninghub" ? "RunningHub" : "")).slice(0, 48),
                 image: id !== "deepseek" && (!custom || !!entry.imageModel?.trim()),
-                chat: !["jimeng","jimengWeb"].includes(id) && (!custom || !!entry.model?.trim()) };
+                chat: !["jimeng","jimengWeb"].includes(id) && (!custom || !!entry.model?.trim()) &&
+                    (id !== "runninghub" || (!!entry.model?.trim() && runningHubChatAvailable(config))) };
         });
 }
 const mimeTypes = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".bmp": "image/bmp" };
@@ -44,6 +47,13 @@ const openaiImageCatalog = {
     "gpt-image-1-mini": { name: "GPT Image 1 Mini" }
 };
 const geminiMeter = require("./Gemini-Usage");
+const geminiOrigin = "https://generativelanguage.googleapis.com";
+const upscalePrices = Object.freeze({ "2K": "0.0504", "4K": "0.113", "8K": "0.3402" });
+const runningHubModels = Object.freeze({
+    "rhart-image-n-g31-flash-official": "Nano Banana 2 · 官方稳定",
+    "rhart-image-n-g31-flash": "Nano Banana 2 · 经济"
+});
+const defaultRunningHubModel = "rhart-image-n-g31-flash-official";
 const usageDirectory = path.dirname(settingsPath);
 const meter = require("./Service-Usage");
 function identity(id,config) {
@@ -84,6 +94,31 @@ const geminiImageCatalog = {
 function geminiModelInfo(model) {
     return geminiImageCatalog[model.replace(/-preview$/, "")] || { name: model, prices: {}, thinking: [] };
 }
+function imageTierOptions(provider, model, config) {
+    const tier = (value, label = value) => ({value,label});
+    if (provider === "jimeng") return ["1K","2K","4K"].map(value => tier(value));
+    if (provider === "runninghub" && Object.hasOwn(runningHubModels,model)) return ["1K","2K","4K"].map(value => tier(value));
+    if (provider === "grs" && grsOfficialBase(config)) {
+        const price = {"nano-banana-3":0.07, "nano-banana-2.1":0.06, "nano-banana-2":0.06, "nano-banana-pro":0.09}[model];
+        if (price) return ["1K","2K","4K"].map(value => tier(value, value + " · 约 ¥" + price.toFixed(2) + "/次"));
+    }
+    if (provider !== "openai") return [];
+    const specs = openaiImageCatalog[model];
+    if (specs?.flexible || specs?.extended) return [tier("1K","1K · 1024×1024"),tier("2K","2K · 2048×2048"),tier("4K","4K · 3840×2160（实验性）")];
+    if (specs || model === "gpt-image-1") return [tier("1K","1K · 1024×1024"),tier("1536x1024","1536×1024 · 横图"),tier("1024x1536","1024×1536 · 竖图")];
+    return [];
+}
+function validateImageTier(task, provider, model, config) {
+    if (task.resolution && !imageTierOptions(provider,model,config).some(option => option.value === task.resolution)) {
+        throw Error("当前出图模型不支持所选分辨率，请重新选择。");
+    }
+}
+function openaiTierSize(task) {
+    if (task.resolution === "1K") return "1024x1024";
+    if (task.resolution === "2K") return "2048x2048";
+    if (task.resolution === "4K") return "3840x2160";
+    return task.resolution || task.size;
+}
 async function imageCapabilities(refreshQuota=false) {
     const app = { sizes: ["1K"] };
     const models = Object.entries(geminiImageCatalog).map(([id, info]) => ({ id, ...info }));
@@ -95,7 +130,15 @@ async function imageCapabilities(refreshQuota=false) {
         const services=serviceList(config);
         if (config.proxy) configureProxy(config);
         const serviceUsage=await meter.summary(services,config,identity,geminiApiUsage,refreshQuota).catch(()=>[]);
-        return { services, serviceUsage, gemini: { model, models, sizes: Object.keys(geminiModelInfo(model).prices) }, geminiApp: app, geminiUpscale4k: true, openai: openaiCapabilities(config), geminiApiUsage };
+        const providers = Object.fromEntries(services.filter(entry => entry.image).map(({id}) => {
+            const imageModel = id === "openai" ? openaiImageModel(config) : config[id]?.imageModel || (id === "runninghub" ? defaultRunningHubModel : "");
+            const models = id === "openai" ? openaiCapabilities(config).models
+                : id === "runninghub" ? Object.keys(runningHubModels).map(id => ({id})) : [];
+            return [id,{ model:imageModel, options:imageTierOptions(id,imageModel,config),
+                models:Object.fromEntries(models.map(({id:modelId}) => [modelId,imageTierOptions(id,modelId,config)])) }];
+        }));
+        return { services, serviceUsage, providers, gemini: { model, models, sizes: Object.keys(geminiModelInfo(model).prices) }, geminiApp: app, geminiUpscale4k: true, geminiUpscale8k: officialGemini(config), openai: openaiCapabilities(config),
+            runninghub: {model: providers.runninghub?.model, models: Object.entries(runningHubModels).map(([id,name]) => ({id,name}))}, geminiApiUsage };
     } catch (_) {
         return { gemini: { sizes: [], models }, geminiApp: app, geminiUpscale4k: true, openai: openaiCapabilities({}), geminiApiUsage: { unavailable: true } };
     }
@@ -105,8 +148,27 @@ function isGeminiAuthKey(config) {
     const key = config.gemini?.apiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
     return !!key?.startsWith("AQ.");
 }
+function officialGemini(config) {
+    try { return new URL(config.gemini?.baseUrl?.trim() || defaults.gemini.base).origin === geminiOrigin; }
+    catch (_) { return false; }
+}
+function runningHubOrigin(base) {
+    const url = new URL(base);
+    if (url.protocol !== "https:" || url.username || url.password || url.port || url.search || url.hash ||
+        !/^(?:www\.)?runninghub\.(?:cn|ai)$/i.test(url.hostname)) throw Error("RunningHub 请使用官方 runninghub.cn 或 runninghub.ai 地址。");
+    return url.origin;
+}
+function runningHubChatAvailable(config) {
+    try { return runningHubOrigin(config.runninghub?.baseUrl?.trim() || defaults.runninghub.base).endsWith(".cn"); }
+    catch (_) { return false; }
+}
 function grsPublicBase(provider, config) {
     return provider === "grs" && /^https:\/\/grsai\.dakka\.com\.cn(?::443)?(?:\/v1)?\/*$/i.test(config.grs?.baseUrl?.trim() || "");
+}
+
+function grsOfficialBase(config) {
+    return /^https:\/\/(?:grsai\.dakka\.com\.cn|grsaiapi\.com|api\.grsai\.com)(?::443)?(?:\/v1)?\/*$/i
+        .test(config.grs?.baseUrl?.trim() || "");
 }
 
 function configureProxy(config) {
@@ -118,6 +180,27 @@ function configureProxy(config) {
         try { setGlobalProxyFromEnv(env); } catch (_) { throw Error("代理地址无效，请检查 API 设置。"); }
     }
 }
+function grsFailureHint(detail) {
+    const message = [detail?.error, detail?.error?.message, detail?.message, detail?.msg, detail?.failure_reason]
+        .filter(value => typeof value === "string").join(" ");
+    if (/maintenan|维护/i.test(message)) {
+        return "GRS 返回「该模型维护中」。请等待恢复，或在 API 设置中手动选择其他可用模型。";
+    }
+    if (/unavailable|不可用|已下架/i.test(message)) {
+        return "GRS 报告模型暂不可用，请查看平台公告或手动选择其他模型。";
+    }
+    if (/base64|too many (?:reference )?images|(?:invalid|unsupported) (?:reference image|image format|image url|mime type)|参考图.{0,12}(?:过大|过多|无效|格式|上限)|(?:图片|图像)格式不支持/i.test(message)) {
+        return "GRS 报告参考图格式、编码、大小或数量不合要求。";
+    }
+    if (/aspect.?ratio|image.?size|unsupported resolution|分辨率|宽高比/i.test(message)) {
+        return "GRS 报告图像尺寸或宽高比不合要求。";
+    }
+    if (/no image (?:was )?(?:generated|returned)|image generation failed|未生成图片|未返回(?:图片|图像)|生成(?:图片|图像)失败/i.test(message)) {
+        return "GRS 未生成或返回图片。接口响应未确认参考图参数有误。";
+    }
+    return "GRS 未提供可明确归类的失败原因。";
+}
+
 async function request(provider, endpoint, body, signal, config, imageModel, pageToken) {
     if (!isProvider(provider, config)) throw Error("该供应商已删除或不可用，请重新选择。");
     const preset = defaults[provider] || {};
@@ -132,11 +215,17 @@ async function request(provider, endpoint, body, signal, config, imageModel, pag
     const authKey = provider === "gemini" && isGeminiAuthKey(config);
     const nativeGemini = provider === "gemini" && (authKey || endpoint === "/interactions" || endpoint.endsWith(":generateContent"));
     const selectedBase = overrides.baseUrl?.trim() || preset.base;
-    const base = grsBase ? "https://grsai.dakka.com.cn/v1" : nativeGemini ? selectedBase?.replace(/\/openai\/?$/, "") : selectedBase;
+    const base = provider === "runninghub" ? runningHubOrigin(selectedBase)
+        : provider === "grs" && grsOfficialBase(config) ? new URL(selectedBase).origin + "/v1" : nativeGemini ? selectedBase?.replace(/\/openai\/?$/, "") : selectedBase;
     let url;
-    try { url = new URL(String(base).replace(/\/+$/, "") + endpoint); }
+    try {
+        const llmBase = provider === "runninghub" && ["/chat/completions","/models"].includes(endpoint);
+        url = new URL(llmBase ? "https://llm.runninghub.cn/v1" + endpoint
+            : String(base).replace(/\/+$/, "") + endpoint);
+    }
     catch (_) { throw Error("API 地址无效，请检查 API 设置。"); }
     if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) throw Error("请填写不含密钥、查询参数和片段的 HTTPS API 基础地址。");
+    if (provider === "gemini" && endpoint === "/interactions" && url.origin === geminiOrigin) url.pathname = "/v1beta/interactions";
     if (["aji","jimengProxy"].includes(provider) && url.pathname === endpoint) url.pathname = "/v1" + endpoint;
     if (authKey) {
         if (url.origin !== "https://generativelanguage.googleapis.com") {
@@ -153,7 +242,8 @@ async function request(provider, endpoint, body, signal, config, imageModel, pag
         : { Authorization: "Bearer " + key };
     if (endpoint === "/interactions") headers["Api-Revision"] = "2026-05-20";
     const model = imageModel || body?.model;
-    const resolution = body?.generationConfig?.imageConfig?.imageSize || body?.response_format?.image_size;
+    const resolution = body?.generationConfig?.imageConfig?.imageSize || body?.response_format?.image_size || body?.imageSize;
+    const upsampling = body?.generation_config?.image_config?.task === "upscale";
     if (body !== undefined && !(body instanceof FormData)) {
         headers["Content-Type"] = "application/json";
         body = JSON.stringify(body);
@@ -173,32 +263,46 @@ async function request(provider, endpoint, body, signal, config, imageModel, pag
         const guidance = { 401: "请检查 API 密钥。", 402: "请检查该渠道的余额和计费状态。",
             403: "请检查项目权限、服务地区和计费状态。", 404: "请检查 API 地址和项目可用的模型 ID。",
             429: "请求达到速率或用量限制，请查看 AI Studio 的用量。" };
+        if (provider === "grs" && endpoint === "/api/generate" && response.status === 400) {
+            const detail = await response.json().catch(() => ({}));
+            const images = JSON.parse(body).images || [];
+            const summary = `${images.length} 张参考图${resolution ? " · " + resolution : ""}`;
+            throw Error(`GRS 出图返回 HTTP 400（${model} · ${summary}）。${grsFailureHint(detail)}`);
+        }
         throw Error(`${provider} API 返回 HTTP ${response.status}${requestId ? " · 请求编号 " + requestId : ""}。${guidance[response.status] || "请检查 API 地址和请求参数。"}`);
     }
     const payload = await response.json();
-    if(provider!=="gemini" && body!==undefined && !payload?.error)
+    if(provider!=="gemini" && (provider!=="runninghub" || endpoint==="/chat/completions") && body!==undefined && !payload?.error)
         await meter.record(provider,payload?.usage||payload?.usageMetadata,identity(provider,config));
     if (provider === "gemini" && body !== undefined) {
         const modelId = String(model || "").replace(/^models\//, "").replace(/-preview$/, "");
         const image = nativeGemini && Boolean(payload.output_image?.data ||
             payload.candidates?.some(c => c.content?.parts?.some(p => !p.thought && p.inlineData?.mimeType?.startsWith("image/"))) ||
-            payload.steps?.some(step => step.type === "model_output" && step.content?.some(p => p.type === "image" && p.data)));
+            payload.steps?.some(step => step.type === "model_output" && step.content?.some(p => p.type === "image" && p.data)) ||
+            payload.outputs?.some(p => p.type === "image" && p.data));
         const prices = geminiModelInfo(modelId).prices;
         const tier = resolution || (Object.keys(prices).length === 1 ? "1K" : null);
         await geminiMeter.record(usageDirectory, overrides, {
             model: modelId, usage: payload.usage || payload.usageMetadata, image,
-            imagePrice: prices[tier], official: url.hostname === "generativelanguage.googleapis.com"
+            imagePrice: upsampling ? upscalePrices[tier] : prices[tier], official: url.origin === geminiOrigin
         });
     }
     return payload;
 }
 
-async function optimize(provider, prompt, files, signal) {
+async function optimize(provider, prompt, files, signal, separateInstruction = false, roleName = "") {
     const config = await settings();
+    if (provider === "runninghub" && !runningHubChatAvailable(config)) throw Error("RunningHub 提示词优化目前使用国内站 LLM 接口。");
     const model = config[provider]?.model || defaults[provider]?.model;
     if (!model) throw Error("请先填写自定义 API 的模型名称。");
+    if (separateInstruction && files.length !== 1) throw Error("写提示词需要一张图片。");
+    const base = config[provider]?.baseUrl?.trim() || defaults[provider]?.base || "";
+    if (separateInstruction && provider === "deepseek" && /^https:\/\/api\.deepseek\.com(?::443)?(?:\/|$)/i.test(base) && model === "deepseek-v4-pro") {
+        throw Error("当前 DeepSeek V4 Pro 不读取图片。请在 API 设置中选择支持读图的 deepseek-flash。");
+    }
     const useNative = provider === "gemini" && isGeminiAuthKey(config);
-    const content = [useNative ? { text: prompt } : { type: "text", text: prompt }];
+    const textInput = separateInstruction ? roleName : prompt;
+    const content = textInput ? [useNative ? {text:textInput} : {type:"text",text:textInput}] : [];
     let totalBytes = 0;
     for (const file of files) {
         const mime = mimeTypes[path.extname(file).toLowerCase()];
@@ -211,19 +315,129 @@ async function optimize(provider, prompt, files, signal) {
     }
     if (useNative) {
         const id = model.trim().replace(/^models\//, "");
-        const reply = await request(provider, "/models/" + encodeURIComponent(id) + ":generateContent",
-            { contents: [{ role: "user", parts: content }] }, signal, config, id);
+        const body = {contents:[{role:"user",parts:content}]};
+        if (separateInstruction) body.systemInstruction = {parts:[{text:prompt}]};
+        const reply = await request(provider,"/models/" + encodeURIComponent(id) + ":generateContent",body,signal,config,id);
         const text = reply.candidates?.[0]?.content?.parts?.filter(p => !p.thought && p.text)
             .map(p => p.text).join("\n").trim();
         if (!text) throw Error("Gemini 未返回优化提示词，请检查模型是否支持当前输入。");
         return text;
     }
-    const payload = await request(provider, "/chat/completions", {
-        model, messages: [{ role: "user", content: files.length ? content : prompt }]
-    }, signal, config);
+    const messages = [{role:"user",content:files.length ? content : prompt}];
+    if (separateInstruction) messages.unshift({role:"system",content:prompt});
+    const payload = await request(provider,"/chat/completions",{model,messages},signal,config);
     const result = payload.choices?.[0]?.message?.content;
     if (typeof result !== "string" || !result.trim()) throw Error("API 未返回可用的优化提示词。");
     return result.trim();
+}
+
+async function generateGrsBanana(task, files, model, prompt, config, signal) {
+    const supportedRatios = ["1:1","2:3","3:2","3:4","4:3","4:5","5:4","9:16","16:9","21:9"];
+    const size = String(task.size || "").trim();
+    const dimensions = size.match(/^(\d+)[x×:](\d+)$/i);
+    const aspectRatio = dimensions && +dimensions[1] > 0 && +dimensions[2] > 0
+        ? supportedRatios.find(ratio => {
+            const [width, height] = ratio.split(":").map(Number);
+            return width * Number(dimensions[2]) === height * Number(dimensions[1]);
+        }) || "auto" : "auto";
+    const images = [];
+    for (const file of files) {
+        const mime = mimeTypes[path.extname(file).toLowerCase()];
+        if (!["image/png","image/jpeg"].includes(mime)) throw Error("GRS Nano Banana 参考图请使用 PNG 或 JPEG。");
+        const data = await fs.readFile(file);
+        images.push(`data:${mime};base64,${data.toString("base64")}`);
+    }
+    const body = {model, prompt, images, aspectRatio, replyType:"json"};
+    if (model === "nano-banana-3") {
+        body.imageSize = /^(1K|2K|4K)$/.test(task.resolution) ? task.resolution : "1K";
+        if (aspectRatio === "auto") {
+            const documentRatio = Number(task.documentWidth) / Number(task.documentHeight);
+            const targetRatio = Number.isFinite(documentRatio) && documentRatio > 0 ? documentRatio : 1;
+            const distance = ratio => {
+                const [width, height] = ratio.split(":").map(Number);
+                return Math.abs(Math.log((width / height) / targetRatio));
+            };
+            body.aspectRatio = supportedRatios.reduce((best, ratio) =>
+                distance(ratio) < distance(best) ? ratio : best, "1:1");
+        }
+    } else if (/^nano-banana-(?:pro|2|2\.1)$/.test(model) && /^(1K|2K|4K)$/.test(task.resolution)) {
+        body.imageSize = task.resolution;
+    }
+    const payload = await request("grs", "/api/generate", body, signal, config);
+    if (payload?.status === "failed" || payload?.error) throw Error(`GRS 模型 ${model} 报告生成失败。${grsFailureHint(payload)}`);
+    const result = payload?.results?.[0]?.url;
+    let download;
+    try { download = new URL(result); } catch (_) { throw Error(`GRS 模型 ${model} 未返回可下载的图片。`); }
+    if (download.protocol !== "https:" || download.username || download.password || download.port ||
+        !/(?:^|\.)(?:aitohumanize\.com|grsai\.com|grsai\.ai|grsaiapi\.com|dakka\.com\.cn)$/i.test(download.hostname)) {
+        throw Error("GRS 返回了无法识别的图片下载域名。");
+    }
+    const response = await fetch(download, { signal, redirect:"error" });
+    if (!response.ok) throw Error(`GRS 成图下载失败（HTTP ${response.status}）。`);
+    const type = response.headers.get("content-type") || "";
+    if (type && !/^(image\/|application\/octet-stream)/i.test(type)) throw Error("GRS 下载结果不是图片。");
+    return Buffer.from(await response.arrayBuffer());
+}
+
+async function generateRunningHub(task, files, prompt, config, signal) {
+    const model = task.runningHubModel || config.runninghub?.imageModel || defaultRunningHubModel;
+    if (!Object.hasOwn(runningHubModels,model)) throw Error("请选择插件支持的 RunningHub 出图模型。");
+    validateImageTier(task,"runninghub",model,config);
+    if (files.length > 14) throw Error("RunningHub Nano Banana 2 最多支持 14 张参考图。");
+    const body = {prompt,resolution:(task.resolution || "1K").toLowerCase()};
+    const ratio = String(task.size || "").replace("×",":").replace("x",":");
+    const [width,height] = ratio.split(":").map(Number);
+    const ratios = ["1:1","2:3","3:2","3:4","4:3","4:5","5:4","9:16","16:9","21:9"];
+    const matched = ratios.find(item => {
+        const [w,h] = item.split(":").map(Number);
+        return width > 0 && height > 0 && width*h === height*w;
+    });
+    if (matched) body.aspectRatio = matched;
+    if (files.length) {
+        body.imageUrls = [];
+        for (const file of files) {
+            const mime = mimeTypes[path.extname(file).toLowerCase()];
+            if (!["image/png","image/jpeg"].includes(mime)) throw Error("RunningHub 参考图请使用 PNG 或 JPEG。");
+            const form = new FormData();
+            form.append("file", new Blob([await fs.readFile(file)], {type:mime}), path.basename(file));
+            const reply = await request("runninghub","/openapi/v2/media/upload/binary",form,signal,config);
+            if (![0,200].includes(Number(reply.code)) || !/^https:\/\//i.test(reply.data?.download_url || ""))
+                throw Error("RunningHub 未返回可用的参考图链接。请检查密钥权限和图片大小。");
+            body.imageUrls.push(reply.data.download_url);
+        }
+    }
+    const mode = files.length ? "image-to-image" : "text-to-image";
+    let reply = await request("runninghub",`/openapi/v2/${model}/${mode}`,body,signal,config);
+    const taskId = reply.taskId;
+    if (typeof taskId !== "string" || !/^\d{1,32}$/.test(taskId)) {
+        const code = String(reply.errorCode || reply.code || "");
+        throw Error("RunningHub 未接受任务，请检查企业级共享密钥、余额和模型权限。" +
+            (/^[A-Z0-9_]{1,48}$/.test(code) ? " 错误码 " + code + "。" : ""));
+    }
+    while (["QUEUED","RUNNING","PENDING","CREATE"].includes(reply.status)) {
+        await delay(2250,undefined,{signal});
+        reply = await request("runninghub","/openapi/v2/query",{taskId},signal,config);
+    }
+    if (reply.status !== "SUCCESS") {
+        const code = String(reply.errorCode || reply.code || "");
+        throw Error("RunningHub 出图失败（任务 " + taskId + "）。" +
+            (/^[A-Z0-9_]{1,48}$/.test(code) ? "错误码 " + code + "。" : "请在 RunningHub 任务与账单中查看详情。"));
+    }
+    await meter.record("runninghub",reply.usage,identity("runninghub",config));
+    const result = reply.results?.find(item => /^(image|png|jpe?g)$/i.test(item.outputType || "") ||
+        /\.(png|jpe?g)(?:[?#]|$)/i.test(item.url || ""));
+    let url;
+    try { url = new URL(result?.url); } catch (_) { throw Error("RunningHub 没有返回可下载的图片。"); }
+    if (url.protocol !== "https:" || url.username || url.password || url.port ||
+        !/^(?:(?:[a-z0-9-]+\.)*runninghub\.(?:cn|ai)|rh-images\.xiaoyaoyou\.com|rh-images(?:-switch)?-1252422369\.cos\.[a-z0-9-]+\.myqcloud\.com)$/i.test(url.hostname)) {
+        throw Error("RunningHub 返回了无法识别的图片下载域名。");
+    }
+    const response = await fetch(url,{signal,redirect:"error"});
+    if (!response.ok) throw Error(`RunningHub 下载成图失败（HTTP ${response.status}）。`);
+    const output = Buffer.from(await response.arrayBuffer());
+    if (!output.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) &&
+        !(output[0] === 0xff && output[1] === 0xd8)) throw Error("RunningHub 下载结果不是 PNG 或 JPEG。");
+    return output;
 }
 
 async function generate(task, files, signal) {
@@ -233,7 +447,9 @@ async function generate(task, files, signal) {
     const prompt = [task.prompt, task.size && "Target ratio: " + task.size,
         task.quality && "Quality preference: " + task.quality,
         task.background && "Background: " + task.background].filter(Boolean).join("\n");
+    if (provider === "runninghub") return generateRunningHub(task,files,prompt,config,signal);
     if (provider === "jimeng" || provider === "jimengWeb") {
+        validateImageTier(task,provider,"",config);
         let output;
         if (provider === "jimeng") {
             configureProxy(config);
@@ -299,11 +515,15 @@ async function generate(task, files, signal) {
     const defaultModel = provider === "openai" ? openaiImageModel(config) : config[provider]?.imageModel;
     const model = (provider === "openai" && task.openaiModel) || defaultModel;
     if (!model) throw Error("请先在「API 设置」里为该渠道填写出图模型。");
+    validateImageTier(task,provider,model,config);
+    if (provider === "grs" && grsOfficialBase(config) && /^nano-banana(?:-[a-z0-9.-]+)?$/i.test(model)) {
+        return generateGrsBanana(task, files, model, prompt, config, signal);
+    }
     if (provider === "openai" && model !== defaultModel && !Object.hasOwn(openaiImageCatalog, model)) {
         throw Error("不支持所选 OpenAI 图像模型。");
     }
     const params = { model, prompt, output_format: "png" };
-    const size = String(task.size || "").trim().toLowerCase();
+    const size = String((provider === "openai" ? openaiTierSize(task) : task.size) || "").trim().toLowerCase();
     const imageInfo = openaiImageCatalog[model];
     const [w, h] = size.split("x").map(Number);
     const validSize = /^\d+x\d+$/.test(size) && w > 0 && h > 0 && w % 16 === 0 && h % 16 === 0 &&
@@ -329,31 +549,72 @@ async function generate(task, files, signal) {
     return Buffer.from(payload.data[0].b64_json, "base64");
 }
 
-async function prepareGeminiUpscale() {
+async function prepareGeminiUpscale(target = "4K") {
     const config = await settings();
     if (!config.gemini?.apiKey?.trim() && !process.env.GEMINI_API_KEY) {
-        throw Error("4K 放大需要 Gemini API 密钥，请在桌面助手的「API 设置」中填写。");
+        throw Error(target + " 放大需要 Gemini API 密钥，请在桌面助手的「API 设置」中填写。");
     }
+    if (target === "8K" && !officialGemini(config)) throw Error("8K 放大需要 Google 官方 Gemini API 地址。");
     return config;
 }
 
-async function upscaleGemini(png, config, signal) {
-    if (png.length > 14 * 1024 * 1024) throw Error("该图片超过 Gemini 内联放大的 14 MB 限制。");
-    const payload = await request("gemini", "/interactions", {
-        model: "gemini-nano-banana-3",
-        input: [{ type: "image", mime_type: "image/png", data: png.toString("base64") }],
-        store: false,
-        generation_config: { image_config: { task: "upscale" } },
-        response_format: { type: "image", mime_type: "image/png", image_size: "4K" }
-    }, signal, config);
-    const parts = (payload.steps || []).filter(step => step.type === "model_output").flatMap(step => step.content || []);
-    const output = parts.find(part => part.type === "image" && part.data);
-    if (!output) throw Error("Gemini 未返回放大后的图片。");
-    return Buffer.from(output.data, "base64");
+async function uploadGeminiUpscaleSource(png, config, signal) {
+    if (!officialGemini(config)) throw Error("图片超过 14 MB，上传大图需要 Google 官方 Gemini API 地址。");
+    configureProxy(config);
+    const headers = { "x-goog-api-key": config.gemini?.apiKey?.trim() || process.env.GEMINI_API_KEY };
+    const start = await fetch(geminiOrigin + "/upload/v1beta/files", {
+        method: "POST", redirect: "error", signal,
+        headers: { ...headers, "Content-Type": "application/json", "X-Goog-Upload-Protocol": "resumable",
+            "X-Goog-Upload-Command": "start", "X-Goog-Upload-Header-Content-Length": String(png.length),
+            "X-Goog-Upload-Header-Content-Type": "image/png" },
+        body: JSON.stringify({ file: { display_name: "PS Bridge upscale source" } })
+    });
+    if (!start.ok || !start.headers.get("x-goog-upload-url")) throw Error(`Gemini 未建立大图上传会话（HTTP ${start.status}）。`);
+    const url = new URL(start.headers.get("x-goog-upload-url"));
+    if (url.origin !== geminiOrigin || url.username || url.password) throw Error("Gemini 返回了无效的上传地址。");
+    const upload = await fetch(url, {
+        method: "POST", redirect: "error", signal, body: png,
+        headers: { "Content-Length": String(png.length), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" }
+    });
+    if (!upload.ok) throw Error(`Gemini 大图上传失败（HTTP ${upload.status}）。`);
+    const {file} = await upload.json();
+    if (!/^files\/[a-z0-9_-]+$/i.test(file?.name)) throw Error("Gemini 未返回可用的上传文件编号。");
+    return { uri: geminiOrigin + "/v1beta/" + file.name, headers };
+}
+
+async function upscaleGemini(png, config, signal, target = "4K") {
+    if (!Object.hasOwn(upscalePrices, target)) throw Error("Gemini 放大档位无效。");
+    let uploaded;
+    try {
+        if (png.length > 14 * 1024 * 1024) uploaded = await uploadGeminiUpscaleSource(png, config, signal);
+        const source = uploaded ? { uri: uploaded.uri } : { data: png.toString("base64") };
+        const payload = await request("gemini", "/interactions", {
+            model: "gemini-nano-banana-3",
+            input: [{ type: "image", mime_type: "image/png", ...source }],
+            store: false,
+            generation_config: { image_config: { task: "upscale" } },
+            response_format: { type: "image", mime_type: "image/png", image_size: target }
+        }, signal, config);
+        const parts = (payload.steps || []).filter(step => step.type === "model_output").flatMap(step => step.content || []);
+        const output = [payload.output_image, ...parts, ...(payload.outputs || [])].find(part => part?.data && (!part.type || part.type === "image"));
+        if (!output) throw Error("Gemini 未返回放大后的图片。");
+        return Buffer.from(output.data, "base64");
+    } finally {
+        if (uploaded) {
+            await fetch(uploaded.uri, { method: "DELETE", headers: uploaded.headers,
+                redirect: "error", signal: AbortSignal.timeout(8000) }).catch(() => {});
+        }
+    }
 }
 
 async function listModels(provider, config, signal) {
     if (!isProvider(provider, config)) throw Error("未知 API 渠道。");
+    if (provider === "runninghub") {
+        const apiKey = config.runninghub?.apiKey?.trim() || process.env.RUNNINGHUB_API_KEY;
+        const account = await request(provider,"/uc/openapi/accountStatus",{apikey:apiKey},signal,config);
+        if (Number(account.code) !== 0 || !account.data) throw Error("RunningHub 未验证账户，请检查专用密钥及所选站点。");
+        return Object.keys(runningHubModels);
+    }
     if (provider === "gemini" && isGeminiAuthKey(config)) {
         const ids = new Set(), seen = new Set();
         let token;
@@ -383,8 +644,14 @@ if (require.main === module && process.argv[2] === "--models") {
         for await (const chunk of process.stdin) input += chunk;
         try {
             const config = JSON.parse(input);
-            const models = await listModels(process.argv[3], config, AbortSignal.timeout(25000));
-            console.log(JSON.stringify({ models, publicList: grsPublicBase(process.argv[3], config) }));
+            const provider = process.argv[3];
+            const models = await listModels(provider, config, AbortSignal.timeout(25000));
+            let chatModels;
+            if (provider === "runninghub" && runningHubChatAvailable(config)) {
+                const reply = await request(provider,"/models",undefined,AbortSignal.timeout(8000),config).catch(()=>null);
+                chatModels = Array.isArray(reply?.data) ? reply.data.map(item=>item?.id).filter(id=>typeof id === "string" && id.trim()) : [];
+            }
+            console.log(JSON.stringify({ models, chatModels, publicList: grsPublicBase(provider, config) }));
         } catch (error) {
             console.log(JSON.stringify({ error: error.name === "TimeoutError" ? "检测超时，请检查网络或代理。" : error.message }));
         }

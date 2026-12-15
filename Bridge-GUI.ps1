@@ -1,7 +1,8 @@
 ﻿param(
     [Parameter(Mandatory)][string]$Directory,
     [switch]$Check,
-    [switch]$Tutorial
+    [switch]$Tutorial,
+    [switch]$StartInTray
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,6 +52,9 @@ $script:usageOutput = $null
 $script:nextUsageCheck = [DateTime]::MinValue
 $script:panelRevision = 0
 $script:logRevision = ''
+$script:trayAction = $null
+$script:restartBridge = $false
+$script:restartInTray = $false
 $panelEvents = New-Object 'System.Collections.Generic.Queue[string]'
 
 function Get-Color([string]$hex) { [Drawing.ColorTranslator]::FromHtml($hex) }
@@ -677,11 +681,61 @@ function Show-BridgeWindow {
     $form.Activate()
 }
 
+function Start-TrayAction([string]$action) {
+    if ($script:trayAction) { return }
+    if ([Windows.Forms.Application]::OpenForms.Count -gt 1) {
+        $tray.ShowBalloonTip(3500,'PS 桥接助手','请先完成并关闭当前设置或预览窗口。',[Windows.Forms.ToolTipIcon]::Info)
+        return
+    }
+    $script:trayAction = @{name=$action;started=[DateTimeOffset]::UtcNow;requested=''}
+    $script:restartInTray = !$form.Visible
+    $restartItem.Enabled = $exitItem.Enabled = $false
+    $tray.Text = if ($action -eq 'Restart') { 'PS 桥接助手 · 正在重启' } else { 'PS 桥接助手 · 正在退出' }
+    Update-TrayAction
+}
+
+function Update-TrayAction {
+    $action = $script:trayAction
+    if (!$action) { return }
+    $now = [DateTimeOffset]::UtcNow
+    try {
+        if (!(Test-BridgeLock) -and (!$script:launchProcess -or $script:launchProcess.HasExited)) {
+            if ([Windows.Forms.Application]::OpenForms.Count -gt 1) { return }
+            $script:restartBridge = $action.name -eq 'Restart'
+            $timer.Stop()
+            [Windows.Forms.Application]::Exit()
+            return
+        }
+        $state = Read-BridgeState
+        if ($state.instanceId -match '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' -and $state.provider -eq 'codex' -and $state.updatedAt) {
+            $stamp = [DateTimeOffset]$state.updatedAt
+            $newEnough = !$script:launchProcess -or $stamp.LocalDateTime -ge $script:launchProcess.StartTime
+            if ($newEnough -and ($now-$stamp).TotalSeconds -lt 15 -and $action.requested -ne $state.instanceId) {
+                [IO.File]::WriteAllText((Join-Path $root ('bridge-stop-'+$state.instanceId)),'')
+                $action.requested = $state.instanceId
+                $tray.ShowBalloonTip(3500,'PS 桥接助手','后台会先完成当前任务，再关闭。',[Windows.Forms.ToolTipIcon]::Info)
+            }
+        }
+        if (($now-$action.started).TotalSeconds -gt 25 -and !$action.requested) {
+            throw '未收到桥接后台的最新状态，请稍后重试。'
+        }
+    } catch {
+        $script:trayAction = $null
+        $restartItem.Enabled = $exitItem.Enabled = $true
+        $tray.Text = 'PS 桥接助手'
+        $tray.ShowBalloonTip(4500,'无法完成桥接操作',$_.Exception.Message,[Windows.Forms.ToolTipIcon]::Warning)
+    }
+}
+
 $tray = $null
 $trayMenu = $null
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 1000
 $timer.Add_Tick({
+    if ($script:trayAction) {
+        Update-TrayAction
+        if ($script:trayAction) { return }
+    }
     if ($script:quotaRequested -and ((Get-Date)-$script:quotaRequested).TotalSeconds -ge 5) {
         $refreshMeters.Text='刷新额度'
         $script:quotaRequested=$null
@@ -698,12 +752,25 @@ $timer.Add_Tick({
 })
 try {
     Refresh-BridgeWindow
+    $trayMenu = New-Object Windows.Forms.ContextMenuStrip
+    $trayMenu.Font = $form.Font
+    $showItem = $trayMenu.Items.Add('打开桥接助手')
+    $directoryItem = $trayMenu.Items.Add('打开交接目录')
+    $feedbackItem = $trayMenu.Items.Add('问题反馈')
+    $restartItem = $trayMenu.Items.Add('重启桥接助手')
+    $exitItem = $trayMenu.Items.Add('退出')
+    $showItem.Add_Click({ Show-BridgeWindow })
+    $directoryItem.Add_Click({ Start-Process -FilePath 'explorer.exe' -ArgumentList ('"'+$root+'"') })
+    $feedbackItem.Add_Click({ Start-Process -FilePath $surveyUrl })
+    $restartItem.Add_Click({ Start-TrayAction 'Restart' })
+    $exitItem.Add_Click({ Start-TrayAction 'Exit' })
     if ($Check) {
         [pscustomobject]@{
             Title = $form.Text
             Status = $status.Text
             StartEnabled = $startButton.Enabled
             PanelStatus = $script:panelStatus
+            TrayItems = @($trayMenu.Items | ForEach-Object Text)
             LogText = $logView.Text
         } | ConvertTo-Json -Compress
         return
@@ -711,10 +778,6 @@ try {
     $tray = New-Object Windows.Forms.NotifyIcon
     $tray.Icon = $form.Icon
     $tray.Text = 'PS 桥接助手'
-    $trayMenu = New-Object Windows.Forms.ContextMenuStrip
-    $trayMenu.Font = $form.Font
-    $showItem = $trayMenu.Items.Add('打开桥接助手')
-    $showItem.Add_Click({ Show-BridgeWindow })
     $tray.ContextMenuStrip = $trayMenu
     $tray.Add_DoubleClick({ Show-BridgeWindow })
     $form.Add_FormClosing({
@@ -728,10 +791,12 @@ try {
         }
     })
     $tray.Visible = $true
+    if($StartInTray){$form.Opacity=0}
     Request-CodexUsageRefresh
     $timer.Start()
     $form.Add_Shown({
         if($startButton.Enabled -and !(Test-BridgeLock)){$startButton.PerformClick()}
+        if($StartInTray){$form.Hide();$form.Opacity=1}
         if($Tutorial){Show-BridgeGuide}
     })
     [Windows.Forms.Application]::Run($form)
@@ -750,4 +815,9 @@ try {
     $navBold.Dispose()
     $tooltip.Dispose()
     $form.Dispose()
+}
+if($script:restartBridge){
+    $arguments = '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + $PSCommandPath + '" -Directory "' + $root + '"'
+    if($script:restartInTray){$arguments+=' -StartInTray'}
+    Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -WindowStyle Hidden
 }

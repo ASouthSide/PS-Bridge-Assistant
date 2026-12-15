@@ -1,5 +1,6 @@
 // The CEP entry point loads the alignment helper by absolute path on demand.
 var PSGPT = (function () {
+    if (!$.global.PSGPTSession) $.global.PSGPTSession=String((new Date()).getTime())+"-"+Math.floor(Math.random()*1000000000);
     function s(value) { return stringIDToTypeID(value); }
     function px(value) { return UnitValue(value, "px"); }
     function pixels(values) {
@@ -23,14 +24,14 @@ var PSGPT = (function () {
     function crop(doc, range) {
         doc.crop([px(range[0]),px(range[1]),px(range[2]),px(range[3])]);
     }
-    function maskFromSelection() {
+    function maskFromSelection(mode) {
         var change = new ActionDescriptor();
         var c = charIDToTypeID;
         change.putClass(c("Nw  "), c("Chnl"));
         var mask = new ActionReference();
         mask.putEnumerated(c("Chnl"), c("Chnl"), c("Msk "));
         change.putReference(c("At  "), mask);
-        change.putEnumerated(c("Usng"), c("UsrM"), c("RvlS"));
+        change.putEnumerated(c("Usng"), c("UsrM"), c(mode === "black" ? "HdAl" : mode === "white" ? "RvlA" : "RvlS"));
         executeAction(c("Mk  "), change, DialogModes.NO);
     }
     function layerPath(doc, layer) {
@@ -103,7 +104,7 @@ var PSGPT = (function () {
             throw Error("无法将选区复制到临时文档："+error.message);
         }
     }
-    function captureFiles(folder,id,kind) {
+    function captureFiles(folder,id,kind,outputName) {
         var original=selectDocument(id);
         app.activeDocument=original;
         var width=original.width.as("px"),height=original.height.as("px");
@@ -124,7 +125,7 @@ var PSGPT = (function () {
         var work=null;
         try {
             work=kind==="layer" ? original.duplicate("PSGPT 临时参考",false) : duplicateWithSelection(original);
-            if(kind==="edit") {
+            if(kind==="edit" || kind==="selection") {
                 // Paint the feathered selection on a separate black layer.
                 var selection=work.channels.add();
                 work.selection.store(selection);
@@ -137,10 +138,17 @@ var PSGPT = (function () {
                 work.selection.fill(color(255));
                 work.selection.deselect();
                 pngMask(work,folder,bounds);
-                work.close(SaveOptions.DONOTSAVECHANGES);
-                work=null;
-                app.activeDocument=original;
-                work=original.duplicate("PSGPT 临时参考",true);
+                if(kind==="edit") {
+                    work.close(SaveOptions.DONOTSAVECHANGES);
+                    work=null;
+                    app.activeDocument=original;
+                    work=original.duplicate("PSGPT 临时参考",true);
+                } else {
+                    matte.remove();
+                    work.activeChannels=work.componentChannels;
+                    work.selection.load(selection);
+                    selection.remove();
+                }
             }
             if(work.mode!==DocumentMode.RGB) work.changeMode(ChangeMode.RGB);
             if(work.bitsPerChannel!==BitsPerChannelType.EIGHT) work.bitsPerChannel=BitsPerChannelType.EIGHT;
@@ -159,7 +167,7 @@ var PSGPT = (function () {
             work.selection.deselect();
             crop(work,bounds);
             resizeReference(work);
-            png(work,folder,"reference.png");
+            png(work,folder,outputName==="attachment-1.png" ? outputName : "reference.png");
             return kind==="layer" ? "" : bounds.join(",");
         } finally {
             if(work) work.close(SaveOptions.DONOTSAVECHANGES);
@@ -225,6 +233,112 @@ var PSGPT = (function () {
             if(matte) matte.remove();
         }
     }
+    function captureOriginal(folder,id,fileName) {
+        var original=selectDocument(id), copy=null;
+        app.activeDocument=original;
+        try {
+            copy=original.duplicate("PSGPT 置入基准",true);
+            if(copy.mode!==DocumentMode.RGB) copy.changeMode(ChangeMode.RGB);
+            if(copy.bitsPerChannel!==BitsPerChannelType.EIGHT) copy.bitsPerChannel=BitsPerChannelType.EIGHT;
+            resizeReference(copy);
+            png(copy,folder,fileName||"placement-original.png");
+        } finally {
+            if(copy) copy.close(SaveOptions.DONOTSAVECHANGES);
+            app.activeDocument=original;
+        }
+    }
+    function selectLayerId(id,add) {
+        var ref=new ActionReference(), command=new ActionDescriptor();
+        ref.putIdentifier(s("layer"),id);
+        command.putReference(s("null"),ref);
+        if(add) command.putEnumerated(s("selectionModifier"),s("selectionModifierType"),s("addToSelection"));
+        command.putBoolean(s("makeVisible"),false);
+        executeAction(s("select"),command,DialogModes.NO);
+    }
+    function nativeAlignmentOffset(original,target,reference) {
+        var targetPath=layerPath(original,target), refPath=layerPath(original,reference), clone=null;
+        try {
+            clone=original.duplicate("PSGPT 对齐分析",false);
+            app.activeDocument=clone;
+            clone.selection.deselect();
+            var a=layerAt(clone,targetPath), b=layerAt(clone,refPath);
+            if(b.isBackgroundLayer) b.isBackgroundLayer=false;
+            var startA=pixels(a.bounds), startB=pixels(b.bounds);
+            selectLayerId(b.id,false);
+            selectLayerId(a.id,true);
+            var c=charIDToTypeID, descriptor=new ActionDescriptor(), layers=new ActionReference();
+            layers.putEnumerated(c("Lyr "),c("Ordn"),c("Trgt"));
+            descriptor.putReference(c("null"),layers);
+            descriptor.putEnumerated(c("Usng"),c("ADSt"),s("ADSContent"));
+            descriptor.putEnumerated(c("Aply"),s("projection"),s("translation"));
+            executeAction(c("Algn"),descriptor,DialogModes.NO);
+            var endA=pixels(a.bounds), endB=pixels(b.bounds);
+            var dx=endA[0]-startA[0]-(endB[0]-startB[0]);
+            var dy=endA[1]-startA[1]-(endB[1]-startB[1]);
+            if(!isFinite(dx)||!isFinite(dy)||Math.abs(dx)>original.width.as("px")/3||Math.abs(dy)>original.height.as("px")/3)
+                throw Error("对齐位移过大。");
+            return {dx:dx,dy:dy};
+        } finally {
+            if(clone) clone.close(SaveOptions.DONOTSAVECHANGES);
+            app.activeDocument=original;
+        }
+    }
+    function applyTonePlan(layer,tone) {
+        if(!tone) return "";
+        var tools=[];
+        if(tone.kind==="curves"){
+            layer.adjustCurves(tone.points);
+            tools.push("曲线");
+        } else if(tone.kind==="levels"){
+            layer.adjustLevels(0,255,tone.gamma,0,255);
+            tools.push("色阶");
+        } else if(tone.kind==="brightness"){
+            layer.adjustBrightnessContrast(tone.brightness,0);
+            tools.push("亮度／对比度");
+        }
+        if(tone.balance){
+            var soft=[Math.round(tone.balance[0]/2),Math.round(tone.balance[1]/2),Math.round(tone.balance[2]/2)];
+            layer.adjustColorBalance(soft,tone.balance,soft,true);
+            tools.push("色彩平衡");
+        }
+        return tools.join("、");
+    }
+    function colorPlacement(doc,layer,reference,options) {
+        if(options.tone && options.tone.kind==="balanced")
+            return {layer:layer,status:"与原画面色调接近，保留原色",applied:false};
+        if(doc.mode!==DocumentMode.RGB || (!reference && !options.tone))
+            return {layer:layer,status:"缺少可用的 RGB 校色基准，保留原色",applied:false,problem:true};
+        var history=doc.activeHistoryState;
+        function adjust(usePlan) {
+            doc.activeLayer=layer;
+            if(layer.kind!==LayerKind.NORMAL)layer.rasterize(RasterizeType.ENTIRELAYER);
+            var raster=doc.activeLayer;
+            var method=usePlan?applyTonePlan(raster,options.tone):"";
+            if(!method) {
+                if(!reference)throw Error("缺少匹配颜色的参考图层。");
+                applyMatchColor(doc,reference,options.colorSettings);
+                method="匹配颜色";
+            }
+            return {layer:doc.activeLayer,status:"已校色 · "+method,applied:true};
+        }
+        try { return adjust(true); }
+        catch(_) {
+            doc.activeHistoryState=history;
+            layer=doc.activeLayer;
+            if(reference && options.tone) {
+                try { return adjust(false); }
+                catch(__) { doc.activeHistoryState=history; }
+            }
+            return {layer:doc.activeLayer,status:"Photoshop 校色未完成，保留原色",applied:false,problem:true};
+        }
+    }
+    function saveColorPreview(folder,doc,report) {
+        if(!report || !report.applied)return;
+        try {
+            captureOriginal(folder,doc.id,"placement-color-preview.png");
+            report.preview=true;
+        } catch(_) { report.preview=false; }
+    }
     function generatedLayerName(taskId,preset,provider,w,h) {
         function part(value,fallback) {
             var text=String(value||"").replace(/[\x00-\x1f_]+/g," ").replace(/^\s+|\s+$/g,"");
@@ -236,8 +350,24 @@ var PSGPT = (function () {
         return ["AI插件生成",part(preset,"自定义"),w+"×"+h,part(service,"未知渠道"),
             part(String(taskId||"").replace(/^psgpt-/,""),"未知编号")].join("_");
     }
-    function placeFile(folder,id,width,height,kind,range,resultWidth,resultHeight,archive,taskId,preset,provider) {
-        var doc=id?selectDocument(id):app.documents.add(px(resultWidth),px(resultHeight),72,"GPT 生成");
+    function visibleBackground(doc) {
+        try { if(doc.backgroundLayer.visible) return doc.backgroundLayer; } catch (_) {}
+        function bottomPixel(parent) {
+            for(var i=parent.layers.length-1;i>=0;i--){
+                var item=parent.layers[i], nested;
+                if(!item.visible) continue;
+                if(item.typename==="ArtLayer" && item.kind===LayerKind.NORMAL) return item;
+                if(item.typename==="LayerSet"){nested=bottomPixel(item);if(nested)return nested;}
+            }
+            return null;
+        }
+        return bottomPixel(doc);
+    }
+    function placeFile(folder,id,width,height,kind,range,resultWidth,resultHeight,archive,taskId,preset,provider,options,report) {
+        options=options||{};
+        var doc=id?selectDocument(id):app.documents.add(px(resultWidth),px(resultHeight),72,"AI 成图");
+        var warnings=[];
+        var reference=id && (options.align || options.match) ? visibleBackground(doc) : null;
         app.activeDocument=doc;
         var history=doc.activeHistoryState;
         var previous=null;
@@ -249,7 +379,7 @@ var PSGPT = (function () {
                 catch(_){ if(previous){previous.remove(); previous=null;} }
             }
             doc.selection.deselect();
-            embed(archive || folder+"/result.png");
+            embed(archive || folder+(options.repaired ? "/repair-result.png" : "/result.png"));
             var layer=doc.activeLayer, placedId=layer.id;
             layer.name=generatedLayerName(taskId,preset,provider,resultWidth,resultHeight);
             var target=kind==="edit"?range.split(","):["0","0",doc.width.as("px"),doc.height.as("px")];
@@ -268,7 +398,45 @@ var PSGPT = (function () {
             if(Math.abs(sx-1)>0.001||Math.abs(sy-1)>0.001) layer.resize(100*sx,100*sy,AnchorPosition.MIDDLECENTER);
             b=pixels(layer.bounds);
             layer.translate(px((target[0]+target[2]-b[0]-b[2])/2),px((target[1]+target[3]-b[1]-b[3])/2));
+            if(options.align && kind!=="edit") {
+                if(!reference) warnings.push("未找到可对齐的背景像素图层");
+                else {
+                    var beforeAlign=doc.activeHistoryState;
+                    try {
+                        if(previous) doc.selection.load(previous); else doc.selection.selectAll();
+                        var shift=nativeAlignmentOffset(doc,layer,reference);
+                        if(shift.dx || shift.dy) layer.translate(px(shift.dx),px(shift.dy));
+                    } catch (_) {
+                        doc.activeHistoryState=beforeAlign;
+                        warnings.push("背景纹理不足或位置不唯一，保留原位置");
+                    }
+                    doc.selection.deselect();
+                    layer=doc.activeLayer;
+                }
+            }
+            if(options.match) {
+                var colorResult=colorPlacement(doc,layer,reference,options);
+                layer=colorResult.layer;
+                placedId=layer.id;
+                if(report){report.status=colorResult.status;report.applied=colorResult.applied;}
+                if(colorResult.problem)warnings.push(colorResult.status);
+            }
             if(kind==="edit") applySavedMask(doc,layer,folder,target[0],target[1],target[2]-target[0],target[3]-target[1]);
+            else if(options.mask) {
+                doc.activeLayer=layer;
+                if(options.mask==="auto" && kind==="selection" && range && width>0 && height>0 &&
+                    (new File(folder+"/selection.png")).exists) {
+                    var savedBounds=range.split(","), mx=canvasWidth/width, my=canvasHeight/height;
+                    applySavedMask(doc,layer,folder,savedBounds[0]*mx,savedBounds[1]*my,
+                        (savedBounds[2]-savedBounds[0])*mx,(savedBounds[3]-savedBounds[1])*my);
+                } else if(options.mask==="auto" && kind==="selection" && previous) {
+                    doc.selection.load(previous);
+                    maskFromSelection();
+                } else {
+                    doc.selection.deselect();
+                    maskFromSelection(options.mask==="black" ? "black" : "white");
+                }
+            }
             if(previous){doc.selection.load(previous);previous.remove();}else{doc.selection.deselect();}
             // Removing the temporary matte can invalidate a DOM layer reference.
             if(doc.activeLayer.id!==placedId) {
@@ -278,9 +446,108 @@ var PSGPT = (function () {
                 command.putBoolean(s("makeVisible"),false);
                 executeAction(s("select"),command,DialogModes.NO);
             }
+            saveColorPreview(folder,doc,report);
+            return warnings.join("；");
         } catch(error) {
             if(id) doc.activeHistoryState=history;
             else doc.close(SaveOptions.DONOTSAVECHANGES);
+            throw error;
+        }
+    }
+    function placeElements(folder,id,rw,rh,parts,taskId,preset,provider,options) {
+        if(!parts || !parts.length) throw Error("请先确认要生成的独立元素。");
+        var doc=id?selectDocument(id):app.documents.add(px(rw),px(rh),72,"AI 新增元素",NewDocumentMode.RGB,DocumentFill.TRANSPARENT);
+        app.activeDocument=doc;
+        options=options||{};
+        var history=doc.activeHistoryState, selection=null, group=null, layer=null, warnings=[], colorCount=0, colorStatus="";
+        var dw=doc.width.as("px"), dh=doc.height.as("px");
+        var scaleX=Math.min(dw/rw,dh/rh), scaleY=scaleX;
+        var ox=(dw-rw*scaleX)/2, oy=(dh-rh*scaleY)/2;
+        var patch=options.patch;
+        if(patch && patch.bounds && patch.width>0 && patch.height>0){
+            var box=patch.bounds, rx=dw/patch.width, ry=dh/patch.height;
+            ox=box.left*rx;
+            oy=box.top*ry;
+            scaleX=(box.right-box.left)*rx/rw;
+            scaleY=(box.bottom-box.top)*ry/rh;
+        }
+        var reference=id ? visibleBackground(doc) : null;
+        function previousLayer(parent,layerId) {
+            for(var i=0;i<parent.layers.length;i++){
+                var item=parent.layers[i];
+                if(item.id===layerId) return item;
+                if(item.typename==="LayerSet"){
+                    var child=previousLayer(item,layerId);
+                    if(child)return child;
+                }
+            }
+            return null;
+        }
+        function finishLayer(layer) {
+            var corrected=colorPlacement(doc,layer,reference,options);
+            if(corrected.applied)colorCount++;
+            colorStatus=corrected.status;
+            if(corrected.problem && warnings.join().indexOf(corrected.status)<0)warnings.push(corrected.status);
+            return corrected.layer;
+        }
+        try {
+            if(options.align && !patch && reference){
+                try {
+                    doc.selection.deselect();
+                    embed(folder+"/"+(options.repaired?"repair-result.png":"result.png"));
+                    layer=doc.activeLayer;
+                    var bounds=pixels(layer.bounds);
+                    layer.resize(100*rw*scaleX/(bounds[2]-bounds[0]),100*rh*scaleY/(bounds[3]-bounds[1]),AnchorPosition.MIDDLECENTER);
+                    bounds=pixels(layer.bounds);
+                    layer.translate(px(ox-bounds[0]),px(oy-bounds[1]));
+                    var shift=nativeAlignmentOffset(doc,layer,reference);
+                    ox+=shift.dx;
+                    oy+=shift.dy;
+                } catch (_) {
+                    warnings.push("背景纹理不足或位置不唯一，保留原位置");
+                } finally {
+                    doc.activeHistoryState=history;
+                    reference=visibleBackground(doc);
+                }
+            }
+            try { doc.selection.bounds;selection=doc.channels.add();doc.selection.store(selection); } catch (_) {}
+            doc.selection.deselect();
+            if(parts.length>1){
+                group=doc.layerSets.add();
+                group.name=generatedLayerName(taskId,preset,provider,rw,rh);
+            }
+            for(var n=0;n<parts.length;n++){
+                var p=parts[n];
+                if(!/^element-[1-9][0-9]*\.png$/.test(p.file)||!isFinite(p.x)||!isFinite(p.y)||!isFinite(p.w)||!isFinite(p.h)||
+                    p.x<0||p.y<0||p.w<=0||p.h<=0||p.x+p.w>rw||p.y+p.h>rh||!new File(folder+"/"+p.file).exists)
+                    throw Error("独立元素文件或坐标无效。");
+                embed(folder+"/"+p.file);
+                layer=doc.activeLayer;
+                if(group)layer.move(group,ElementPlacement.INSIDE);
+                layer.name=String(p.name||"新增元素").replace(/[\x00-\x1f]/g," ").slice(0,100);
+                var b=pixels(layer.bounds);
+                layer.resize(100*p.w*scaleX/(b[2]-b[0]),100*p.h*scaleY/(b[3]-b[1]),AnchorPosition.MIDDLECENTER);
+                b=pixels(layer.bounds);
+                layer.translate(px(ox+p.x*scaleX-b[0]),px(oy+p.y*scaleY-b[1]));
+                layer=finishLayer(layer);
+                if(options.mask)maskFromSelection(options.mask==="black"?"black":"white");
+            }
+            if(selection){doc.selection.load(selection);selection.remove();}
+            var replaced=options.replacePlacement;
+            if(replaced && replaced.documentId===doc.id){
+                var oldLayer=previousLayer(doc,replaced.layerId);
+                if(oldLayer && oldLayer.name===replaced.name)oldLayer.visible=false;
+            }
+            if(group) doc.activeLayer=group; else if(layer) doc.activeLayer=layer;
+            if(options.remember) {
+                var report={applied:colorCount>0};
+                saveColorPreview(folder,doc,report);
+                return [parts.length,doc.id,doc.activeLayer.id,encodeURIComponent(doc.activeLayer.name),warnings.join("；"),
+                    colorCount?"已校色 · "+colorCount+"/"+parts.length+" 个图层":colorStatus,report.preview?"1":""].join("|");
+            }
+            return [parts.length].concat(warnings).join("；");
+        } catch(error) {
+            if(id)doc.activeHistoryState=history;else doc.close(SaveOptions.DONOTSAVECHANGES);
             throw error;
         }
     }
@@ -306,7 +573,7 @@ var PSGPT = (function () {
         return layer;
     }
     function alignmentOffset(doc, target, reference, mode) {
-        if (mode === "content") return $.global.PSGPTContentOffset(doc, target, reference);
+        if (mode === "content") return nativeAlignmentOffset(doc, target, reference);
         var a = pixels(target.bounds), b = pixels(reference.bounds);
         if (a[0] >= a[2] || a[1] >= a[3] || b[0] >= b[2] || b[1] >= b[3])
             throw Error("目标和参考图层都需要有可对齐的内容。");
@@ -332,7 +599,26 @@ var PSGPT = (function () {
         try { return selectDocument(id); } catch (_) { return null; }
     }
     return {
-        selectionRevision:4,
+        selectionRevision:10,
+        focusPlacement:function(id,layerId,name){
+            return run(function(){
+                var original=app.documents.length ? app.activeDocument : null;
+                var doc=selectDocument(id);
+                try {
+                    app.activeDocument=doc;
+                    selectLayerId(layerId,false);
+                    if(doc.activeLayer.id!==layerId || doc.activeLayer.name!==name) throw Error("原生成图层已重命名或删除。");
+                    return "";
+                } catch(error) {
+                    if(original) app.activeDocument=original;
+                    throw Error("找不到原生成图层，可从预览重新置入。");
+                }
+            });
+        },
+        capturePlacementOriginal:function(folder,id){return run(function(){captureOriginal(folder,id);return "";});},
+        placeElements:function(folder,id,rw,rh,parts,taskId,preset,provider,options){
+            return run(function(){return placeElements(folder,id,rw,rh,parts,taskId,preset,provider,options);});
+        },
         matchOptions:function(){
             return run(function(){
                 if (!app.documents.length) throw Error("请先打开 Photoshop 文档。");
@@ -479,22 +765,29 @@ var PSGPT = (function () {
         },
         context:function(){
             return run(function(){
-                if(!app.documents.length) return app.version+"|||";
+                if(!app.documents.length) return [app.version,"","","",$.global.PSGPTSession].join("|");
                 var d=app.activeDocument;
-                return [app.version,d.id,d.width.as("px"),d.height.as("px")].join("|");
+                return [app.version,d.id,d.width.as("px"),d.height.as("px"),$.global.PSGPTSession].join("|");
             });
         },
-        capture:function(folder,id,kind){return run(function(){return captureFiles(folder,id,kind);});},
-        placeArchive:function(file,rw,rh,folder,id,w,h,kind,range,taskId,preset,provider){
+        capture:function(folder,id,kind,outputName){return run(function(){return captureFiles(folder,id,kind,outputName);});},
+        placeArchive:function(file,rw,rh,folder,id,w,h,kind,range,taskId,preset,provider,options){
             return run(function(){
                 var current=app.documents.length ? app.activeDocument.id : 0;
                 if(kind==="edit" && (!current || current!==id)) throw Error("请先切回原局部重绘文档，再确认置入。");
-                placeFile(folder,current,w,h,kind,range,rw,rh,file,taskId,preset,provider);
-                return "";
+                return placeFile(folder,current,w,h,kind,range,rw,rh,file,taskId,preset,provider,options);
             });
         },
-        place:function(folder,id,w,h,kind,range,rw,rh,taskId,preset,provider){
-            return run(function(){placeFile(folder,id,w,h,kind,range,rw,rh,null,taskId,preset,provider);return "";});
+        place:function(folder,id,w,h,kind,range,rw,rh,taskId,preset,provider,options){
+            return run(function(){return placeFile(folder,id,w,h,kind,range,rw,rh,null,taskId,preset,provider,options);});
+        },
+        placeRetained:function(folder,id,w,h,kind,range,rw,rh,taskId,preset,provider,options){
+            return run(function(){
+                var report={};
+                var warning=placeFile(folder,id,w,h,kind,range,rw,rh,null,taskId,preset,provider,options,report);
+                var doc=app.activeDocument, layer=doc.activeLayer;
+                return [doc.id,layer.id,encodeURIComponent(layer.name),warning,report.status,report.preview?"1":""].join("|");
+            });
         }
     };
 }());

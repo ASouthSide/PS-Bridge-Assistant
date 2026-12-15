@@ -77,6 +77,42 @@ function Get-Recipe($entry) {
         if ($record.id -ceq $entry.BaseName) { return $record }
     }
 }
+function Get-AlbumImageSize($entry) {
+    try {
+        $stream = [IO.File]::Open($entry.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+        try {
+            $header = [byte[]]::new(24)
+            if ($stream.Read($header,0,$header.Length) -ne $header.Length -or
+                [BitConverter]::ToString($header,0,8) -ne '89-50-4E-47-0D-0A-1A-0A' -or
+                [Text.Encoding]::ASCII.GetString($header,12,4) -cne 'IHDR') { return '尺寸未知' }
+            [array]::Reverse($header,16,4)
+            [array]::Reverse($header,20,4)
+            $width = [BitConverter]::ToUInt32($header,16)
+            $height = [BitConverter]::ToUInt32($header,20)
+            if ($width -and $height) { return "$width×$height" }
+            return '尺寸未知'
+        } finally { $stream.Dispose() }
+    } catch { return '尺寸未知' }
+}
+function Get-AlbumTitlePart($value,$fallback) {
+    $part = ([string]$value -replace '[\x00-\x1f_]+',' ').Trim()
+    if (!$part) { return $fallback }
+    return $part.Substring(0,[Math]::Min(60,$part.Length))
+}
+function Get-AlbumDisplayTitle($entry) {
+    if ($entry.BaseName -cnotmatch '^psgpt-\d{13}-[a-f0-9]+$') { return $entry.BaseName }
+    $recipe = Get-Recipe $entry
+    $service = $recipe.providerName
+    if (!$service) {
+        $names = @{codex='Codex';geminiApp='Gemini App';gemini='Gemini API';openai='OpenAI API';grs='GRS API'
+            aji='阿吉 AI';jimeng='即梦官方 API';jimengWeb='即梦网页端';jimengProxy='即梦兼容 API';momo='墨墨代理'}
+        if ($recipe.provider -and $names.ContainsKey($recipe.provider)) { $service = $names[$recipe.provider] }
+        else { $service = $recipe.provider }
+    }
+    $preset = Get-AlbumTitlePart $recipe.presetName '自定义'
+    $service = Get-AlbumTitlePart $service '未知渠道'
+    return 'AI插件生成_{0}_{1}_{2}_{3}' -f $preset,(Get-AlbumImageSize $entry),$service,($entry.BaseName -replace '^psgpt-','')
+}
 function Set-PreviewImage($box,$entry,$limit) {
     $old = $box.Image
     $box.Image = $null
@@ -136,7 +172,7 @@ function Update-ResultList([switch]$Force) {
             $resultSelect.Items.Clear()
             $album.files = $items
             foreach ($entry in $items) {
-                $n = $resultSelect.Items.Add($entry.LastWriteTime.ToString('yyyy-MM-dd  HH:mm:ss') + '     ' + $entry.Name)
+                $n = $resultSelect.Items.Add((Get-AlbumDisplayTitle $entry) + '    ·    ' + $entry.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
                 if ($entry.Name -eq $album.selected.Name -and ($gallery.Visible -or $album.latest -eq $items[0].Name)) { $index = $n }
             }
             if ($items.Count) { $resultSelect.SelectedIndex = $index }
@@ -194,7 +230,7 @@ function Get-ReferenceNames($recipe) {
     if ($recipe.kind -in 'layer','selection','edit') { 'reference.png' }
     if ($recipe.kind -eq 'edit') { 'selection.png' }
     foreach ($name in $recipe.attachments) {
-        if ($name -cnotmatch '^attachment-[1-8]\.(png|jpe?g|bmp)$') { throw '参考图名称无效。' }
+        if ($name -cnotmatch '^attachment-[1-9]\d*\.(png|jpe?g|bmp)$') { throw '参考图名称无效。' }
         $name
     }
 }
@@ -211,7 +247,7 @@ function Submit-RepeatTask($entry,$recipe,$provider,$content,$mode) {
     if ($recipe) {
         foreach ($key in 'size','quality','background','documentId','documentWidth','documentHeight') { $task[$key] = $recipe.$key }
         if ($recipe.provider -ceq $provider) {
-            foreach ($key in 'openaiModel','openaiQuality','codexModel','codexThinking','geminiModel','geminiThinking','resolution','upscale4k','model') {
+            foreach ($key in 'openaiModel','openaiQuality','codexModel','codexThinking','geminiModel','geminiThinking','runningHubModel','resolution','upscale4k','upscaleTarget','model') {
                 $task[$key] = $recipe.$key
             }
         }
@@ -246,7 +282,7 @@ function Submit-RepeatTask($entry,$recipe,$provider,$content,$mode) {
 function Show-RepeatDialog($entry) {
     $recipe = Get-Recipe $entry
     $services = [ordered]@{codex='Codex';geminiApp='Gemini App'}
-    $labels = @{openai='OpenAI';gemini='Gemini';grs='GRS API';aji='阿吉 AI';jimeng='即梦官方 API';jimengWeb='即梦网页端';jimengProxy='即梦兼容 API';momo='墨墨代理';custom='自定义兼容 API'}
+    $labels = @{openai='OpenAI';gemini='Gemini';grs='GRS API';aji='阿吉 AI';runninghub='RunningHub';jimeng='即梦官方 API';jimengWeb='即梦网页端';jimengProxy='即梦兼容 API';momo='墨墨代理';custom='自定义兼容 API'}
     foreach ($service in (Read-BridgeState).imageCapabilities.services) {
         if (!$service.image) { continue }
         $services[$service.id] = if ($service.name) { $service.name } else { $labels[$service.id] }
@@ -294,7 +330,8 @@ function Show-RepeatDialog($entry) {
     $warning = Add-Label '将发送所选素材，可能消耗额度。原渠道沿用生成参数，切换渠道使用其默认模型。' 24 286 536 66 $win
     $warning.ForeColor = $theme.Warning
     if ($names.Count -and !$modes.original) { $warning.Text = '原参考图已清理，请确认参考方式。' + $warning.Text }
-    if ($recipe.upscale4k) { $warning.Text += ' 原渠道将请求 4K 放大。' }
+    $upscale = if ($recipe.upscaleTarget -in '4K','8K') { $recipe.upscaleTarget } elseif ($recipe.upscale4k) { '4K' }
+    if ($upscale) { $warning.Text += " 原渠道将请求 ${upscale} 放大。" }
     $send = Add-Button '确认生成' 436 366 124 $win -Primary
     $cancel = Add-Button '取消' 326 366 100 $win
     $cancel.Width = 124

@@ -3,6 +3,20 @@ const disk = node.require("fs");
 const path = node.require("path");
 const buffers = node.require("buffer").Buffer;
 const formats = { binary: "binary" };
+function hideHostResizeGripper() {
+    const runtime = node.require("process");
+    if (runtime.platform !== "win32") return;
+    const extension = decodeURIComponent(window.__adobe_cep__.getSystemPath("extension"))
+        .replace(/^file:\/+/i,"").replace(/^\/(?=[a-z]:)/i,"");
+    const script = path.join(extension,"Hide-ResizeGripper.ps1");
+    if (!disk.existsSync(script)) return;
+    const executable = path.join(runtime.env.SystemRoot || "C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
+    const helper = node.require("child_process").spawn(executable,
+        ["-NoProfile","-NonInteractive","-WindowStyle","Hidden","-ExecutionPolicy","Bypass","-File",script,"-CepProcessId",String(runtime.pid)],
+        {windowsHide:true,detached:true,stdio:"ignore"});
+    helper.on("error",error=>console.warn(error.message));
+    helper.unref();
+}
 class Entry {
     constructor(nativePath) { this.nativePath = nativePath; }
     get name() { return path.basename(this.nativePath); }
@@ -59,8 +73,7 @@ function photoshopCall(method, values) {
         'f.encoding="UTF-8";if(!f.open("r"))throw Error("无法读取 "+name);' +
         'var src;try{src=f.read();}finally{f.close();}eval(src);}' +
         'var g=$.global, name=' + JSON.stringify(method) + ';' +
-        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || (/^(capture|place|placeArchive)$/.test(name) && g.PSGPT.selectionRevision!==4))load("photoshop.jsx");' +
-        'if(name==="previewMatch" && typeof g.PSGPTContentOffset!=="function")load("content-align.jsx");' +
+        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || g.PSGPT.selectionRevision!==10)load("photoshop.jsx");' +
         'return g.PSGPT[name](' + values.join(",") + ');' +
         '}catch(e){return "ERR|"+e.message+(e.line?"（JSX "+e.line+"）":"");}}())';
 }
@@ -78,13 +91,13 @@ function host(method, args) {
     });
 }
 async function getContext() {
-    const [version, id, width, height] = (await host("context", [])).split("|");
-    return { version, doc: id ? { id: Number(id), width: Number(width), height: Number(height) } : null };
+    const [version, id, width, height, sessionId] = (await host("context", [])).split("|");
+    return { version, sessionId, doc: id ? { id: Number(id), width: Number(width), height: Number(height) } : null };
 }
-async function capture(job, doc, kind) {
+async function capture(job, doc, kind, fileName = "") {
     if (kind === "text") return null;
     if (!doc) throw Error("参考图或局部重绘需要打开 Photoshop 文档。");
-    const result = await host("capture", [job.nativePath, doc.id, kind]);
+    const result = await host("capture", [job.nativePath, doc.id, kind, fileName]);
     if (!result) return null;
     const [left, top, right, bottom] = result.split(",").map(Number);
     return { left, top, right, bottom };
@@ -92,17 +105,60 @@ async function capture(job, doc, kind) {
 function layerInfo(task, id) {
     return [id, task.presetName || "", task.providerName || task.provider || ""];
 }
-async function place(job, task, result) {
+function placementOptions(repaired = false, tone = null) {
+    return { match: true, align: $("autoAlignBackground").checked,
+        mask: $("autoPlacementMask").checked ? $("placementMaskMode").value : "", repaired, tone,
+        colorSettings: matchSettings() };
+}
+async function place(job, task, result, repaired = false, savedOptions = null) {
     const bounds = task.bounds;
-    await host("place", [job.nativePath, task.documentId || 0, task.documentWidth || 0, task.documentHeight || 0,
+    let tone = null;
+    if(task.documentId) try{
+        const analysis=await readPlacementAnalysis({job,task,result},repaired);
+        tone=analysis.tone;
+    }catch(_){ /* The Photoshop background layer can still guide Match Color. */ }
+    const options = savedOptions ? {...placementOptions(),...savedOptions,match:true,repaired,tone} : placementOptions(repaired,tone);
+    const response = await host("placeRetained", [job.nativePath, task.documentId || 0, task.documentWidth || 0, task.documentHeight || 0,
         task.kind, bounds ? [bounds.left, bounds.top, bounds.right, bounds.bottom].join(",") : "",
-        result.width, result.height, ...layerInfo(task, task.id)]);
+        result.width, result.height, ...layerInfo(task, task.id), options]);
+    const [documentId,layerId,name,warning,colorStatus,colorPreview] = response.split("|");
+    return {documentId:Number(documentId),layerId:Number(layerId),name:decodeURIComponent(name),warning,options,colorStatus,colorPreview:colorPreview==="1"};
 }
 const $ = id => document.getElementById(id);
 const fields = ["prompt", "kind", "model", "size", "quality", "background"];
-const kinds = ["text", "promptImages", "imagesOnly", "layer", "layerOnly", "selection", "edit"];
-const imageSources = ["promptImages", "imagesOnly", "selection", "edit"];
-const documentSources = ["layer", "layerOnly", "selection", "edit"];
+const sourceBits = { sourcePrompt:1, sourceLayer:2, sourceSelection:4, sourceLocal:8 };
+const legacySources = {text:1, promptImages:9, imagesOnly:8, layer:3, layerOnly:2, selection:13, edit:13};
+const combinedSources = [...Array.from({length:16}, (_, i) => "mix-" + i),
+    ...[4,5,6,7,12,13,14,15].map(bits => "redraw-" + bits)];
+const kinds = [...Object.keys(legacySources), ...combinedSources];
+for (const value of combinedSources) {
+    const item = document.createElement("option");
+    item.value = item.textContent = value;
+    $("kind").appendChild(item);
+}
+function sourceMaterials(source) {
+    const bits = legacySources[source] ?? Number(String(source).split("-")[1]);
+    return { prompt:!!(bits & 1), layer:!!(bits & 2), selection:!!(bits & 4),
+        local:!!(bits & 8) && (!["selection", "edit"].includes(source) || references.length > 0),
+        redraw:source === "edit" || String(source).startsWith("redraw-") };
+}
+function syncSourceControls(source) {
+    $("sourcePrompt").checked = source.prompt;
+    $("sourceLayer").checked = source.layer;
+    $("sourceSelection").checked = source.selection;
+    $("sourceLocal").checked = source.local;
+    $("sourceRedraw").checked = source.selection && source.redraw;
+    $("sourceRedrawLabel").hidden = !source.selection;
+}
+function updateSourceControls() {
+    const bits = Object.entries(sourceBits).reduce((mask, [id, bit]) => $(id).checked ? mask | bit : mask, 0);
+    $("kind").value = ((bits & 4) && $("sourceRedraw").checked ? "redraw-" : "mix-") + bits;
+    $("kind").dispatchEvent(new Event("change"));
+}
+for (const id of [...Object.keys(sourceBits), "sourceRedraw"]) $(id).addEventListener("change", updateSourceControls);
+function setSourceControlsDisabled(disabled) {
+    for (const id of [...Object.keys(sourceBits), "sourceRedraw"]) $(id).disabled = disabled;
+}
 const presetKey = "ps-gpt-presets-v1";
 const defaultCategories = ["人像", "场景", "道具", "特效", "我的"];
 const originalPresets = {
@@ -270,9 +326,9 @@ let running;
 let audioContext;
 let modes = [];
 let references = [];
-const maxReferences = 8;
 const referenceTypes = ["png", "jpg", "jpeg", "bmp"];
-const maxReferenceBytes = 20 * 1024 * 1024;
+const referenceScreenshotThreshold = 10 * 1024 * 1024;
+const referenceScreenshotNotice = "原图文件过大，已经截图上传";
 
 if (!preferences.getItem(folderKey)) {
     try {
@@ -281,14 +337,19 @@ if (!preferences.getItem(folderKey)) {
     } catch (_) {}
 }
 const draftKey = "ps-gpt-panel-draft-v2";
-const draftFields = [...fields, "roleName", "halfComposite", "linkSkill", "upscale4k", "layerAlignMode",
-    "matchLightness", "matchIntensity", "matchFade", "name", "presetCategory", "preset", "presetPrompt", "presetSettings", "replaceSettings"];
+const draftFields = [...fields, "roleName", "halfComposite", "linkSkill", "upscaleTarget",
+    "psAnalysis", "aiAnalysis", "autoAlignBackground", "autoPlacementMask", "placementMaskMode",
+    "name", "presetCategory", "preset", "presetPrompt", "presetSettings", "replaceSettings"];
 function readPreference(key, fallback) {
     try { return JSON.parse(preferences.getItem(key)) || fallback; } catch (_) { return fallback; }
 }
 const draft = readPreference(draftKey, {});
-let roleResult = draft.roleResult || null;
+function syncPromptActions() {
+    const prompt=$("prompt");
+    $("clearPrompt").disabled=prompt.readOnly || !prompt.value;
+}
 function saveDraft() {
+    syncPromptActions();
     for (const id of draftFields) {
         const input = $(id);
         draft[id] = input.type === "checkbox" ? input.checked : input.value;
@@ -297,7 +358,6 @@ function saveDraft() {
     draft.presetCard = activePresetCard;
     draft.appliedPreset = appliedPreset;
     draft.referencePaths = references.slice();
-    draft.roleResult = roleResult && roleResult.output === draft.prompt ? roleResult : null;
     try { preferences.setItem(draftKey, JSON.stringify(draft)); }
     catch (_) { show("无法保存草稿，请检查插件本地存储空间。"); }
 }
@@ -305,18 +365,19 @@ function renderRoleMode() {
     const enabled = $("halfComposite").checked;
     const linked = $("linkSkill").checked;
     $("linkSkillHint").hidden = !linked;
-    $("linkSkillHint").textContent = "优化、写词或应用技能时，将" + (enabled ? "半合成要求、" : "") +
+    $("linkSkillHint").textContent = "优化提示词或应用技能时，将" + (enabled ? "半合成要求、" : "") +
         "所选技能、当前提示词和角色一起提交。使用 PS 选区，图层来源时使用当前图层。生成使用回填后的提示词。";
     $("applySkill").textContent = linked ? "融合并回填" : "应用选区技能";
     $("rolePrompt").textContent = enabled ? "写半合成提示词" : "根据角色写提示词";
-    $("rolePrompt").title = linked ? $("linkSkillHint").textContent : enabled ? "发送当前图层或指定选区，结合角色与文字写半合成提示词" : "根据角色和上方要求编写提示词，不发送图片";
+    $("rolePrompt").title = "仅提交角色名和当前图层，结果回填提示词栏";
 }
 function restoreDraft() {
+    if (draft.upscaleTarget === undefined && draft.upscale4k === true) draft.upscaleTarget = "4K";
     if (presetCategories.includes(draft.category)) activePresetCategory = draft.category;
     appliedPreset = typeof draft.appliedPreset === "string" ? draft.appliedPreset : "";
     activePresetCard = appliedPreset && typeof draft.presetCard === "string" ? draft.presetCard : "";
     if (Array.isArray(draft.referencePaths)) references = draft.referencePaths.filter(file =>
-        typeof file === "string" && path.isAbsolute(file) && referenceTypes.includes(path.extname(file).slice(1).toLowerCase())).slice(0, maxReferences);
+        typeof file === "string" && path.isAbsolute(file) && referenceTypes.includes(path.extname(file).slice(1).toLowerCase()));
     for (const id of draftFields) {
         const input = $(id);
         if (typeof draft[id] === "boolean" && input.type === "checkbox") input.checked = draft[id];
@@ -328,6 +389,7 @@ function restoreDraft() {
     $("halfComposite").addEventListener("change", renderRoleMode);
     $("linkSkill").addEventListener("change", renderRoleMode);
     renderRoleMode();
+    syncPromptActions();
     const commit = () => { saveDraft(); preferences.flush(); };
     window.addEventListener("pagehide", commit);
     document.addEventListener("visibilitychange", () => { if (document.hidden) commit(); });
@@ -445,25 +507,23 @@ tabs.forEach(tab => {
         selectTab(next.getAttribute("aria-controls"), true);
     });
 });
-function referenceSlots(kind = $("kind").value) {
-    return maxReferences - (["selection", "edit"].includes(kind) ? 1 : 0);
-}
 function renderReferences() {
     const kind = $("kind").value;
-    const hasPS = documentSources.includes(kind);
-    const usesLocal = imageSources.includes(kind);
-    $("referenceCount").textContent = String((usesLocal ? references.length : 0) + (hasPS ? 1 : 0));
-    $("referenceHelp").textContent = "本地参考图 " + references.length + " / " + referenceSlots()
-        + " · PNG、JPEG、BMP，每张最多 20 MB"
-        + (usesLocal ? (hasPS ? "。PS 来源将作为第 1 张图。" : "。") : "。当前出图模式不会发送下方图片。");
+    const source = sourceMaterials(kind);
+    const photoshopImageCount = Number(source.layer) + Number(source.selection);
+    syncSourceControls(source);
+    $("referenceCount").textContent = String((source.local ? references.length : 0) + photoshopImageCount);
+    $("referenceHelp").textContent = "本地参考图 " + references.length
+        + " 张 · PNG、JPEG、BMP。超过 10 MB 会生成截图版。服务商的数量和总大小限制仍然适用"
+        + (source.local ? (photoshopImageCount ? "。本地图片排在 PS 素材之后。" : "。") : "。勾选「本地参考图」后随任务提交。");
     $("clearReferences").disabled = Boolean(running) || references.length === 0;
-    $("addReferences").disabled = Boolean(running) || references.length >= referenceSlots();
+    $("addReferences").disabled = Boolean(running);
     const list = $("referenceList");
     list.textContent = "";
     references.forEach((file, index) => {
         const item = document.createElement("li");
         const name = document.createElement("span");
-        name.textContent = (index + (hasPS && usesLocal ? 2 : 1)) + ". " + path.basename(file);
+        name.textContent = (index + 1 + (source.local ? photoshopImageCount : 0)) + ". " + path.basename(file);
         name.title = path.basename(file);
         const remove = document.createElement("button");
         remove.textContent = "移除";
@@ -484,18 +544,47 @@ function renderReferences() {
 function validateReference(file) {
     const ext = path.extname(file).slice(1).toLowerCase();
     const stat = disk.statSync(file);
-    if (!referenceTypes.includes(ext) || !stat.isFile() || stat.size <= 0 || stat.size > maxReferenceBytes) {
+    if (!referenceTypes.includes(ext) || !stat.isFile() || stat.size <= 0) {
         throw Error("参考图格式或大小不符：" + path.basename(file));
     }
-    return ext;
+    return { ext, bytes:stat.size };
 }
-function stageReferences(job, files) {
-    return files.map((file, index) => {
-        const ext = validateReference(file);
-        const name = "attachment-" + (index + 1) + "." + ext;
-        disk.copyFileSync(file, path.join(job.nativePath, name), disk.constants.COPYFILE_EXCL);
-        return name;
-    });
+async function loadLocalImage(file) {
+    const image = new Image();
+    const url = URL.createObjectURL(new Blob([disk.readFileSync(file)]));
+    try {
+        image.src = url;
+        await image.decode();
+        return image;
+    } finally { URL.revokeObjectURL(url); }
+}
+async function referenceScreenshot(file) {
+    let image;
+    try { image = await loadLocalImage(file); }
+    catch (_) { throw Error("无法生成参考图截图：" + path.basename(file)); }
+    const canvas = document.createElement("canvas");
+    const fit = Math.min(1, 1536 / Math.max(image.naturalWidth, image.naturalHeight));
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * fit));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * fit));
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+    if (!blob || blob.size > referenceScreenshotThreshold) throw Error("无法压缩参考图截图：" + path.basename(file));
+    return new Uint8Array(await blob.arrayBuffer());
+}
+async function stageReferences(job, files, offset = 0) {
+    const names = [], screenshots = [];
+    for (const file of files) {
+        const { ext, bytes } = validateReference(file);
+        const screenshot = bytes > referenceScreenshotThreshold;
+        const name = "attachment-" + (names.length + 1 + offset) + "." + (screenshot ? "png" : ext);
+        const destination = path.join(job.nativePath, name);
+        if (screenshot) {
+            disk.writeFileSync(destination, await referenceScreenshot(file), {flag:"wx"});
+            screenshots.push(name);
+        } else disk.copyFileSync(file, destination, disk.constants.COPYFILE_EXCL);
+        names.push(name);
+    }
+    return {names,screenshots};
 }
 const categoryKey = "ps-gpt-preset-categories-v1";
 const savedCategories = readPreference(categoryKey, {});
@@ -540,13 +629,13 @@ const progressStages = {
     prepare: [0, "准备素材", "第 1 / 4 阶段"],
     upload: [1, "上传参考图", "第 2 / 4 阶段"],
     generating: [1, "正在生成", "第 2 / 4 阶段"],
-    upscaling: [2, "正在放大", "Gemini 官方 API · 4K"],
+    upscaling: [2, "正在放大", "Gemini 官方 API"],
     download: [2, "接收成图", "第 3 / 4 阶段"],
     place: [2, "置入 Photoshop", "第 3 / 4 阶段"],
     preview: [2, "等待预览确认", "第 3 / 4 阶段"],
     cleanup: [3, "清理临时文件", "第 4 / 4 阶段"],
     optimizePrepare: [0, "准备提示词和参考图", "第 1 / 3 阶段"],
-    optimizing: [1, "GPT 正在优化", "第 2 / 3 阶段"],
+    optimizing: [1, "正在优化", "第 2 / 3 阶段"],
     optimizeApply: [3, "回填提示词", "第 3 / 3 阶段"],
     optimized: [4, "提示词已回填", "100%"],
     complete: [4, "已完成", "100%"]
@@ -576,6 +665,32 @@ function bind(id, handler) {
     $(id).addEventListener("click", async () => {
         try { await handler(); } catch (error) { show(error.message || String(error)); }
     });
+}
+function installDialogBackdropDismiss() {
+    for (const dialog of document.querySelectorAll("dialog")) {
+        let start = null;
+        const isOutside = event => {
+            if (event.target !== dialog || !dialog.open) return false;
+            const bounds = dialog.getBoundingClientRect();
+            return event.clientX < bounds.left || event.clientX >= bounds.right ||
+                event.clientY < bounds.top || event.clientY >= bounds.bottom;
+        };
+        dialog.addEventListener("pointerdown",event=>{
+            start=event.button===0 && isOutside(event) ? [event.clientX,event.clientY] : null;
+        });
+        dialog.addEventListener("pointercancel",()=>{start=null;});
+        dialog.addEventListener("click",event=>{
+            const dismiss=start && isOutside(event) && Math.hypot(event.clientX-start[0],event.clientY-start[1])<8;
+            start=null;
+            if (!dismiss) return;
+            event.preventDefault();
+            event.stopPropagation();
+            // The Adobe CEP Chromium runtime can predate requestClose().
+            if (typeof dialog.requestClose === "function") dialog.requestClose();
+            else if (dialog.dispatchEvent(new Event("cancel",{cancelable:true}))) dialog.close();
+        });
+        dialog.addEventListener("close",()=>{start=null;});
+    }
 }
 function unlockSound() {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
@@ -731,6 +846,49 @@ async function write(dir, name, data, binary = false) {
     const file = await dir.createFile(name, { overwrite: true });
     await file.write(data, { format: binary ? formats.binary : formats.utf8 });
 }
+function writeCacheJson(dir,name,value) {
+    const destination=path.join(dir.nativePath,name);
+    const temporary=destination+"."+Math.random().toString(16).slice(2)+".tmp";
+    try {
+        disk.writeFileSync(temporary,JSON.stringify(value),{flag:"wx"});
+        disk.renameSync(temporary,destination);
+    } finally {
+        if(disk.existsSync(temporary))disk.unlinkSync(temporary);
+    }
+}
+function retainPlacement(job,placement) {
+    const status=[...new Set([placement.colorStatus,placement.warning].filter(Boolean))].join("。");
+    try {
+        writeCacheJson(job,"placed.json",{...placement,placedAt:Date.now()});
+        if (placement.colorStatus) {
+            const level=placement.colorStatus.includes("未完成") || placement.colorStatus.includes("缺少") ? "WARN":"INFO";
+            const stamp=new Date().toLocaleString("sv-SE",{hour12:false});
+            try {
+                disk.appendFileSync(path.join(path.dirname(job.nativePath),"bridge-events.log"),
+                    `[${stamp}] [${level}] ${job.name.replace(/^psgpt-/,"ps bridge-")} · ${placement.colorStatus}。\r\n`,"utf8");
+            } catch(error) { console.warn(error.message); }
+        }
+        return status;
+    } catch(error) {
+        return [status,"已置入，预览仍在，但未能记录原图层定位信息"].filter(Boolean).join("；");
+    }
+}
+function holdImageCache(job) {
+    const lock=path.join(job.nativePath,"cache-deleting");
+    const locked=()=>Date.now()-(disk.lstatSync(lock,{throwIfNoEntry:false})?.mtimeMs || 0)<120000;
+    if(locked())throw Error("此成图缓存正在清理。");
+    const lease=path.join(job.nativePath,"preview-"+Math.random().toString(16).slice(2)+".lease");
+    disk.writeFileSync(lease,"",{flag:"wx"});
+    if(locked()){disk.unlinkSync(lease);throw Error("此成图缓存正在清理。");}
+    const renewal=setInterval(()=>{
+        const now=new Date();
+        try {disk.utimesSync(lease,now,now);} catch (_) {}
+    },8000);
+    return ()=>{
+        clearInterval(renewal);
+        try {disk.unlinkSync(lease);} catch (_) {}
+    };
+}
 async function getFolder() {
     const saved = preferences.getItem(folderKey);
     if (!saved) throw Error("请先选择桥接助手使用的交接目录。");
@@ -745,16 +903,56 @@ async function getFolder() {
 }
 let resolutionCapabilities = {};
 let resolutionSignature = "";
+function renderOutputMode(provider) {
+    const field = $("model");
+    const service = $("imageProvider").selectedOptions[0]?.textContent || "";
+    const selected = field.value;
+    const available = provider === "codex" ? modes : [];
+    const label = service && provider ? service + " · 出图" : "请选择出图服务";
+    const signature = JSON.stringify([label,available]);
+    if (field.dataset.outputModes === signature) return;
+    field.dataset.outputModes = signature;
+    field.textContent = "";
+    option(field,"default",label);
+    for (const mode of available) option(field,mode,mode);
+    field.value = available.includes(selected) ? selected : "default";
+}
+function tierPreferenceKey(provider) {
+    if (provider === "gemini" || provider === "geminiApp") return "ps-gpt-resolution-" + provider;
+    const capability = resolutionCapabilities.providers?.[provider];
+    const savedModel = preferences.getItem("ps-gpt-model-" + provider);
+    const model = savedModel && capability?.models?.[savedModel] ? savedModel : capability?.model || "";
+    return "ps-gpt-resolution-" + provider + ":" + model;
+}
+function renderModelTiers(provider) {
+    const capability = resolutionCapabilities.providers?.[provider];
+    const requestedModel = preferences.getItem("ps-gpt-model-" + provider);
+    const available = capability?.models?.[requestedModel] || capability?.options || [];
+    const key = tierPreferenceKey(provider);
+    const signature = JSON.stringify([key,available]);
+    if (signature === resolutionSignature) return;
+    resolutionSignature = signature;
+    const select = $("resolution");
+    select.textContent = "";
+    option(select,"","模型默认");
+    for (const item of available) option(select,item.value,item.label);
+    const saved = preferences.getItem(key);
+    if (available.some(item => item.value === saved)) select.value = saved;
+    $("resolutionHelp").textContent = available.length ? "按本次所选档位向接口请求。"
+        : "此渠道暂未提供可确认的分辨率档位，采用模型默认尺寸。";
+}
 function renderResolution() {
     const provider = $("imageProvider").value;
+    renderOutputMode(provider);
     $("jimengUrlField").hidden = provider !== "jimeng";
     $("jimengWebHint").hidden = provider !== "jimengWeb";
     const gemini = provider === "gemini" || provider === "geminiApp";
-    $("resolutionField").hidden = !gemini;
+    $("resolutionField").hidden = false;
     $("geminiModelField").hidden = provider !== "gemini";
     $("geminiThinkingField").hidden = true;
     $("upscaleField").hidden = !gemini || !resolutionCapabilities.geminiUpscale4k;
-    if (!gemini) return;
+    $("upscaleTarget").querySelector('[value="8K"]').disabled = !resolutionCapabilities.geminiUpscale8k;
+    if (!gemini) { renderModelTiers(provider); return; }
     const capability = resolutionCapabilities[provider] || {};
     const models = capability.models || [];
     const selectedModel = preferences.getItem("ps-gpt-gemini-image-model");
@@ -798,7 +996,7 @@ $("geminiThinking").addEventListener("change", () => {
     preferences.setItem("ps-gpt-gemini-thinking", $("geminiThinking").value);
 });
 $("resolution").addEventListener("change", () => {
-    preferences.setItem("ps-gpt-resolution-" + $("imageProvider").value, $("resolution").value);
+    preferences.setItem(tierPreferenceKey($("imageProvider").value), $("resolution").value);
 });
 const originalChoices = new Map();
 function syncServices(services) {
@@ -868,10 +1066,10 @@ function refreshResolution(state) {
     renderServiceUsage(state?.imageCapabilities?.serviceUsage);
     syncServices(state?.imageCapabilities?.services);
     resolutionCapabilities = state?.imageCapabilities || {};
+    modes = Array.isArray(state?.modes) ? state.modes : [];
     resolutionCapabilities.codex = { models: state?.codexModels || [] };
     renderResolution();
     renderAdditionalModels();
-    if (state?.skills) builtinSkills = state.skills.filter(skill => skill.id !== "cos-orbit-effects-prompts");
     updateRoleService();
     renderSkills();
     const usage = resolutionCapabilities.geminiApiUsage;
@@ -894,7 +1092,8 @@ let additionalSignature = "";
 function renderAdditionalModels() {
     const provider = $("imageProvider").value;
     const field = $("additionalModelFields");
-    field.hidden = !["openai", "codex"].includes(provider);
+    field.hidden = !["openai", "codex", "runninghub"].includes(provider);
+    $("additionalQualityField").hidden = provider === "runninghub";
     if (field.hidden) return;
     const cap = resolutionCapabilities[provider] || {};
     const items = cap.models || [];
@@ -911,13 +1110,14 @@ function renderAdditionalModels() {
     for (const model of items) option(models, model.id, model.name);
     if (items.some(item => item.id === selected)) models.value = selected;
     option(quality, "", "模型默认");
-    const levels = provider === "codex" ? (selected ? detail?.thinking || [] : [])
+    const levels = provider === "runninghub" ? [] : provider === "codex" ? (selected ? detail?.thinking || [] : [])
         : detail?.extended ? ["low","medium","high","xhigh","max"] : ["low","medium","high"];
     const labels = { minimal:"极低", low:"低", medium:"中", high:"高", xhigh:"极高", max:"最高" };
     for (const level of levels) option(quality, level, labels[level] || level);
     const saved = preferences.getItem("ps-gpt-quality-" + provider);
     if (levels.includes(saved)) quality.value = saved;
-    $("additionalPrice").textContent = provider === "codex" ? "思考档影响 Codex 处理，使用登录账户的额度。"
+    $("additionalPrice").textContent = provider === "runninghub" ? "实际费用以 RunningHub 任务账单为准。"
+        : provider === "codex" ? "思考档影响 Codex 处理，使用登录账户的额度。"
         : detail?.outputRate ? "图像输出 US$" + detail.outputRate + "/百万 tokens。单张随尺寸和质量变化，输入另计。"
         : "此模型按官方账单计费。";
 }
@@ -925,6 +1125,7 @@ $("imageProvider").addEventListener("change", renderAdditionalModels);
 $("additionalModel").addEventListener("change", () => {
     preferences.setItem("ps-gpt-model-" + $("imageProvider").value, $("additionalModel").value);
     renderAdditionalModels();
+    renderResolution();
 });
 $("additionalQuality").addEventListener("change", () => {
     preferences.setItem("ps-gpt-quality-" + $("imageProvider").value, $("additionalQuality").value);
@@ -949,7 +1150,7 @@ async function reportPanelStatus() {
         const temporary = target + ".tmp";
         disk.writeFileSync(temporary, JSON.stringify({
             updatedAt: new Date().toISOString(),
-            photoshopVersion: hostInfo.appVersion, panelBuild:"1.0.0.1", sortHandles:document.querySelectorAll("main .card-grip").length
+            photoshopVersion: hostInfo.appVersion, panelBuild:"1.0.0.2", sourceCombinations:true, sortHandles:document.querySelectorAll("main .card-grip").length
         }), "utf8");
         disk.renameSync(temporary, target);
     } catch (_) {
@@ -957,7 +1158,9 @@ async function reportPanelStatus() {
         return;
     }
     const state = await readJson(entry, "bridge.json");
+    await refreshImageCache(entry);
     refreshResolution(freshBridge(state) ? state : null);
+    if (freshBridge(state)) recoverAutomaticPlacement(entry).catch(error=>console.warn(error.message));
     if (!freshBridge(state)) {
         showConnectionState("桥接助手离线");
     } else if (!state.available) {
@@ -966,6 +1169,28 @@ async function reportPanelStatus() {
         showConnectionState("桥接助手已连接", true);
     }
 }
+
+let cacheSettingsRoot="", cacheLimitSaved="0";
+async function refreshImageCache(root, syncInput = false) {
+    const field=$("imageCacheLimit");
+    if(syncInput || cacheSettingsRoot!==root.nativePath || (field.value===cacheLimitSaved && document.activeElement!==field)) {
+        cacheLimitSaved=String((await readJson(root,"image-cache-settings.json"))?.limitMb || 0);
+        field.value=cacheLimitSaved;
+        cacheSettingsRoot=root.nativePath;
+    }
+    const stats=await readJson(root,"image-cache-status.json");
+    $("imageCacheUsage").textContent=Number.isFinite(stats?.bytes)
+        ? "成图缓存 "+(stats.bytes/1048576).toFixed(1)+" MB"+
+            (stats.protectedBytes ? " · 待置入或查看中的缓存 "+(stats.protectedBytes/1048576).toFixed(1)+" MB" : "")
+        : "等待助手统计成图缓存。";
+}
+bind("saveImageCache",async()=>{
+    const root=await getFolder(), field=$("imageCacheLimit");
+    if(!field.value.trim() || !field.checkValidity())throw Error("请输入有效的整数 MB，0 表示关闭自动清理。");
+    writeCacheJson(root,"image-cache-settings.json",{limitMb:Number(field.value)});
+    await refreshImageCache(root,true);
+    show("成图缓存设置已保存。");
+});
 function showConnectionState(message, ready = false) {
     const indicator = $("connectionState");
     if (indicator.textContent !== message) indicator.textContent = message;
@@ -981,24 +1206,18 @@ async function checkBridge(requireCodex = true) {
     if (!freshBridge(state))
         throw Error("桥接助手离线。请启动助手，并确认两边选择了同一目录。");
     refreshResolution(state);
-    const current = $("model").value;
-    modes = Array.isArray(state.modes) ? state.modes : [];
-    $("model").innerHTML = "";
-    option($("model"), "default", state.provider === "codex" ? "Codex 图像生成（默认）" : "当前默认模式");
-    for (const mode of modes) option($("model"), mode, mode);
-    $("model").value = modes.includes(current) ? current : "default";
     if (requireCodex && !state.available) throw Error(state.message || "ChatGPT 桌面端不可用。");
     return state;
 }
 async function removeTask(job) {
     const known = ["ready", "task.json", "status.json", "status.json.tmp", "reference.raw", "reference.json",
-        "mask.raw", "mask.json", "cancel", "result.png", "reference.png", "selection.png", "cleanup", "result.tmp", "optimized.txt", "app-prompt.txt", "app-result.png", "app-status.txt", "app-submitted", "pending-placement"];
+        "mask.raw", "mask.json", "cancel", "result.png", "reference.png", "selection.png", "placement-original.png", "placement-color-preview.png", "repair-mask.png", "repair-result.png", "cleanup", "result.tmp", "optimized.txt", "app-prompt.txt", "app-result.png", "app-status.txt", "app-submitted", "pending-placement", "placed.json", "auto-placement-attempted"];
     for (let attempt = 0; attempt < 12; attempt++) {
         try {
             if (!disk.existsSync(job.nativePath)) return true;
             const entries = await job.getEntries();
             for (const entry of entries) {
-                if (entry.isFile && (known.includes(entry.name) || /^attachment-[1-8]\.(png|jpe?g|bmp)$/.test(entry.name))) await entry.delete();
+                if (entry.isFile && (known.includes(entry.name) || /^element-[1-9]\d*\.png$/.test(entry.name) || /^attachment-[1-9]\d*\.(png|jpe?g|bmp)$/.test(entry.name))) await entry.delete();
             }
             if ((await job.getEntries()).length) return false;
             await job.delete();
@@ -1028,8 +1247,6 @@ bind("addReferences", async () => {
         added.push(file);
         found.add(normalized);
     }
-    if (references.length + added.length > referenceSlots())
-        throw Error("参考图总数最多 8 张，含 Photoshop 来源。请减少选择。");
     references = references.concat(added);
     saveDraft();
     renderReferences();
@@ -1137,10 +1354,11 @@ async function viewExchangeFile(relative) {
     $("exchangeMeta").textContent = size + " · " + stat.mtime.toLocaleString();
     const ext = path.extname(file).toLowerCase();
     const mime = {".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".bmp":"image/bmp"}[ext];
-    if (mime && stat.size <= 64*1024*1024) {
+    if (mime && (stat.size <= 64*1024*1024 ||
+        (/^results[\\/]psgpt-\d{13}-[a-f0-9]+\.png$/i.test(relative) && stat.size <= 180*1024*1024))) {
         const data = await disk.promises.readFile(file);
         if (exchangeFile !== file) return;
-        exchangeBlob = URL.createObjectURL(new Blob([new Uint8Array(data)], {type:mime}));
+        exchangeBlob = URL.createObjectURL(new Blob([data], {type:mime}));
         image.hidden = false;
         image.onload = () => {
             const meta = $("exchangeMeta"), button = $("exchangePlace");
@@ -1151,6 +1369,7 @@ async function viewExchangeFile(relative) {
             button.onclick = async () => {
                 if (placingArchive) return;
                 placingArchive = button.disabled = $("exchangeClose").disabled = true;
+                let release=()=>{};
                 try {
                     const base = (await getFolder()).nativePath;
                     const now = disk.statSync(checkedExchangePath(base,relative));
@@ -1162,6 +1381,7 @@ async function viewExchangeFile(relative) {
                         const dir = checkedExchangePath(base,id);
                         if (dir !== path.join(disk.realpathSync(base),id)) throw Error("任务目录异常。");
                         job = new Entry(dir);
+                        release=holdImageCache(job);
                         task = await readJson(job,"task.json");
                         if (task?.id !== id || (await readJson(job,"status.json"))?.stage !== "done") throw Error("任务尚未就绪。");
                     }
@@ -1173,16 +1393,23 @@ async function viewExchangeFile(relative) {
                             if (saved.id === id) recipe = saved;
                         } catch (_) { /* Older archives may contain only a PNG. */ }
                     }
-                    const b = task.bounds;
                     meta.textContent = "正在置入…";
-                    await host("placeArchive",[file,image.naturalWidth,image.naturalHeight,job ? job.nativePath : "",
-                        Number(task.documentId)||0,Number(task.documentWidth)||0,Number(task.documentHeight)||0,
-                        task.kind==="edit"?"edit":"text",b?[b.left,b.top,b.right,b.bottom].join(","):"", ...layerInfo(recipe,id)]);
+                    let warning;
+                    if (job) {
+                        const {doc}=await getContext();
+                        if (task.kind==="edit" && doc?.id!==task.documentId) throw Error("请先切回原局部重绘文档。");
+                        const saved=await readJson(job,"placed.json");
+                        const target={...task,documentId:doc?.id || 0};
+                        const placed=await place(job,target,{width:image.naturalWidth,height:image.naturalHeight},false,saved?.options || task.placementOptions);
+                        warning=retainPlacement(job,placed);
+                    } else {
+                        warning=await host("placeArchive",[file,image.naturalWidth,image.naturalHeight,"",0,0,0,
+                            "text","",...layerInfo(recipe,id),placementOptions()]);
+                    }
                     $("exchangeView").close();
-                    show("已置入 Photoshop，成图保留在交接目录。");
-                    if (job) try { await removeTask(job); } catch (_) { show("已置入，任务缓存清理失败。"); }
+                    show("已置入 Photoshop，成图保留在交接目录。" + (warning ? " " + warning + "。" : ""));
                 } catch (e) { meta.textContent = e.message; }
-                finally { placingArchive = button.disabled = $("exchangeClose").disabled = false; }
+                finally { release(); placingArchive = button.disabled = $("exchangeClose").disabled = false; }
             };
         };
         image.onerror = () => { $("exchangeMeta").textContent = "无法解码图片。"; };
@@ -1309,6 +1536,14 @@ bind("check", async () => {
 bind("loadPrompt", async () => {
     const file = await fs.getFileForOpening({ types: ["txt"] });
     if (file) { clearAppliedPreset(); $("prompt").value = (await file.read()).replace(/^\uFEFF/, ""); saveDraft(); }
+});
+bind("clearPrompt", () => {
+    const prompt=$("prompt");
+    if (prompt.readOnly || !prompt.value) return;
+    prompt.value="";
+    prompt.dispatchEvent(new Event("input", {bubbles:true}));
+    preferences.flush();
+    prompt.focus();
 });
 const categoryGroup = "choices-presetCategories";
 let managedCategory;
@@ -1559,33 +1794,354 @@ bind("cancel", async () => {
         show("已请求取消。");
     }
 });
-function previewPlacement(entries) {
+async function runArtifactRepair(job, task, notify) {
+    notify("prepare","正在整理要发送的成图。");
+    const root = await getFolder();
+    const id = "psgpt-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+    const repair = await root.createFolder(id);
+    let submitted = false, finished = false;
+    try {
+        const {names} = await stageReferences(repair, [path.join(job.nativePath,"result.png")]);
+        const prompt = "Repair only localized compositing defects in the supplied image: visible seams, ghosting, edge halos and stray fragments. Preserve framing, subject, colors, transparency, and all unaffected pixels. Return the entire corrected image with the original aspect ratio. Preserve the original if no defects are visible.";
+        const request = {...task,id,kind:"text",prompt,attachments:names,bounds:null,jimengUrls:[],
+            roleAction:"",analysisSource:"",skill:"",linkedSkill:false,confirmPlacement:false,autoPlace:false,
+            upscaleTarget:"",upscale4k:false,internalRepair:true};
+        await write(repair,"task.json",JSON.stringify(request));
+        await write(repair,"ready","1");
+        submitted = true;
+        notify("queued","等待桥接助手接收任务。");
+        const deadline = Date.now() + 12*60*1000;
+        while (Date.now() < deadline) {
+            const state = await readJson(repair,"status.json");
+            if (state && ["done","error","cancelled"].includes(state.stage)) {
+                finished = true;
+                if (state.stage !== "done") throw Error(state.message || "AI 修复未完成。");
+                notify("mask","已收到成图，正在计算白色修复区域。");
+                await buildRepairMask(job,path.join(repair.nativePath,"result.png"));
+                return;
+            }
+            if (state?.stage === "generating" || state?.stage === "upload") {
+                notify("service",state.message || "");
+            }
+            await sleep(850);
+        }
+        throw Error("AI 修复请求等待超时。");
+    } finally {
+        if (submitted && !finished) {
+            try { await write(repair,"cancel","1"); } catch (_) {}
+        } else try { await removeTask(repair); } catch(error) { console.warn(error.message); }
+    }
+}
+
+async function buildRepairMask(job, repairedFile) {
+    const [original,repaired] = await Promise.all([
+        loadLocalImage(path.join(job.nativePath,"result.png")),loadLocalImage(repairedFile)
+    ]);
+    const w=original.naturalWidth,h=original.naturalHeight;
+    if (Math.abs((repaired.naturalWidth/repaired.naturalHeight)/(w/h)-1)>.015)
+        throw Error("修复结果改变了宽高比，已保留原成图。");
+    const make = () => {
+        const canvas=document.createElement("canvas");
+        canvas.width=w;canvas.height=h;
+        return canvas;
+    };
+    const out=make(), candidate=make(), mask=make();
+    const a=out.getContext("2d"),b=candidate.getContext("2d"),m=mask.getContext("2d");
+    a.drawImage(original,0,0);
+    b.drawImage(repaired,0,0,w,h);
+    let changed=0;
+    for(let y=0;y<h;y+=128){
+        const rows=Math.min(128,h-y);
+        const base=a.getImageData(0,y,w,rows),next=b.getImageData(0,y,w,rows),matte=m.createImageData(w,rows);
+        for(let i=0;i<base.data.length;i+=4){
+            let delta=0;
+            for(let j=0;j<4;j++) delta=Math.max(delta,Math.abs(base.data[i+j]-next.data[i+j]));
+            const different=delta>=28 && Boolean(base.data[i+3] || next.data[i+3]);
+            matte.data[i]=matte.data[i+1]=matte.data[i+2]=different?255:0;
+            matte.data[i+3]=255;
+            if(different){
+                changed++;
+                for(let j=0;j<4;j++) base.data[i+j]=next.data[i+j];
+            }
+        }
+        a.putImageData(base,0,y);
+        m.putImageData(matte,0,y);
+    }
+    if(!changed) throw Error("未识别到明显修改，已保留原成图。");
+    if(changed/(w*h)>.35) throw Error("AI 修改范围超过 35%，已保留原成图。");
+    const save=async(canvas,name)=>{
+        const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+        if(!blob) throw Error("无法保存修复预览。");
+        disk.writeFileSync(path.join(job.nativePath,name),new Uint8Array(await blob.arrayBuffer()));
+    };
+    await save(mask,"repair-mask.png");
+    await save(out,"repair-result.png");
+}
+
+async function readPlacementAnalysis(entry,repaired=false) {
+    const {job,task}=entry;
+    const originalFile=path.join(job.nativePath,"placement-original.png");
+    if (!disk.existsSync(originalFile)) {
+        if (!task.documentId) throw Error("需要 PS 原画面作为分析基准。");
+        await host("capturePlacementOriginal",[job.nativePath,task.documentId]);
+    }
+    const [original,result]=await Promise.all([
+        loadLocalImage(originalFile),loadLocalImage(path.join(job.nativePath,repaired?"repair-result.png":"result.png"))
+    ]);
+    const w=result.naturalWidth,h=result.naturalHeight;
+    const factor=Math.min(1,850/Math.max(w,h));
+    const aw=Math.max(1,Math.round(w*factor)),ah=Math.max(1,Math.round(h*factor));
+    const canvas=document.createElement("canvas");
+    canvas.width=aw;canvas.height=ah;
+    const ctx=canvas.getContext("2d");
+    ctx.drawImage(result,0,0,aw,ah);
+    const after=ctx.getImageData(0,0,aw,ah).data;
+    ctx.clearRect(0,0,aw,ah);
+    let sx=0,sy=0,sw=original.naturalWidth,sh=original.naturalHeight;
+    if(task.kind==="edit" && task.bounds && task.documentWidth && task.documentHeight) {
+        const b=task.bounds;
+        sx=b.left*sw/task.documentWidth;sy=b.top*sh/task.documentHeight;
+        sw=(b.right-b.left)*sw/task.documentWidth;sh=(b.bottom-b.top)*sh/task.documentHeight;
+    }
+    ctx.drawImage(original,sx,sy,sw,sh,0,0,aw,ah);
+    const before=ctx.getImageData(0,0,aw,ah).data;
+    const consistent=Math.abs((sw/sh)/(w/h)-1)<.035;
+    const tone=PSBridgeElements.tonePlan(before,after);
+    const {mask,fraction}=consistent?PSBridgeElements.difference(before,after):{mask:null,fraction:1};
+    return {result,w,h,aw,ah,mask,fraction,tone,repaired};
+}
+function canvasPng(canvas) {
+    return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error("无法建立 Photoshop 图层缓存。")),"image/png"));
+}
+async function placeElementRegions(entry, analysis, regions) {
+    const files=[], parts=[], {job,task}=entry;
+    const {result,w,h,aw,ah,mask,ids}=analysis;
+    try {
+        for(const box of regions) {
+            const x=Math.floor(box.x1*w/aw),y=Math.floor(box.y1*h/ah);
+            const width=Math.ceil(box.x2*w/aw)-x,height=Math.ceil(box.y2*h/ah)-y;
+            const canvas=document.createElement("canvas");
+            canvas.width=width;canvas.height=height;
+            const ctx=canvas.getContext("2d");
+            ctx.drawImage(result,x,y,width,height,0,0,width,height);
+            const pixels=ctx.getImageData(0,0,width,height);
+            let left=width,top=height,right=0,bottom=0;
+            for(let v=0;v<height;v++)for(let u=0;u<width;u++){
+                const index=Math.min(ah-1,Math.floor((y+v)*ah/h))*aw+Math.min(aw-1,Math.floor((x+u)*aw/w));
+                const alpha=(v*width+u)*4+3;
+                if(mask && !(box.id ? ids[index]===box.id : mask[index])) pixels.data[alpha]=0;
+                if(pixels.data[alpha]) {
+                    left=Math.min(left,u);top=Math.min(top,v);
+                    right=Math.max(right,u+1);bottom=Math.max(bottom,v+1);
+                }
+            }
+            if(right<=left || bottom<=top)continue;
+            canvas.width=right-left;
+            canvas.height=bottom-top;
+            ctx.putImageData(pixels,-left,-top);
+            const file="element-"+(parts.length+1)+".png";
+            const location=path.join(job.nativePath,file);
+            const blob=await canvasPng(canvas);
+            disk.writeFileSync(location,new Uint8Array(await blob.arrayBuffer()),{flag:"wx"});
+            files.push(location);
+            parts.push({file,x:x+left,y:y+top,w:canvas.width,h:canvas.height,name:box.name.trim()||PSBridgeElements.describe(box,aw,ah)});
+        }
+        if(!parts.length) throw Error("选择范围内没有可置入的新增像素。");
+        const options=placementOptions(analysis.repaired,analysis.tone);
+        if(task.kind==="edit")options.patch={bounds:task.bounds,width:task.documentWidth,height:task.documentHeight};
+        const previous=entry.placement;
+        const replacePlacement=previous ? {documentId:previous.documentId,layerId:previous.layerId,name:previous.name} : null;
+        const reply=await host("placeElements",[job.nativePath,previous?.documentId||task.documentId||0,w,h,parts,...layerInfo(task,task.id),
+            {...options,remember:true,replacePlacement}]);
+        const [count,documentId,layerId,name,warning,colorStatus,colorPreview]=reply.split("|");
+        return {count:Number(count),documentId:Number(documentId),layerId:Number(layerId),name:decodeURIComponent(name),warning,options,colorStatus,colorPreview:colorPreview==="1"};
+    } finally {
+        for(const file of files)try {disk.unlinkSync(file);}catch(error){console.warn(error.message);}
+    }
+}
+function showElementEditor(entry,analysis) {
+    const dialog=$("elementDialog"),canvas=$("elementCanvas"),ctx=canvas.getContext("2d");
+    const {aw,ah,mask,fraction,result}=analysis;
+    const detected=mask && fraction<.35?PSBridgeElements.components(mask,aw,ah):{ids:null,regions:[]};
+    analysis.ids=detected.ids;
+    let boxes=detected.regions.map((box,i)=>({...box,name:PSBridgeElements.describe(box,aw,ah)+" "+(i+1)}));
+    let drag=null;
+    canvas.width=aw;canvas.height=ah;
+    const status=$("elementStatus"),list=$("elementList");
+    status.textContent=boxes.length?"可修改图层名称。相连元素可移除原候选，再分别拖框。"
+        :"画面变化较广或无法自动分离。可在图上拖框，分别指定要保留的元素。";
+    const draw=()=>{
+        ctx.clearRect(0,0,aw,ah);
+        ctx.drawImage(result,0,0,aw,ah);
+        const show=box=>{
+            ctx.fillStyle="rgba(47,113,236,.15)";
+            ctx.fillRect(box.x1,box.y1,box.x2-box.x1,box.y2-box.y1);
+            ctx.strokeStyle="#b6dbff";ctx.lineWidth=Math.max(2,aw/220);
+            ctx.strokeRect(box.x1,box.y1,box.x2-box.x1,box.y2-box.y1);
+        };
+        boxes.forEach(show);
+        if(drag && drag.box) show(drag.box);
+    };
+    const render=()=>{
+        draw();
+        list.replaceChildren();
+        $("elementApply").disabled=!boxes.length;
+        boxes.forEach((box,index)=>{
+            const row=document.createElement("div"),name=document.createElement("input"),remove=document.createElement("button");
+            row.className="row";
+            name.value=box.name;name.setAttribute("aria-label","第 "+(index+1)+" 个图层的名称");
+            name.oninput=()=>{box.name=name.value;};
+            remove.type="button";remove.textContent="移除";
+            remove.onclick=()=>{boxes.splice(index,1);render();};
+            row.append(name,remove);list.appendChild(row);
+        });
+    };
+    const point=event=>{
+        const r=canvas.getBoundingClientRect();
+        const scale=Math.min(r.width/aw,r.height/ah);
+        return {x:Math.max(0,Math.min(aw,Math.round((event.clientX-r.left-(r.width-aw*scale)/2)/scale))),
+            y:Math.max(0,Math.min(ah,Math.round((event.clientY-r.top-(r.height-ah*scale)/2)/scale)))};
+    };
+    canvas.onpointerdown=event=>{drag={start:point(event)};canvas.setPointerCapture(event.pointerId);};
+    canvas.onpointermove=event=>{
+        if(!drag)return;
+        const a=drag.start,b=point(event);
+        drag.box={x1:Math.min(a.x,b.x),x2:Math.max(a.x,b.x),y1:Math.min(a.y,b.y),y2:Math.max(a.y,b.y)};
+        draw();
+    };
+    canvas.onpointercancel=()=>{drag=null;draw();};
+    canvas.onpointerup=()=>{
+        const box=drag?.box;
+        drag=null;
+        if(box && box.x2-box.x1>=4 && box.y2-box.y1>=4)boxes.push({...box,name:PSBridgeElements.describe(box,aw,ah)+" "+(boxes.length+1)});
+        render();
+    };
+    return new Promise(resolve=>{
+        let layers=null,busy=false;
+        dialog.onclose=()=>resolve(layers);
+        dialog.oncancel=event=>{if(busy)event.preventDefault();};
+        $("elementClear").onclick=()=>{if(!busy){boxes=[];render();}};
+        $("elementCancel").onclick=()=>{if(!busy)dialog.close();};
+        $("elementApply").onclick=async()=>{
+            busy=true;
+            $("elementApply").disabled=true;
+            const request=boxes.map(box=>({...box}));
+            status.textContent="正在建立 Photoshop 图层…";
+            try { layers=await placeElementRegions(entry,analysis,request);dialog.close(); }
+            catch(error){status.textContent=error.message;render();}
+            finally {busy=false;}
+        };
+        render();
+        dialog.showModal();
+    });
+}
+
+let lastPlacementWarning = "";
+function matchSettings() {
+    return { lightness:Number(draft.matchLightness ?? 100), colorRange:Number(draft.matchIntensity ?? 100), fade:Number(draft.matchFade ?? 0) };
+}
+function bindPlacementAnalysis() {
+    const psMode = $("psAnalysis"), aiMode = $("aiAnalysis");
+    const changeMode = useAI => {
+        psMode.checked = !useAI;
+        aiMode.checked = useAI;
+        saveDraft();
+    };
+    psMode.onchange = () => changeMode(!psMode.checked);
+    aiMode.onchange = () => changeMode(aiMode.checked);
+}
+function previewPlacement(entries, action = "") {
     const dialog = $("placementPreview");
     const image = $("previewImage");
     const choice = $("previewChoice");
     const confirm = $("confirmPlacement");
     const later = $("deferPlacement");
+    const locate = $("focusPlacement");
+    const psMode = $("psAnalysis");
+    const aiMode = $("aiAnalysis");
+    const checkArtifacts = $("checkPSArtifacts");
+    const splitElements = $("splitAddedElements");
+    const colorToggle = $("colorPreviewToggle");
+    const currentEntry = () => entries[Number(choice.value)];
+    const hasRepair = entry => !optedOut.has(entry.job.name) && disk.existsSync(path.join(entry.job.nativePath,"repair-result.png"));
+    const controls = [confirm,later,locate,choice,checkArtifacts,splitElements,colorToggle];
+    const setBusy = busy => controls.forEach(control => { control.disabled = busy; });
     let imageUrl;
+    let releaseCache = () => {};
+    let showingDifference = false, showingColor = false;
     let outcome = "later";
-    const showEntry = () => {
+    const repairBox = $("repairConsentBox");
+    const repairView = $("repairViewBox");
+    const optedOut = new Set();
+    const reassign = new Set();
+    const progress = $("repairProgress");
+    const stageNames = {
+        prepare:[0,"准备修复素材"], queued:[1,"等待后台接收"], service:[2,"AI 正在修复"],
+        mask:[3,"生成黑白蒙版"], done:[4,"修复完成"], error:[null,"修复未完成"]
+    };
+    let repairStarted = 0, currentStage = 0, repairClock;
+    function updateRepairProgress(stage,message) {
+        const [step,title] = stageNames[stage];
+        if (step !== null) currentStage = step;
+        $("repairProgressStage").textContent = title;
+        $("repairProgressFill").style.width = (currentStage / 4 * 100) + "%";
+        $("repairProgressTrack").setAttribute("aria-valuenow", String(currentStage));
+        $("repairProgressTrack").setAttribute("aria-valuetext", title);
+        const status = $("repairProgressMessage");
+        if (status.textContent !== message) status.textContent = message;
+    }
+    function updateRepairClock() {
+        const elapsed = Math.max(0,Math.floor((Date.now()-repairStarted)/1000));
+        $("repairProgressTime").textContent = elapsed < 60 ? "已用 " + elapsed + " 秒"
+            : "已用 " + Math.floor(elapsed/60) + " 分 " + (elapsed%60) + " 秒";
+    }
+    progress.hidden = true;
+    const showEntry = (mask = false, color = false) => {
         if (imageUrl) URL.revokeObjectURL(imageUrl);
-        const entry = entries[Number(choice.value)];
+        showingDifference = false;
+        showingColor = color;
+        checkArtifacts.textContent = "查看黑白差异蒙版";
+        checkArtifacts.hidden = !psMode.checked;
+        const entry = currentEntry();
+        const colorFile="placement-color-preview.png";
+        colorToggle.hidden = !(entry.placement?.colorPreview && disk.existsSync(path.join(entry.job.nativePath,colorFile)));
+        colorToggle.textContent = color ? "返回生成图" : "查看校色后画面";
+        $("placementColorStatus").textContent = entry.placement?.colorStatus || "";
+        locate.hidden = !entry.placement?.layerId;
+        confirm.textContent = entry.placement || reassign.has(entry.job.name) ? "置入当前文档" : "确认置入";
+        later.textContent = entry.placement ? "清除缓存" : "放弃并清除缓存";
         $("previewDimensions").textContent = entry.result.width && entry.result.height
             ? entry.result.width + " × " + entry.result.height + " px" : "";
         $("previewDimensions").textContent += " · " + (entry.task.presetName || "自定义");
-        const data = disk.readFileSync(path.join(entry.job.nativePath, "result.png"));
-        imageUrl = URL.createObjectURL(new Blob([new Uint8Array(data)], { type: "image/png" }));
+        $("previewDimensions").textContent += entry.placement ? " · 已置入" : " · 待置入";
+        const repaired = hasRepair(entry);
+        const file = color ? colorFile : mask && repaired ? "repair-mask.png" : repaired ? "repair-result.png" : "result.png";
+        repairView.hidden = !repaired;
+        repairBox.hidden = !(aiMode.checked && !repaired && !optedOut.has(entry.job.name) && entry.task.provider && entry.task.provider !== "jimeng");
+        $("repairConsentDetails").textContent = "将成图发送至 " + (entry.task.providerName || entry.task.provider) +
+            " 修复穿帮。这是额外一次 AI 请求，可能计费。";
+        if(mask && repaired) $("previewDimensions").textContent = "白色：实际修改区域 · 黑色：保留原图";
+        if(color) $("previewDimensions").textContent = "置入后的 Photoshop 画面";
+        const data = disk.readFileSync(path.join(entry.job.nativePath,file));
+        imageUrl = URL.createObjectURL(new Blob([data], { type: "image/png" }));
         image.src = imageUrl;
         $("previewError").textContent = entry.result.upscaleWarning || "";
-        confirm.disabled = false;
     };
     choice.innerHTML = "";
-    entries.forEach(({ job }, index) => option(choice, String(index), new Date(Number(job.name.split("-")[1])).toLocaleString()));
+    entries.forEach(({ job,placement }, index) => option(choice,String(index),
+        (placement?"已置入 · ":"待置入 · ")+new Date(Number(job.name.split("-")[1])).toLocaleString()));
     choice.hidden = entries.length === 1;
     choice.value = "0";
-    showEntry();
+    function selectPreviewEntry() {
+        releaseCache();
+        releaseCache = holdImageCache(currentEntry().job);
+        showEntry();
+    }
+    try { selectPreviewEntry(); } catch(error) { releaseCache(); throw error; }
+    setBusy(false);
     choice.onchange = () => {
-        try { showEntry(); } catch (error) {
+        progress.hidden = true;
+        try { selectPreviewEntry(); confirm.disabled = false; } catch (error) {
             image.removeAttribute("src");
             confirm.disabled = true;
             $("previewError").textContent = error.message;
@@ -1594,6 +2150,8 @@ function previewPlacement(entries) {
     return new Promise(resolve => {
         dialog.oncancel = event => { if (later.disabled) event.preventDefault(); };
         dialog.onclose = () => {
+            clearInterval(repairClock);
+            releaseCache();
             if (imageUrl) URL.revokeObjectURL(imageUrl);
             image.removeAttribute("src");
             resolve(outcome);
@@ -1606,58 +2164,237 @@ function previewPlacement(entries) {
             catch (error) { $("previewError").textContent = error.message; }
         };
         later.onclick = async () => {
-            confirm.disabled = later.disabled = choice.disabled = true;
+            setBusy(true);
             try {
-                await removeTask(entries[Number(choice.value)].job);
+                await write(currentEntry().job,"evict-image-cache","1");
                 outcome = "abandoned";
                 dialog.close();
             } catch (error) {
                 $("previewError").textContent = "缓存清理失败：" + error.message;
             } finally {
-                confirm.disabled = later.disabled = choice.disabled = false;
+                setBusy(false);
+            }
+        };
+        locate.onclick = async () => {
+            const placement=currentEntry().placement;
+            if (!placement?.layerId) return;
+            try {
+                await host("focusPlacement",[placement.documentId,placement.layerId,placement.name]);
+                outcome="focused";
+                dialog.close();
+            } catch(error) {
+                $("previewError").textContent=error.message;
+            }
+        };
+        colorToggle.onclick = () => {
+            try { showEntry(false,!showingColor); }
+            catch(error) { $("previewError").textContent=error.message; }
+        };
+        checkArtifacts.onclick = async () => {
+            if (!psMode.checked) return;
+            if (showingDifference) { showEntry(); return; }
+            setBusy(true);
+            $("previewError").textContent = "正在比较原画面和成图…";
+            try {
+                const entry = currentEntry();
+                const {mask,aw,ah} = await readPlacementAnalysis(entry,hasRepair(entry));
+                if (!mask) throw Error("原画面与成图比例不同，无法生成可信的差异蒙版。");
+                const canvas = document.createElement("canvas");
+                canvas.width = aw;
+                canvas.height = ah;
+                const context = canvas.getContext("2d"), pixels = context.createImageData(aw,ah);
+                for(let i=0;i<mask.length;i++) {
+                    const offset=i*4, shade=mask[i]?255:0;
+                    pixels.data[offset]=pixels.data[offset+1]=pixels.data[offset+2]=shade;
+                    pixels.data[offset+3]=255;
+                }
+                context.putImageData(pixels,0,0);
+                const blob = await canvasPng(canvas);
+                if (imageUrl) URL.revokeObjectURL(imageUrl);
+                imageUrl = URL.createObjectURL(blob);
+                image.src = imageUrl;
+                showingDifference = true;
+                showingColor = false;
+                colorToggle.textContent = "查看校色后画面";
+                checkArtifacts.textContent = "返回成图";
+                $("previewDimensions").textContent = "白色为画面差异，黑色为保留区域";
+                $("previewError").textContent = "";
+            } catch (error) {
+                $("previewError").textContent = error.message;
+            } finally {
+                setBusy(false);
+            }
+        };
+        splitElements.onclick = async () => {
+            const entry = currentEntry();
+            setBusy(true);
+            $("previewError").textContent = "正在分析新增元素…";
+            try {
+                const analysis = await readPlacementAnalysis(entry,hasRepair(entry));
+                if (!analysis.mask) throw Error("原画面与成图比例不同，无法准确分离新增元素。");
+                $("previewError").textContent = "";
+                const inserted = await showElementEditor(entry,analysis);
+                if (!inserted) return;
+                lastPlacementWarning=retainPlacement(entry.job,{
+                    ...inserted,warning:["已建立 "+inserted.count+" 个独立图层",inserted.warning].filter(Boolean).join("。")
+                });
+                outcome = "inserted";
+                dialog.close();
+            } catch (error) {
+                $("previewError").textContent = error.message;
+            } finally {
+                setBusy(false);
+            }
+        };
+        $("repairMaskView").onclick = () => showEntry(true);
+        $("repairImageView").onclick = () => showEntry();
+        $("repairOriginal").onclick = () => {
+            optedOut.add(entries[Number(choice.value)].job.name);
+            showEntry();
+        };
+        $("repairSkip").onclick = $("repairOriginal").onclick;
+        $("repairAccept").onclick = async () => {
+            if (!aiMode.checked) return;
+            const {job,task} = entries[Number(choice.value)];
+            setBusy(true);
+            repairBox.hidden = true;
+            $("previewError").textContent = "";
+            progress.hidden = false;
+            currentStage = 0;
+            repairStarted = Date.now();
+            updateRepairProgress("prepare","将提交到 " + (task.providerName || task.provider) + "。");
+            updateRepairClock();
+            repairClock = setInterval(updateRepairClock,1000);
+            try {
+                await runArtifactRepair(job,task,updateRepairProgress);
+                showEntry(true);
+                updateRepairProgress("done","白色区域采用修复结果，黑色区域保留原图。");
+            } catch(error) {
+                updateRepairProgress("error",error.message + " 可继续置入原成图。");
+            } finally {
+                clearInterval(repairClock);
+                updateRepairClock();
+                setBusy(false);
             }
         };
         confirm.onclick = async () => {
-            confirm.disabled = later.disabled = choice.disabled = true;
-            const { job, task, result } = entries[Number(choice.value)];
+            setBusy(true);
+            const { job, task, result, placement } = currentEntry();
             $("previewError").textContent = "正在置入 Photoshop…";
             try {
-                await place(job, task, result);
+                const repaired = !optedOut.has(job.name) && disk.existsSync(path.join(job.nativePath,"repair-result.png"));
+                const useCurrent = placement || reassign.has(job.name);
+                const current = useCurrent || task.photoshopSession ? await getContext() : null;
+                if (!useCurrent && task.documentId && task.photoshopSession && task.photoshopSession!==current.sessionId)
+                    throw Error("发起时的 Photoshop 文档已经关闭。");
+                if (useCurrent && task.kind==="edit" && !current.doc) throw Error("请先打开要置入局部蒙版的 Photoshop 文档。");
+                const target = useCurrent ? {...task,documentId:current.doc?.id || 0} : task;
+                const inserted = await place(job,target,result,repaired,placement?.options || task.placementOptions);
+                lastPlacementWarning = retainPlacement(job,inserted);
                 outcome = "inserted";
-                try { await removeTask(job); } catch (error) { console.warn(error.message); }
                 dialog.close();
             } catch (error) {
-                $("previewError").textContent = error.message + " 图片已保留，可调整文档后再试。";
+                if (error.message.includes("Photoshop 文档已经关闭")) {
+                    reassign.add(job.name);
+                    confirm.textContent = "置入当前文档";
+                    $("previewError").textContent = "原文档已关闭。可切换到目标文档，再点击「置入当前文档」。";
+                } else {
+                    $("previewError").textContent = error.message + " 图片已保留，可调整文档后再试。";
+                }
             } finally {
-                confirm.disabled = later.disabled = choice.disabled = false;
+                setBusy(false);
             }
         };
         dialog.showModal();
+        const actionButton = action === "split" ? splitElements : action === "mask" ? checkArtifacts : null;
+        if (actionButton && !actionButton.hidden) {
+            if (entries.length===1) actionButton.click();
+            else choice.focus();
+        } else if (action==="mask" && hasRepair(currentEntry())) showEntry(true);
+        else if (action==="mask") $("previewError").textContent="AI 分析下，可在确认修复后查看修复蒙版。";
     });
 }
-bind("pendingPreview", async () => {
-    if ($("run").disabled || $("placementPreview").open) return;
-    const root = await getFolder();
+async function placementEntries(root) {
     const entries = [];
     for (const job of (await root.getEntries()).sort((a, b) => b.name.localeCompare(a.name))) {
         if (!/^psgpt-[0-9]{13}-[a-f0-9]+$/.test(job.name) ||
-            !disk.existsSync(path.join(job.nativePath, "pending-placement"))) continue;
+            !disk.lstatSync(job.nativePath,{throwIfNoEntry:false})?.isDirectory() ||
+            !disk.existsSync(path.join(job.nativePath, "pending-placement")) ||
+            !disk.existsSync(path.join(job.nativePath, "result.png")) ||
+            disk.existsSync(path.join(job.nativePath,"evict-image-cache"))) continue;
         const task = await readJson(job, "task.json");
         const result = await readJson(job, "status.json");
-        if (task?.id === job.name && result?.stage === "done") entries.push({ job, task, result });
+        if (task?.id === job.name && result?.stage === "done") entries.push({ job, task, result, placement:await readJson(job,"placed.json") });
     }
-    if (!entries.length) { show("暂无待置入的成图。"); return; }
-    const outcome = await previewPlacement(entries);
+    return entries;
+}
+function placementOwner() {
+    const key="ps-bridge-placement-owner";
+    let owner=preferences.getItem(key);
+    if(!owner){
+        owner=node.require("crypto").randomBytes(16).toString("hex");
+        preferences.setItem(key,owner);
+        preferences.flush();
+    }
+    return owner;
+}
+async function autoPlaceResult(job,task,result) {
+    disk.writeFileSync(path.join(job.nativePath,"auto-placement-attempted"),"",{flag:"wx"});
+    setProgress("place");
+    show("成图已就绪，正在自动置入 Photoshop…");
+    try {
+        if (task.documentId && task.photoshopSession && (await getContext()).sessionId!==task.photoshopSession)
+            throw Error("Photoshop 已重启，请重新选择置入目标。");
+        const inserted=await place(job,task,result,false,task.placementOptions);
+        const warning=retainPlacement(job,inserted);
+        setProgress("complete");
+        show(["已自动置入 Photoshop，可从「待置入」回看。",warning,result.upscaleWarning].filter(Boolean).join(" "));
+        playSound(completionSound).catch(error=>console.warn(error.message));
+    } catch(error) {
+        setProgress("preview");
+        show("自动置入未完成。"+error.message+" 成图已保留，可从「待置入」确认置入。");
+    }
+}
+let recoveringPlacement=false;
+async function recoverAutomaticPlacement(root) {
+    if(recoveringPlacement || running || $("run").disabled || document.querySelector("dialog[open]")) return;
+    recoveringPlacement=true;
+    try {
+        const owner=preferences.getItem("ps-bridge-placement-owner");
+        if(!owner)return;
+        const waiting=(await placementEntries(root)).reverse();
+        for(const {job,task,result,placement} of waiting){
+            if(running || $("run").disabled || document.querySelector("dialog[open]")) break;
+            if(placement || task.autoPlace!==true || task.autoPlaceOwner!==owner ||
+                disk.existsSync(path.join(job.nativePath,"auto-placement-attempted")) ||
+                disk.existsSync(path.join(job.nativePath,"cancel"))) continue;
+            await autoPlaceResult(job,task,result);
+        }
+    } finally { recoveringPlacement=false; }
+}
+async function openPendingPlacement(action = "") {
+    if ($("run").disabled || recoveringPlacement || $("placementPreview").open) return;
+    const entries = await placementEntries(await getFolder());
+    if (!entries.length) { show("暂无可查看的成图缓存。"); return; }
+    const outcome = await previewPlacement(entries,action);
     if (outcome === "inserted") {
         setProgress("complete");
-        show("已置入 Photoshop。");
+        show("已置入 Photoshop，预览已保留。" + (lastPlacementWarning ? " " + lastPlacementWarning + "。" : ""));
         playSound(completionSound).catch(error => console.warn(error.message));
-    } else if (outcome === "abandoned") { setProgress("cancelled"); show("已放弃置入，任务缓存已清理或交由后台清理。"); }
-});
+    } else if (outcome === "abandoned") { show("已提交成图缓存清理。"); }
+    else if (outcome === "focused") { show("已切回原生成图层。"); }
+}
+bind("pendingPreview", () => openPendingPlacement());
+bind("openPlacementMask", () => openPendingPlacement("mask"));
+bind("openElementSplit", () => openPendingPlacement("split"));
 
 const skillStoreKey = "ps-gpt-custom-skills-v1";
 const skillLibrary = readPreference(skillStoreKey, { custom:[], removed:[] });
-let builtinSkills = [];
+const builtinSkills = [
+    {id:"wig-naturalization",name:"假发原生化"},
+    {id:"cos-portrait-retouch-prompts",name:"美貌还原"},
+    {id:"cos-orbit-effects-prompts",name:"环绕特效"}
+];
 let editingSkill = null;
 function currentCustomSkill() {
     return skillLibrary.custom.find(item => item.id === $("promptSkill").value);
@@ -1692,12 +2429,12 @@ function storeSkills(custom, removed, selected) {
 }
 function openSkillEditor(item, remove = false) {
     editingSkill = { id: item.id, remove };
-    $("skillTitle").textContent = remove ? "确认移除技能" : item.id ? "编辑 Skill" : "新建 Skill";
+    $("skillTitle").textContent = remove ? "确认移除技能" : item.id ? "编辑 Skill" : item.upload ? "确认上传 Skill 名称" : "新建 Skill";
     $("skillName").value = item.name;
     $("skillText").value = item.text || "";
     $("skillName").readOnly = remove;
     $("skillText").parentElement.hidden = remove;
-    $("saveSkill").textContent = remove ? "确认移除" : "保存";
+    $("saveSkill").textContent = remove ? "确认移除" : item.upload ? "确认名称并添加" : "保存";
     $("skillHint").textContent = remove ? (item.text ? "将删除此自定义技能的本地副本，原文件不受影响。" : "将从插件列表移除，之后可恢复内置技能。")
         : "仅在应用时将技能说明和参考图发送给优化服务。支持 UTF-8 文本，最多 64 KB。";
     $("skillDialog").showModal();
@@ -1716,11 +2453,13 @@ bind("uploadSkill", async () => {
     if (!file) return;
     if (!file.isFile || !/\.(md|txt)$/i.test(file.name) || disk.statSync(file.nativePath).size > 65536)
         throw Error("请选择 64 KB 以内的 SKILL.md、Markdown 或 TXT 文件。");
-    const text = (await file.read()).replace(/^\uFEFF/,"").trim();
-    if (!text || /[\0\uFFFD]/.test(text)) throw Error("技能文件为空或编码不正确，请使用 UTF-8。");
+    let text;
+    try { text = new TextDecoder("utf-8",{fatal:true}).decode(new Uint8Array(disk.readFileSync(file.nativePath))).trim(); }
+    catch (_) { throw Error("Skill 文件格式不正确，请上传 UTF-8 编码的 .md 或 .txt 文件。"); }
+    if (!text || /[\x00-\x08\x0b\x0c\x0e-\x1f\uFFFD]/.test(text)) throw Error("Skill 文件为空或含有二进制内容，请上传有效文本。");
     const name = text.match(/^name:\s*["']?([^\r\n"']+)/m)?.[1] ||
         (/^skill\.md$/i.test(file.name) ? path.basename(path.dirname(file.nativePath)) : file.name.replace(/\.[^.]+$/,""));
-    openSkillEditor({name:name.trim().slice(0,48),text});
+    openSkillEditor({name:name.trim().slice(0,48),text,upload:true});
 });
 bind("saveSkill", () => {
     try {
@@ -1746,100 +2485,191 @@ function updateRoleService() {
     $("roleService").title = $("roleService").textContent;
 }
 $("optimizeProvider").addEventListener("change", updateRoleService);
-const roleActions = { identify: "识别角色", write: "根据角色写提示词", composite: "编写半合成提示词" };
+const roleActions = { identify: "识别角色", characterPrompt: "根据角色写提示词", characterComposite: "编写半合成提示词" };
+async function previewTaskInputs(job, images, promptText, providerName, textLabel = "提示词") {
+    if (!images.length && !promptText) return true;
+    const dialog = $("inputPreview");
+    const grid = $("inputPreviewGrid");
+    const promptSection = $("inputPreviewPrompt");
+    const promptContent = $("inputPreviewPromptText");
+    const groups = new Map();
+    const urls = [];
+    try {
+        promptSection.hidden = !promptText;
+        $("inputPreviewTextLabel").textContent = textLabel;
+        promptContent.textContent = promptText;
+        grid.hidden = !images.length;
+        $("inputPreviewSummary").textContent = "发送至 " + providerName +
+            (images.length ? " · " + images.length + " 张参考图" : "");
+        for (const { file, label, kind } of images) {
+            if (!groups.has(kind)) {
+                const group = document.createElement("section");
+                const heading = document.createElement("h3");
+                heading.textContent = kind;
+                const thumbnails = document.createElement("div");
+                thumbnails.className = "input-preview-images";
+                group.append(heading, thumbnails);
+                grid.appendChild(group);
+                groups.set(kind, thumbnails);
+            }
+            const bytes = disk.readFileSync(path.join(job.nativePath, file));
+            const ext = path.extname(file).toLowerCase();
+            const mime = ext === ".bmp" ? "image/bmp" : ext === ".png" ? "image/png" : "image/jpeg";
+            const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], {type:mime}));
+            urls.push(url);
+            const figure = document.createElement("figure");
+            const picture = document.createElement("img");
+            picture.src = url;
+            picture.alt = label;
+            const caption = document.createElement("figcaption");
+            caption.textContent = label;
+            figure.append(picture, caption);
+            groups.get(kind).appendChild(figure);
+        }
+        dialog.returnValue = "cancel";
+        $("inputPreviewConfirm").onclick = () => dialog.close("confirm");
+        $("inputPreviewCancel").onclick = () => dialog.close("cancel");
+        dialog.showModal();
+        $("inputPreviewBody").scrollTop = 0;
+        $("inputPreviewCancel").focus();
+        await new Promise(resolve => dialog.addEventListener("close", resolve, {once:true}));
+        return dialog.returnValue === "confirm";
+    } finally {
+        grid.replaceChildren();
+        promptContent.textContent = "";
+        promptSection.hidden = true;
+        for (const url of urls) URL.revokeObjectURL(url);
+    }
+}
 async function generateTask(optimizing, action, source) {
-    const linked = optimizing && action !== "identify" && $("linkSkill").checked;
+    const characterWriting = action === "characterPrompt" || action === "characterComposite";
+    const linked = optimizing && action !== "identify" && !characterWriting && $("linkSkill").checked;
     const selectedSkill = linked || action === "skill" ? $("promptSkill").value : "";
     const composite = linked && $("halfComposite").checked;
-    const roleName = linked || action === "write" || action === "composite" ? $("roleName").value.trim() : "";
-    if (action === "write" && !roleName) {
+    const roleEntry = linked || characterWriting ? $("roleName").value.trim() : "";
+    const roleName = characterWriting ? roleEntry.replace(/^.+?\s+·\s+/,"").trim() : roleEntry;
+    if (characterWriting && (!roleName || /^(未确定|未发现角色)(?:\s|$)/.test(roleEntry))) {
         $("roleName").focus();
-        throw Error("请先识别当前图层，或手动输入角色名或外观描述。");
+        throw Error("请先识别当前图层的角色，或在角色栏输入角色名。");
     }
-    const imageOnly = !optimizing && ["layerOnly", "imagesOnly"].includes(source);
-    const referenceFiles = !action && (optimizing || imageSources.includes(source)) ? references.slice() : [];
+    const materials = sourceMaterials(source);
+    const referenceFiles = !action && materials.local ? references.slice() : [];
     const typed = $("prompt").value;
     // Snapshot the name with the text, before bridge checks or PS capture can yield.
-    const presetName = imageOnly || optimizing ? "" : appliedPreset || matchingPresetName(typed);
-    const requirements = !linked && (action === "write" || action === "composite") && roleResult?.output === typed
-        ? roleResult.requirements : typed.trim();
-    const prompt = action === "identify" ? "" : imageOnly ? "根据参考图生成一张图片，保留其主体、构图、色彩和风格。" : requirements;
-    if (!prompt && !action && !linked && !(optimizing && referenceFiles.length)) throw Error("请输入提示词或添加参考图。");
-    if (!optimizing && ["promptImages", "imagesOnly"].includes(source) && !referenceFiles.length) {
+    const presetName = !materials.prompt || optimizing ? "" : appliedPreset || matchingPresetName(typed);
+    const requirements = typed.trim();
+    const prompt = action === "identify" || characterWriting ? "" : materials.prompt || action ? requirements : "根据提供的参考素材处理，保留主体、构图、色彩和风格。";
+    if (!action && materials.prompt && !requirements) throw Error("已勾选提示词，请填写提示词。");
+    if (!action && !linked && !Object.values(materials).some(Boolean)) throw Error("请至少勾选一种素材。");
+    if (!action && materials.local && !referenceFiles.length) {
         throw Error("请在下方添加至少一张参考图。");
     }
-    const model = $("model").value || "default";
+    const model = $("imageProvider").value === "codex" ? $("model").value || "default" : "default";
     const serviceField = $(optimizing ? "optimizeProvider" : "imageProvider");
     const provider = serviceField.value;
     const jimengUrls = provider === "jimeng" ? $("jimengUrls").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean) : undefined;
-    if (provider === "jimeng" && source !== "text")
+    if (provider === "jimeng" && (materials.layer || materials.selection || materials.local || !materials.prompt))
         throw Error("即梦官方 API 请选「仅提示词」并按需填写参考图网址。图层及本地文件请用即梦网页端或兼容 API。");
     if (!provider) throw Error("请选择可用的 AI 供应商。");
     const bridge = await checkBridge(provider === "codex");
     if (serviceField.value !== provider) throw Error("供应商设置已变化，请重新选择。");
+    const providerName = serviceField.options[serviceField.selectedIndex]?.textContent || provider;
     if (roleActions[action] && !bridge.roleActions) throw Error("请启动支持角色识别的新版桥接助手。");
+    if (characterWriting && !bridge.characterLayerWriting) throw Error("请重启支持角色图层写词的新版桥接助手。");
     if (action === "skill" && !bridge.halfComposite) throw Error("请启动支持选区技能的新版桥接助手。");
     if (linked && !bridge.linkedSkill) throw Error("请更新并重启支持技能联动的桥接助手。");
     if ((linked || action === "skill") && selectedSkill !== $("promptSkill").value) throw Error("技能列表已变化，请重新选择技能。");
     const custom = linked || action === "skill" ? currentCustomSkill() : null;
     if (custom && !bridge.customSkills) throw Error("请启动支持自定义技能的新版桥接助手。");
-    const skill = linked || action === "skill" ? $("promptSkill").value
-        : action === "composite" && bridge.skills?.some(s => s.id === "cos-orbit-effects-prompts") ? "cos-orbit-effects-prompts" : "";
+    const skill = linked || action === "skill" ? $("promptSkill").value : "";
     if ((linked || action === "skill") && !skill) throw Error("请选择一个选区技能。");
     if (provider !== "codex" && !bridge.apiProviders) throw Error("请启动支持 API 的新版桥接助手。");
-    if (["grs", "aji", "momo"].includes(provider) && !bridge.configurableChannels) throw Error("请启动支持该 API 渠道的新版助手。");
+    if (["grs", "aji", "momo", "runninghub"].includes(provider) && !bridge.configurableChannels) throw Error("请启动支持该 API 渠道的新版助手。");
+    if (!optimizing && ["gemini","geminiApp"].includes(provider) && $("upscaleTarget").value === "8K" &&
+        !bridge.imageCapabilities?.geminiUpscale8k) throw Error("8K 放大需要 Google 官方 Gemini API 地址和新版助手。");
     if (!optimizing && provider === "gemini" && !bridge.geminiImages) throw Error("请启动支持 Gemini 出图的新版助手。");
     if (provider === "geminiApp" && !bridge.geminiAppSilent) throw Error("请先启动支持 Gemini App 静默模式的新版助手。");
     if (optimizing && !bridge.promptOptimization) throw Error("请启动支持提示词优化的新版桥接助手。");
     if (!optimizing && !bridge.placementPreview) throw Error("请启动支持成图预览的新版桥接助手。");
     if (referenceFiles.length && bridge.protocol !== 2) throw Error("请启动支持多图的新版桥接助手。");
     if (!optimizing && model !== "default" && !modes.includes(model)) throw Error("当前桥接校准不包含该模式。");
-    const analysisSource = linked ? (["layer","layerOnly"].includes(source) ? "layer" : "selection")
-        : action === "identify" ? "layer"
-        : action === "composite" ? (["selection", "edit"].includes(source) ? "selection" : "layer")
-        : action === "skill" ? (["layer", "layerOnly"].includes(source) ? "layer" : "selection") : "";
-    const { doc } = optimizing && !analysisSource ? { doc: null } : await getContext();
-    const kind = optimizing ? "optimize" : source === "layerOnly" ? "layer" : documentSources.includes(source) ? source : "text";
-    if (referenceFiles.length > (analysisSource ? maxReferences-1 : referenceSlots(optimizing ? "text" : source))) {
-        selectTab("references");
-        throw Error("参考图总数最多 8 张，含 Photoshop 来源。请移除一张本地图片。");
-    }
+    const includeBoth = !action && materials.layer && materials.selection;
+    const capturePrimary = action === "identify" || characterWriting ? "layer"
+        : !optimizing && materials.redraw ? "edit"
+        : materials.selection ? "selection"
+        : materials.layer ? "layer"
+        : linked || action === "skill" ? "selection" : "";
+    const analysisSource = optimizing ? capturePrimary : "";
+    const { doc,sessionId } = optimizing && !capturePrimary ? { doc: null } : await getContext();
+    if (characterWriting && !doc) throw Error("请先在 Photoshop 打开图片并选择图层。");
+    const kind = optimizing ? "optimize" : capturePrimary || "text";
     const root = await getFolder();
     const id = "psgpt-" + Date.now() + "-" + Math.random().toString(16).slice(2);
     const job = await root.createFolder(id);
     running = { job, published: false, cancelled: false };
     $("run").disabled = $("exchangeChoose").disabled = $("folder").disabled = $("kind").disabled = true;
+    setSourceControlsDisabled(true);
     renderReferences();
     $("cancel").disabled = false;
     let acknowledged = false;
     try {
         show("正在准备素材…");
-        const bounds = optimizing && !analysisSource ? null : await capture(job, doc, analysisSource || kind);
-        const attachments = stageReferences(job, referenceFiles);
+        const bounds = capturePrimary ? await capture(job, doc, capturePrimary) : null;
+        if(!optimizing && doc) {
+            try { await host("capturePlacementOriginal",[job.nativePath,doc.id]); }
+            catch(error) { console.warn("原画面快照不可用",error.message); }
+        }
+        const attachments = [];
+        if (includeBoth) {
+            await capture(job, doc, "layer", "attachment-1.png");
+            attachments.push("attachment-1.png");
+        }
+        const {names:localAttachments,screenshots} = await stageReferences(job, referenceFiles, attachments.length);
+        attachments.push(...localAttachments);
+        const imageLabels = {layer:"当前图层", selection:"Photoshop 选区", edit:"待重绘的选区"};
+        const images = capturePrimary ? [{file:"reference.png", label:imageLabels[capturePrimary],
+            kind:capturePrimary === "layer" ? "图层" : "选区"}] : [];
+        if (includeBoth) images.push({file:"attachment-1.png", label:"当前图层", kind:"图层"});
+        localAttachments.forEach((file, index) => images.push({file,
+            label:path.basename(referenceFiles[index]) + (screenshots.includes(file) ? " · " + referenceScreenshotNotice : ""),
+            kind:"本地参考图"}));
+        const visiblePrompt = characterWriting ? roleName : prompt === requirements ? prompt : "";
+        if (running.cancelled || !(await previewTaskInputs(job, images, visiblePrompt,
+            providerName,characterWriting ? "角色名" : "提示词"))) {
+            running.cancelled = true;
+        }
         if (running.cancelled) { setProgress("cancelled"); show("已取消。"); return; }
         const task = {
             presetName, jimengUrls,
-            providerName: ["codex","geminiApp"].includes(provider) ? provider : serviceField.options[serviceField.selectedIndex].textContent,
+            providerName,
             id, kind, model, provider, prompt, bounds, attachments, documentId: doc && doc.id, confirmPlacement: !optimizing,
+            autoPlace: !optimizing,
+            autoPlaceOwner: !optimizing ? placementOwner() : undefined,
+            photoshopSession: !optimizing ? sessionId : undefined,
+            placementOptions: !optimizing ? placementOptions() : undefined,
             analysisSource, skill, skillText: custom?.text, linkedSkill: linked,
             roleAction: linked ? (composite ? "composite" : "") : roleActions[action] ? action : "", roleName,
             openaiModel: !optimizing && provider === "openai" ? $("additionalModel").value : "",
             openaiQuality: !optimizing && provider === "openai" ? $("additionalQuality").value : "",
             codexModel: !optimizing && provider === "codex" ? $("additionalModel").value : "",
             codexThinking: !optimizing && provider === "codex" ? $("additionalQuality").value : "",
-            resolution: !optimizing && ["gemini", "geminiApp"].includes(provider) ? $("resolution").value : "",
+            runningHubModel: !optimizing && provider === "runninghub" ? $("additionalModel").value : "",
+            resolution: optimizing ? "" : $("resolution").value,
             geminiModel: !optimizing && provider === "gemini" ? $("geminiModel").value : "",
             geminiThinking: !optimizing && provider === "gemini" ? $("geminiThinking").value : "",
-            upscale4k: !optimizing && ["gemini", "geminiApp"].includes(provider) && !$("upscaleField").hidden && $("upscale4k").checked,
+            upscaleTarget: !optimizing && ["gemini","geminiApp"].includes(provider) &&
+                !$("upscaleField").hidden && !$("upscaleTarget").selectedOptions?.[0]?.disabled ? $("upscaleTarget").value || "" : "",
             documentWidth: doc && doc.width, documentHeight: doc && doc.height,
             size: $("size").value, quality: $("quality").value, background: $("background").value
         };
         await write(job, "task.json", JSON.stringify(task));
         await write(job, "ready", "1");
         running.published = true;
+        if (screenshots.length) show(referenceScreenshotNotice);
         if (running.cancelled) await write(job, "cancel", "1");
         const start = Date.now();
-        while (Date.now() - start < 1000 * 60 * 15) {
+        const waitMinutes = task.upscaleTarget === "8K" ? 32 : task.upscaleTarget === "4K" ? 22 : 15;
+        while (Date.now() - start < 1000 * 60 * waitMinutes) {
             const state = await readJson(job, "status.json");
             if (state && ["done", "error", "cancelled"].includes(state.stage)) {
                 acknowledged = true;
@@ -1869,36 +2699,23 @@ async function generateTask(optimizing, action, source) {
                         return;
                     }
                     $("prompt").value = state.optimizedPrompt;
-                    roleResult = !linked && (action === "write" || action === "composite") ? { output: $("prompt").value, requirements } : null;
                     saveDraft();
                     selectTab("generate");
                     revealField("prompt");
                     setProgress("optimized");
-                    show(linked ? (composite ? "技能与半合成提示词已融合回填。" : "技能与提示词已融合回填。") : action === "composite" ? "半合成提示词已回填。" : action === "write" ? "角色提示词已回填。" : "提示词已回填。");
+                    show(linked ? (composite ? "技能与半合成提示词已融合回填。" : "技能与提示词已融合回填。") : action === "characterComposite" ? "半合成提示词已回填。" : "提示词已回填。");
                     return;
                 }
                 acknowledged = false;
-                setProgress("preview");
-                show("成图已就绪，请在预览中确认置入。");
                 $("cancel").disabled = true;
-                const outcome = await previewPlacement([{ job, task, result: state }]);
-                if (outcome === "abandoned") {
-                    setProgress("cancelled");
-                    show("已放弃置入，任务缓存已清理或交由后台清理。");
-                    return;
-                }
-                if (outcome !== "inserted") {
-                    show("成图已保留，可从「待置入」重新预览。");
-                    return;
-                }
-                setProgress("complete");
-                show("已置入 Photoshop。");
-                playSound(completionSound).catch(error => console.warn(error.message));
+                await autoPlaceResult(job,task,state);
                 return;
             }
             if (!running.cancelled) {
                 if (state && progressStages[state.stage] && progressStage !== state.stage) {
-                    setProgress(state.stage, state.stage === "optimizing" && roleActions[action] ? "正在" + roleActions[action] : "");
+                    const actionLabel = state.stage === "optimizing" ? providerName + " 正在" + (roleActions[action] || "优化提示词")
+                        : state.stage === "generating" ? providerName + " 正在生成" : "";
+                    setProgress(state.stage, actionLabel);
                 }
                 const message = state ? state.message : "等待桥接助手接收任务";
                 show(message + " · " + Math.floor((Date.now() - start) / 1000) + " 秒");
@@ -1911,37 +2728,16 @@ async function generateTask(optimizing, action, source) {
         const shouldClean = !running.cleaned && (acknowledged || !running.published);
         running = null;
         $("exchangeChoose").disabled = $("folder").disabled = $("kind").disabled = false;
+        setSourceControlsDisabled(false);
         renderReferences();
         $("cancel").disabled = true;
         if (shouldClean) await removeTask(job);
     }
 }
 const taskButtons = ["run", "optimizePrompt", "halfComposite", "linkSkill", "identifyRole", "rolePrompt", "applySkill", "promptSkill", "uploadSkill", "newSkill", "editSkill", "deleteSkill", "restoreSkills"];
-async function confirmPromptSource(source, text) {
-    const dialog = $("sourceDialog");
-    const label = source === "layerOnly" ? "仅图层参考" : "仅下方图片";
-    $("sourceNote").textContent = "当前来源为「" + label + "」，会忽略下方提示词。本次选择不改变已保存的来源。";
-    const preset = appliedPreset || matchingPresetName(text);
-    $("sourceExcerpt").textContent = (preset ? "预设 · " + preset + "\n" : "") + text;
-    $("sourceOmit").textContent = "忽略提示词，" + label;
-    dialog.returnValue = "cancel";
-    dialog.showModal();
-    await new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
-    return dialog.returnValue;
-}
 async function runTask(optimizing, action = "") {
-    if (running || $("run").disabled) return;
-    if ($("sourceDialog").open) return;
-    let source = $("kind").value || "text";
-    const imageOnly = !optimizing && ["layerOnly", "imagesOnly"].includes(source);
-    if (imageOnly && $("prompt").value.trim()) {
-        const choice = await confirmPromptSource(source, $("prompt").value.trim());
-        if (choice === "include") source = source === "layerOnly" ? "layer" : "promptImages";
-        else if (choice !== "omit") return;
-    }
-    if (!action && !imageOnly && !$("prompt").value.trim() && !(optimizing && (references.length || $("linkSkill").checked))) {
-        throw Error(optimizing ? "请输入提示词或添加参考图。" : "请输入提示词。");
-    }
+    if (running || recoveringPlacement || $("run").disabled) return;
+    const source = $("kind").value || "text";
     if (!optimizing) {
         try { unlockSound().catch(() => {}); } catch (_) {}
     }
@@ -1949,6 +2745,7 @@ async function runTask(optimizing, action = "") {
     $("roleName").readOnly = true;
     if (optimizing) {
         $("prompt").readOnly = true;
+        syncPromptActions();
         $("loadPrompt").disabled = $("preset").disabled = true;
     }
     setProgress(optimizing ? "optimizePrepare" : "prepare", roleActions[action] ? "准备" + roleActions[action] : "");
@@ -1964,6 +2761,7 @@ async function runTask(optimizing, action = "") {
         refreshSkillControls();
         if (optimizing) {
             $("prompt").readOnly = false;
+            syncPromptActions();
             $("loadPrompt").disabled = $("preset").disabled = false;
         }
     }
@@ -1971,7 +2769,7 @@ async function runTask(optimizing, action = "") {
 bind("run", () => runTask(false));
 bind("optimizePrompt", () => runTask(true));
 bind("identifyRole", () => runTask(true, "identify"));
-bind("rolePrompt", () => runTask(true, $("halfComposite").checked ? "composite" : "write"));
+bind("rolePrompt", () => runTask(true, $("halfComposite").checked ? "characterComposite" : "characterPrompt"));
 bind("applySkill", () => runTask(true, "skill"));
 bind("openLayerExport", async () => {
     const root = await getFolder();
@@ -1979,104 +2777,6 @@ bind("openLayerExport", async () => {
     disk.mkdirSync(directory, { recursive: true });
     await host("openFolder", [directory]);
 });
-let layerMatch = null;
-let matchingLayer = false;
-const matchSliders = { lightness: $("matchLightness"), colorRange: $("matchIntensity"), fade: $("matchFade") };
-function matchSettings() {
-    return { lightness: Number(matchSliders.lightness.value), colorRange: Number(matchSliders.colorRange.value), fade: Number(matchSliders.fade.value) };
-}
-function lockLayerMatch(locked) {
-    $("layerMatchReference").disabled = locked || !!layerMatch?.token;
-    $("layerAlignMode").disabled = locked || !!layerMatch?.token;
-    $("layerColorSettings").disabled = locked;
-    for (const id of ["matchColor", "alignLayer", "layerMatchApply", "layerMatchPreview", "layerMatchCancel"]) $(id).disabled = locked;
-}
-function layerMatchAction(id, action) {
-    bind(id, async () => {
-        if (matchingLayer) return;
-        matchingLayer = true;
-        lockLayerMatch(true);
-        try { await action(); } finally { matchingLayer = false; lockLayerMatch(false); }
-    });
-}
-function matchHelp() {
-    if (layerMatch?.mode === "color") return "选择 RGB 像素图层。开启预览后，拖动滑杆可实时查看效果。";
-    return $("layerAlignMode").value === "content" ? "请先在原文档框选两个图层共有的清晰细节。"
-        : "将目标图层的内容中心移到参考图层的内容中心。";
-}
-$("layerAlignMode").addEventListener("change", () => { $("layerMatchHelp").textContent = matchHelp(); });
-async function updateMatchPreview(session) {
-    while (session.pending) {
-        const settings = session.pending;
-        session.pending = null;
-        try {
-            await host("updateMatch", [session.token, settings]);
-            session.error = null;
-        } catch (error) {
-            session.error = error;
-            show(error.message);
-        }
-    }
-}
-for (const input of Object.values(matchSliders)) {
-    input.addEventListener("input", () => {
-        input.nextElementSibling.value = input.value;
-        const session = layerMatch;
-        if (!session?.token || session.mode !== "color" || matchingLayer) return;
-        session.pending = matchSettings();
-        if (!session.updating) session.updating = updateMatchPreview(session).finally(() => { session.updating = null; });
-    });
-}
-async function chooseLayerMatch(mode) {
-    if (layerMatch?.token) throw Error("请先确认或取消当前图层预览。");
-    const [docId, targetId, targetName, ...layers] = (await host("matchOptions", [])).split("|");
-    layerMatch = { docId: Number(docId), targetId: Number(targetId), mode };
-    const select = $("layerMatchReference");
-    select.replaceChildren();
-    for (const layer of layers) {
-        const [id, name] = layer.split(",");
-        option(select, id, decodeURIComponent(name));
-    }
-    $("layerMatchTarget").textContent = "目标图层：" + decodeURIComponent(targetName);
-    $("layerColorSettings").hidden = mode !== "color";
-    $("layerAlignSettings").hidden = mode === "color";
-    // Reuse the last color and alignment settings when opening a preview.
-    $("layerMatchHelp").textContent = matchHelp();
-    $("layerMatchPreview").hidden = false;
-    $("layerMatchApply").hidden = true;
-    $("layerMatchControls").hidden = false;
-    $("matchColor").setAttribute("aria-pressed", String(mode === "color"));
-    $("alignLayer").setAttribute("aria-pressed", String(mode === "align"));
-    $("layerMatchControls").scrollIntoView({ block: "nearest" });
-}
-layerMatchAction("matchColor", () => chooseLayerMatch("color"));
-layerMatchAction("alignLayer", () => chooseLayerMatch("align"));
-layerMatchAction("layerMatchPreview", async () => {
-    const { docId, targetId } = layerMatch;
-    const mode = layerMatch.mode === "color" ? "color" : $("layerAlignMode").value;
-    const token = Date.now().toString(36);
-    await host("previewMatch", [docId, targetId, Number($("layerMatchReference").value), mode, token, matchSettings()]);
-    layerMatch.token = token;
-    $("layerMatchPreview").hidden = true;
-    $("layerMatchApply").hidden = false;
-    $("layerMatchHelp").textContent = mode === "color" ? "拖动滑杆可在预览文档中查看颜色变化，满意后确认生成新图层。"
-        : "请在预览文档中检查位置，满意后确认生成新图层。";
-});
-async function finishLayerMatch(apply) {
-    if (layerMatch?.token) {
-        if (!apply) layerMatch.pending = null;
-        await layerMatch.updating;
-        if (apply && layerMatch.error) throw layerMatch.error;
-        await host("finishMatch", [layerMatch.token, apply]);
-    }
-    layerMatch = null;
-    $("layerMatchControls").hidden = true;
-    $("matchColor").removeAttribute("aria-pressed");
-    $("alignLayer").removeAttribute("aria-pressed");
-    show(apply ? "已在原文档生成调整后的新图层。" : "已取消图层调整。");
-}
-layerMatchAction("layerMatchApply", () => finishLayerMatch(true));
-layerMatchAction("layerMatchCancel", () => finishLayerMatch(false));
 bind("exportLayers", async () => {
     const button = $("exportLayers");
     if (running || button.disabled) return;
@@ -2109,6 +2809,8 @@ updateRoleService();
 fillCategories(categoryOrigins["我的"]);
 updatePresets();
 restoreDraft();
+$("psAnalysis").checked = !$("aiAnalysis").checked;
+bindPlacementAnalysis();
 if (typeof draft.presetPrompt !== "string") {
     const current = selectedPreset();
     $("presetPrompt").value = current ? current.prompt : $("prompt").value;
@@ -2179,13 +2881,12 @@ registerControls("services","模型与渠道 · 字段",[$("imageProvider").pare
 registerFields("outputs","输出设置 · 字段",".output-fields > *","出图模式|尺寸与质量|分辨率|Gemini API 出图模型|思考深度|其他模型与质量档|放大至 4K|背景");
 registerFields("sizeQuality","尺寸与质量",".output-fields > .grid > label","尺寸或比例|质量");
 registerFields("extraFields","其他模型与质量档","#additionalModelFields > label","出图模型|质量档");
-registerFields("sliders","校色 · 滑块","#layerColorSettings > label","亮度|颜色强度|渐隐");
 registerFields("roleRows","角色与半合成 · 行",".role-tools > .skill-row,.role-tools > .role-actions","角色识别|角色提示词与半合成");
 registerFields("money","Gemini API · 用量","#connection .grid > div","本月预估费用|本月预算剩余");
 registerControls("presetFields","保存预设 · 字段",[$("name").parentElement,$("presetCategory").parentElement,$("presetPrompt").parentElement],["预设名","分类","提示词"]);
 const rowNames = {
-    optimizePrompt:"提示词", roleName:"角色识别", rolePrompt:"角色提示词", promptSkill:"选区技能", newSkill:"技能管理",
-    matchColor:"图层调整", layerMatchPreview:"调整预览", addReferences:"本地参考图", exportLayers:"图层导出",
+    loadPrompt:"提示词工具", optimizePrompt:"提示词", roleName:"角色识别", rolePrompt:"角色提示词", promptSkill:"选区技能", newSkill:"技能管理",
+    openPlacementMask:"图层调整", addReferences:"本地参考图", exportLayers:"图层导出",
     save:"预设管理", import:"预设文件", folder:"桥接状态", exchangeChoose:"交接目录", exchangeUp:"目录导航",
     geminiApiLimits:"Gemini API", chooseSound:"完成提示音", chooseSoundFailure:"失败提示音",run:"底部操作",
     exchangeFileCopy:"成图预览",saveSkill:"技能编辑",confirmPlacement:"待置入预览"
@@ -2230,8 +2931,8 @@ function watchChoices(container,title) {
     rebuild();
 }
 for(const [id,title] of Object.entries({
-    imageProvider:"出图服务", optimizeProvider:"优化服务", promptSkill:"选区技能",kind:"Photoshop 来源",
-    layerAlignMode:"对齐方式", model:"出图模式",resolution:"分辨率",geminiModel:"Gemini 模型",
+    imageProvider:"出图服务", optimizeProvider:"优化服务", promptSkill:"选区技能",
+    model:"出图模式",resolution:"分辨率",geminiModel:"Gemini 模型",
     geminiThinking:"思考深度",additionalModel:"出图模型",additionalQuality:"质量档",
     preset:"全部预设",presetCards:"当前分类预设"
 })) watchChoices($(id),"选项 · "+title);
@@ -2429,6 +3130,8 @@ updateExchangePath();
 refreshExchange();
 setInterval(() => refreshExchange(), 3000);
 reportPanelStatus();
+installDialogBackdropDismiss();
+try { hideHostResizeGripper(); } catch(error) { console.warn(error.message); }
 setInterval(reportPanelStatus, 3000);
 
 

@@ -35,6 +35,17 @@ async function generate(auth,task,files,prompt,signal) {
         catch {return true;}
     })) throw Error("即梦支持最多 10 个 HTTPS 参考图网址。");
     const input={prompt,force_single:true};
+    const edge=({"1K":1024,"2K":2048,"4K":4096})[task.resolution];
+    if(edge) {
+        if (!urls.length) input.size=edge*edge;
+        else {
+            const ratio=String(task.size || "").match(/^(\d+)\s*[:x×]\s*(\d+)$/i);
+            const value=ratio ? Number(ratio[1])/Number(ratio[2]) : 1;
+            const aspect=Number.isFinite(value) && value>=1/3 && value<=3 ? value : 1;
+            input.width=Math.round(edge*Math.sqrt(aspect));
+            input.height=Math.ceil(edge*edge/input.width);
+        }
+    }
     if(urls.length) input.image_urls=urls;
     const {task_id}=await call("CVSync2AsyncSubmitTask",input,auth,signal);
     if(!task_id) throw Error("即梦没有返回任务编号，未自动重试。");

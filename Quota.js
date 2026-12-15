@@ -12,6 +12,14 @@ function parse(kind,reply) {
         if (lines.length) return "可用余额 "+lines.join(" / ");
     }
     const data=reply?.data ?? reply;
+    if (kind==="runninghub" && Number(reply.code)===0) {
+        const parts=[];
+        const money=number(data.remainMoney), coins=number(data.remainCoins), points=number(data.remainPoint);
+        if (money!=null && /^(CNY|USD)$/.test(data.currency)) parts.push("余额 "+data.currency+" "+money);
+        if (coins!=null) parts.push("RH 币 "+coins);
+        if (points!=null) parts.push("积分 "+points);
+        if (parts.length) return parts.join(" · ");
+    }
     if (kind==="grs") {
         const n=number(data?.credits ?? data?.remainingCredits ?? data?.balance ?? data);
         if (n!=null) return "可用积分 "+n;
@@ -27,6 +35,8 @@ function endpoint(id,base,config) {
         return ["deepseek","https://api.deepseek.com/user/balance","GET"];
     if(id==="grs" && /^https:\/\/(grsai\.dakka\.com\.cn|grsai\.com|grsai\.ai)(\/v1)?\/?$/i.test(base))
         return ["grs",new URL("/client/openapi/getAPIKeyCredits",base).href,"POST"];
+    if(id==="runninghub" && /^https:\/\/(?:www\.)?runninghub\.(?:cn|ai)(?:\/openapi\/v2)?\/?$/i.test(base))
+        return ["runninghub",new URL("/uc/openapi/accountStatus",base).href,"POST"];
     if((id==="aji" && /^https:\/\/ai\.ajiai\.top(\/v1)?\/?$/i.test(base)) || config.serviceDisplay?.[id]?.tokenQuota===true){
         if(["jimeng","jimengWeb","gemini","openai","codex","geminiApp"].includes(id))return;
         const u=new URL(base);
@@ -36,7 +46,7 @@ function endpoint(id,base,config) {
 }
 function update(row,account,config,force) {
     const [base,key]=account.split("\n");
-    if(!base || !key || !config[row.id]?.apiKey?.trim()) return;
+    if(!base || !key || (row.id!=="runninghub" && !config[row.id]?.apiKey?.trim())) return;
     let api;
     try { api=endpoint(row.id,base,config); } catch { return; }
     if(!api) return;
@@ -51,7 +61,8 @@ function update(row,account,config,force) {
         state.last=Date.now();
         const headers={Authorization:"Bearer "+key};
         if(method==="POST")headers["Content-Type"]="application/json";
-        fetch(url,{headers,method,body:method==="POST"?"{}":undefined,redirect:"error",signal:AbortSignal.timeout(8000)})
+        const body=method==="POST"?JSON.stringify(kind==="runninghub"?{apikey:key}:{}):undefined;
+        fetch(url,{headers,method,body,redirect:"error",signal:AbortSignal.timeout(8000)})
             .then(async res=>{
                 if(!res.ok) throw Error("HTTP "+res.status);
                 state.text=parse(kind,await res.json());

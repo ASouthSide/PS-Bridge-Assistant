@@ -5,7 +5,7 @@
         $saved = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
         foreach ($property in $saved.PSObject.Properties) { $config[$property.Name] = $property.Value }
     }
-    $builtins = [ordered]@{ openai='OpenAI'; deepseek='DeepSeek'; gemini='Gemini'; grs='GRS API'; aji='阿吉 AI'; jimeng='即梦官方 API'; jimengWeb='即梦网页端'; jimengProxy='即梦兼容 API'; momo='墨墨代理'; custom='自定义兼容 API' }
+    $builtins = [ordered]@{ openai='OpenAI'; deepseek='DeepSeek'; gemini='Gemini'; grs='GRS API'; aji='阿吉 AI'; runninghub='RunningHub'; jimeng='即梦官方 API'; jimengWeb='即梦网页端'; jimengProxy='即梦兼容 API'; momo='墨墨代理'; custom='自定义兼容 API' }
     $channels = [ordered]@{}
     $removed = @($config.removedProviders | Where-Object { $null -ne $_ -and $builtins.Contains($_) })
     foreach ($id in @($builtins.Keys) + @($config.Keys | Where-Object { $_ -cmatch '^svc_[a-f0-9]{32}$' })) {
@@ -19,7 +19,7 @@
             $channels.Add($id,$name)
         }
     }
-    $bases = @{jimeng='https://visual.volcengineapi.com'; jimengWeb='https://jimeng.jianying.com'; aji='https://ai.ajiai.top/v1'; openai='https://api.openai.com/v1'; deepseek='https://api.deepseek.com'; gemini='https://generativelanguage.googleapis.com/v1beta/openai'}
+    $bases = @{jimeng='https://visual.volcengineapi.com'; jimengWeb='https://jimeng.jianying.com'; aji='https://ai.ajiai.top/v1'; runninghub='https://www.runninghub.cn'; openai='https://api.openai.com/v1'; deepseek='https://api.deepseek.com'; gemini='https://generativelanguage.googleapis.com/v1beta/openai'}
     $defaults = @{openai='gpt-4.1-mini'; deepseek='deepseek-flash'; gemini='gemini-4-hydrogen'}
     $dialog = New-Object Windows.Forms.Form
     $dialog.Text = 'PS 桥接助手 · API 设置'
@@ -327,6 +327,7 @@
         $chat.Text = if ($entry.model) { $entry.model } else { [string]$defaults[$provider] }
         $image.Enabled = $provider -ne 'deepseek'
         $image.Text = if ($entry.imageModel) { $entry.imageModel } elseif ($provider -eq 'openai') { 'gpt-image-2.6-sunburst' } elseif ($provider -eq 'gemini') { 'gemini-nano-banana-3' } else { '' }
+        if ($provider -eq 'runninghub' -and !$entry.imageModel) { $image.Text = 'rhart-image-n-g31-flash-official' }
         $official = $provider -eq 'jimeng'
         $web = $provider -eq 'jimengWeb'
         $base.Enabled = !$official -and !$web
@@ -349,6 +350,7 @@
             elseif ($web) { '使用独立浏览器登录。完成登录后请关闭该窗口，再从 PS 提交单张出图。' }
             elseif ($provider -eq 'jimengProxy') { '填写第三方 OpenAI 兼容地址与专用密钥，检测模型后选择即梦出图模型。' }
             elseif ($provider -eq 'aji') { '填写阿吉 AI 专用密钥后点击「检测模型」，分别选择优化和出图模型。' }
+            elseif ($provider -eq 'runninghub') { '请填写 RunningHub 企业级共享 API Key。出图支持国内站和国际站。国内站可配置 LLM 优化模型。' }
             else { '可手动填写模型 ID，或点击「检测模型」从列表中选择。' }
         Show-GeminiKeyType
     }
@@ -436,6 +438,10 @@
                 $hint.Text = "「$($channels[$id])」需要不含密钥、查询和片段的 HTTPS 地址。"
                 return $false
             }
+            if ($id -eq 'runninghub' -and ($url.Host -notmatch '^(www\.)?runninghub\.(cn|ai)$' -or !$url.IsDefaultPort)) {
+                $hint.Text = 'RunningHub 请填写官方 runninghub.cn 或 runninghub.ai 地址。'
+                return $false
+            }
         }
         return $true
     }
@@ -476,10 +482,12 @@
             foreach ($field in $chat,$image) {
                 $current = $field.Text
                 $field.Items.Clear()
-                $field.Items.AddRange([object[]]@($reply.models))
+                $models = if ($state.provider -eq 'runninghub' -and $field -eq $chat) { $reply.chatModels } else { $reply.models }
+                if ($models) { $field.Items.AddRange([object[]]@($models)) }
                 $field.Text = $current
             }
             $hint.Text = if ($reply.publicList) { "GRS 公开列表共 $(@($reply.models).Count) 个模型，未验证密钥。请选择模型后保存。" }
+                elseif ($state.provider -eq 'runninghub') { "RunningHub 账户已校验，已列出 $(@($reply.models).Count) 个插件支持的出图模型。请选择模型后保存。" }
                 else { "检测到 $(@($reply.models).Count) 个模型。请选择所需模型后保存。" }
         } catch { $hint.Text = '模型检测未返回有效结果。' }
         finally {

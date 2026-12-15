@@ -2,13 +2,20 @@
 
 ![PS 桥接助手](panel/panel-icon.png)
 
-由南城pp制作的 Windows 桌面助手与 Photoshop CEP 插件。支持多渠道生成图片、优化提示词、图层参考、选区重绘、校色对齐、透明 PNG 分层导出及预览确认置入。
+由南城pp制作的 Windows 桌面助手与 Photoshop CEP 插件。支持多渠道出图、提示词回填、选区重绘、自动校色和置入、成图回看及独立图层拆分。
 
 ## 宣传片
 
 [![点击观看 PS 桥接助手宣传片](docs/promo-cover.jpg)](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.1/PS-Bridge-Promo.mp4)
 
 33 秒，1080p。快速了解安装引导、Photoshop 连接、成图预览和自定义排序。[观看配乐版](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.1/PS-Bridge-Promo.mp4) · [下载无声版](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.1/PS-Bridge-Promo-Silent.mp4)
+
+## 1.0.0.2 更新
+
+- 托盘菜单可打开助手、交接目录和反馈问卷，也可在当前任务完成后重启或退出。Photoshop 插件弹窗可点击遮罩关闭，处理中会保留弹窗。
+- 提示词、图层、选区和本地参考图支持任意组合提交。角色写词和半合成写词只提交角色名及当前图层，结果自动回填。
+- 生成后自动置入 Photoshop，保留蒙版、原图和校色后预览。可回看、定位或重新置入，也支持按总大小清理成图缓存。
+- 新增 RunningHub 图像服务和 Gemini 8K 放大。图层调整中可以查看黑白差异蒙版，并将成图新增元素生成为独立图层。
 
 ## 1.0.0.1 更新
 
@@ -23,7 +30,7 @@
 1. 在 [Releases](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/latest) 下载 Windows x64 安装程序与 SHA256 校验文件，核对哈希。程序未进行商业代码签名。
 2. 保存 Photoshop 文档，关闭旧版助手或在重新登录 Windows 后运行安装程序。安装会为当前用户添加桌面和开始菜单快捷方式、独立 Node.js 运行时及 CEP 插件，并将 CSXS.11 和 CSXS.12 的 PlayerDebugMode 设为 1。该设置允许加载同一运行时的其他未签名扩展，请只使用可信扩展。
 3. 启动助手，可跳过教程，也可在侧边栏重新查看。重启 Photoshop，在「窗口 → 扩展功能（旧版）」打开面板，核对两端交接目录。新安装默认使用文档目录下的 PS Bridge Exchange。
-4. 在「API 设置」配置自己的供应商。在插件选择来源、提示词及出图服务，生成后先预览再确认置入。外部服务可能计费。
+4. 在「API 设置」配置供应商。在插件选择素材及出图服务，确认上传内容后生成并自动置入。可从「待置入」回看成图。外部服务可能计费。
 
 ## 兼容范围
 

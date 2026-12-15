@@ -163,7 +163,7 @@ function Show-BridgePage([bool]$showGallery,[switch]$Exchange) {
 }
 
 function Show-HomeSettings {
-    $win = New-BridgeDialog '主页设置' 506 488
+    $win = New-BridgeDialog '主页设置' 506 552
     $heading = Add-Label '主页组件' 22 16 280 34 $win
     $customOrder = Add-Button '自定义排序' 356 16 126 $win
     $customOrder.Add_Click({
@@ -232,8 +232,22 @@ function Show-HomeSettings {
     $up.Add_Click({ Move-Choice -1 })
     $down.Add_Click({ Move-Choice 1 })
     $reset.Add_Click({ Fill-Choices @($modules.Keys); $animate.Checked = $true; $folderHint.Text = '' })
-    $apply = Add-Button '保存布局' 356 428 126 $win -Primary
-    $cancel = Add-Button '取消' 246 428 100 $win
+    $cacheSettings = Join-Path $root 'image-cache-settings.json'
+    $cacheSaved = 0
+    try {
+        $raw = Get-Content -LiteralPath $cacheSettings -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json
+        if ($raw.limitMb -is [ValueType] -and $raw.limitMb -ge 0 -and $raw.limitMb -le 1000000) { $cacheSaved = [int]$raw.limitMb }
+    } catch {}
+    [void](Add-Label '成图缓存上限（MB）' 24 414 220 26 $win)
+    $cacheLimit = New-Object Windows.Forms.NumericUpDown
+    $cacheLimit.SetBounds(356,412,126,30)
+    $cacheLimit.Maximum = 1000000
+    $cacheLimit.Value = $cacheSaved
+    $win.Controls.Add($cacheLimit)
+    $cacheHint = Add-Label '0 为关闭。超限时先清理最早的成图缓存。' 24 452 458 28 $win
+    $cacheHint.ForeColor = $theme.Muted
+    $apply = Add-Button '保存设置' 356 494 126 $win -Primary
+    $cancel = Add-Button '取消' 246 494 100 $win
     $cancel.DialogResult = 'Cancel'
     $win.CancelButton = $cancel
     $apply.Add_Click({
@@ -246,6 +260,14 @@ function Show-HomeSettings {
             [IO.File]::WriteAllText($tmp,($next | ConvertTo-Json))
             if ([IO.File]::Exists($homeFile)) { [IO.File]::Replace($tmp,$homeFile,[NullString]::Value) }
             else { [IO.File]::Move($tmp,$homeFile) }
+            if ($cacheLimit.Value -ne $cacheSaved) {
+                $cacheTemp = $cacheSettings + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+                try {
+                    [IO.File]::WriteAllText($cacheTemp,(@{limitMb=[int]$cacheLimit.Value} | ConvertTo-Json -Compress))
+                    if ([IO.File]::Exists($cacheSettings)) { [IO.File]::Replace($cacheTemp,$cacheSettings,[NullString]::Value) }
+                    else { [IO.File]::Move($cacheTemp,$cacheSettings) }
+                } finally { if ([IO.File]::Exists($cacheTemp)) { [IO.File]::Delete($cacheTemp) } }
+            }
             $homeConfig.items = $ids
             $homeConfig.motion = $animate.Checked
             $homeConfig.folder = $folderHint.Text

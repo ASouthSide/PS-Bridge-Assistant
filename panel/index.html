@@ -23,7 +23,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { height: 100%; margin: 0; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
 body {
   display: flex;
   flex-direction: column;
@@ -34,6 +34,7 @@ body {
 }
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-thumb { background: #bcc8d4; border-radius: 6px; }
+::-webkit-scrollbar-corner { background: transparent; }
 button, input, select, textarea { color: inherit; font: inherit; min-width: 0; }
 body, button, input, select, textarea, option, optgroup, output, dialog, summary, pre, ::placeholder { font-family:var(--ui-font); }
 button, summary { cursor: pointer; user-select: none; }
@@ -85,8 +86,7 @@ svg { width: 16px; height: 16px; flex: none; stroke: currentColor; stroke-width:
 #connectionDot { width: 6px; height: 6px; border-radius: 50%; background: var(--warning); }
 #connectionDot[data-state="ready"] { background: var(--success); box-shadow: 0 0 0 3px #ddf4e9; }
 main { flex: 1; min-height: 0; overflow: auto; padding: var(--pad); overscroll-behavior: contain; }
-main > section, .stack, .output-fields, #additionalModelFields, #layerMatchControls { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr); }
-#layerMatchControls { animation: panel-in 160ms ease-out; }
+main > section, .stack, .output-fields, #additionalModelFields { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr); }
 .card {
   min-width: 0;
   border-radius: 8px;
@@ -130,16 +130,26 @@ input { accent-color: var(--accent); }
 .mode-switch input:checked { background:var(--accent); }
 .mode-switch input:checked::after { transform:translateX(14px); }
 .mode-switch input:disabled { opacity:.55; }
-#upscaleField { display:flex; align-items:flex-start; gap:10px; cursor:pointer; padding:5px 0; }
-#upscaleField span { min-width:0; line-height:1.65; }
-#upscale4k {
-  flex:0 0 22px; width:22px; height:22px; min-width:22px; margin:0;
-  cursor:pointer; accent-color:var(--accent); align-self:flex-start;
-}
-#upscale4k:focus-visible { outline-offset:3px; }
-#upscaleField small { font-size:12px; color:var(--muted); }
 #roleService { max-width:46%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#categoryDialog, #deletePresetDialog, #sourceDialog, #skillDialog { width:calc(100% - 20px); max-width:460px; padding:14px; border:1px solid white; border-radius:18px; background:#f8fbff; color:var(--ink); }
+#elementDialog { width:calc(100% - 24px); max-width:680px; max-height:94vh; overflow:auto; padding:16px; border:1px solid white; border-radius:18px; background:#f8fbff; }
+#elementCanvas { display:block; width:100%; height:auto; max-height:46vh; object-fit:contain; touch-action:none; cursor:crosshair; background:#e6edf8; }
+#elementList { max-height:23vh; overflow:auto; }
+#elementList input { margin-top:0; }
+#layerPlacementHome { border-top:1px solid var(--line); margin-top:12px; padding-top:12px; }
+#inputPreview { width:calc(100% - 24px); max-width:600px; max-height:calc(100% - 24px); padding:16px; border:1px solid white; border-radius:18px; background:#f8fbff; color:var(--ink); }
+#inputPreviewBody { display:grid; gap:12px; max-height:55vh; overflow:auto; padding:2px 4px 2px 0; }
+#inputPreviewBody h3 { margin:0 0 6px; font-size:13px; }
+#inputPreviewPromptText { margin:0; padding:8px 10px; background:#eef3fb; border-radius:10px; white-space:pre-wrap; overflow-wrap:anywhere; }
+#inputPreviewGrid { display:grid; gap:12px; }
+#inputPreviewGrid[hidden] { display:none; }
+.input-preview-images { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+#inputPreviewGrid figure { margin:0; border:1px solid #cedbed; border-radius:10px; overflow:hidden; background:#eef3fb; }
+#inputPreviewGrid img { display:block; width:100%; height:120px; object-fit:contain; }
+#inputPreviewGrid figcaption { padding:7px; overflow-wrap:anywhere; font-size:12px; }
+#sourceChecks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+#sourceChecks label, #sourceRedrawLabel { display:flex; align-items:center; gap:7px; min-height:32px; }
+#sourceRedrawLabel[hidden], #kind[hidden] { display:none; }
+#categoryDialog, #deletePresetDialog, #skillDialog { width:calc(100% - 20px); max-width:460px; padding:14px; border:1px solid white; border-radius:18px; background:#f8fbff; color:var(--ink); }
 #skillDialog textarea { height:clamp(100px,29vh,310px); }
 .skill-manage { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
 .skill-manage button { font-size:12px; min-height:26px; padding:3px 6px; }
@@ -211,11 +221,6 @@ details[open] > summary { margin-bottom: 10px; }
 .connection-state { font-size: 13px; color: var(--warning); }
 .connection-state[data-state="ready"] { color: var(--success); }
 .sound-card .row { margin-top: 10px; }
-#layerMatchControls { margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--line); }
-#layerColorSettings { display: grid; gap: 5px; padding: 0; margin: 0; border: 0; min-width: 0; }
-.match-slider { display: grid; grid-template-columns: 4.5em minmax(50px,1fr) 3em; align-items: center; gap: 6px; }
-.match-slider input { margin: 0; min-height: 26px; cursor: pointer; }
-.match-slider output { text-align: right; color: var(--accent); font-variant-numeric: tabular-nums; }
 #referenceList { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 #referenceList:empty { display: none; }
 #referenceList li { display: flex; align-items: center; gap: 10px; background: var(--inset); padding: 6px; border-radius: 8px; }
@@ -362,7 +367,10 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
     <div class="stack edit-column">
 
     <div class="card stack composer">
-      <div class="bar"><label class="field-title" for="prompt">提示词</label><button class="link" id="loadPrompt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>导入 TXT</button></div>
+      <div class="bar"><label class="field-title" for="prompt">提示词</label><div class="row">
+        <button class="link" id="loadPrompt" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>导入 TXT</button>
+        <button class="link" id="clearPrompt" type="button" aria-controls="prompt" aria-label="清空提示词" disabled>清空</button>
+      </div></div>
       <textarea id="prompt" placeholder="描述想生成的画面，或需要调整的部分…"></textarea>
       <div class="row">
         <button id="optimizePrompt" class="accent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L17 3l4 4-12 12z M14 6l4 4"/></svg>优化提示词</button>
@@ -376,7 +384,7 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
           <button id="identifyRole" class="accent" title="将当前 Photoshop 图层发送给优化服务，只回填角色栏">识别当前图层</button>
         </div>
         <div class="role-actions">
-          <button id="rolePrompt" title="使用角色和上方文字写提示词，不发送图片">根据角色写提示词</button>
+          <button id="rolePrompt" title="仅提交角色名和当前图层，结果回填提示词栏">根据角色写提示词</button>
           <label class="mode-switch" title="结合当前图层或指定选区编写半合成提示词"><input id="halfComposite" type="checkbox" role="switch">半合成</label>
         </div>
     </div>
@@ -391,18 +399,20 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
       </div>
     </div>
     <div class="card">
-      <div class="bar"><h2>图层调整</h2><div class="row"><button id="matchColor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 3v18M15 5v14M18 6v12"/></svg>校色</button><button id="alignLayer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4 5h16v5H4z M7 14h10v5H7z"/></svg>对齐</button></div></div>
-      <div id="layerMatchControls" hidden>
-        <p class="help" id="layerMatchTarget"></p>
-        <label>参考图层<select id="layerMatchReference"></select></label>
-        <label id="layerAlignSettings" hidden>对齐方式<select id="layerAlignMode"><option value="align">中心对齐</option><option value="content">按选区内容自动对齐</option></select></label>
-        <fieldset id="layerColorSettings" aria-label="匹配颜色参数" hidden>
-          <label class="match-slider">亮度<input id="matchLightness" type="range" min="0" max="200" value="100"><output for="matchLightness">100</output></label>
-          <label class="match-slider">颜色强度<input id="matchIntensity" type="range" min="0" max="200" value="100"><output for="matchIntensity">100</output></label>
-          <label class="match-slider">渐隐<input id="matchFade" type="range" min="0" max="100" value="0"><output for="matchFade">0</output></label>
-        </fieldset>
-        <p class="help" id="layerMatchHelp"></p>
-        <div class="row"><button class="primary" id="layerMatchPreview">开启预览</button><button class="primary" id="layerMatchApply" hidden>确认生成新图层</button><button id="layerMatchCancel">取消</button></div>
+      <h2>图层调整</h2>
+      <div class="stack" id="layerPlacementHome">
+        <div class="stack" id="layerPlacementSettings">
+          <strong>成图置入设置</strong>
+          <p class="help">置入时用 Photoshop 根据原图校色。AI 穿帮修复需在成图预览中确认。</p>
+          <div class="grid">
+            <label class="mode-switch"><input id="psAnalysis" type="checkbox" role="switch" checked>PS 分析</label>
+            <label class="mode-switch"><input id="aiAnalysis" type="checkbox" role="switch">AI 分析</label>
+          </div>
+          <label class="mode-switch"><input id="autoAlignBackground" type="checkbox" role="switch">Photoshop 自动对齐背景</label>
+          <label class="mode-switch"><input id="autoPlacementMask" type="checkbox" role="switch">置入时自动添加蒙版</label>
+          <label>蒙版底色<select id="placementMaskMode"><option value="auto">自动判断</option><option value="white">白底 · 显示新图层</option><option value="black">黑底 · 隐藏新图层</option></select></label>
+        </div>
+        <div class="row"><button id="openPlacementMask" type="button">查看黑白蒙版</button><button id="openElementSplit" type="button">拆分新增元素</button></div>
       </div>
     </div>
     <div class="card stack">
@@ -415,8 +425,8 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
 
     <div class="card stack">
       <h2>模型与渠道</h2>
-      <label>出图服务<select id="imageProvider"><option value="codex">Codex</option><option value="openai">OpenAI 官方图像 API</option><option value="gemini">Gemini 官方图像 API</option><option value="geminiApp">Gemini App（静默）</option><option value="grs">GRS API</option><option value="aji">阿吉 AI</option><option value="jimeng">即梦官方 API</option><option value="jimengWeb">即梦网页端</option><option value="jimengProxy">即梦兼容 API</option><option value="momo">墨墨代理</option><option value="custom">自定义兼容 API</option></select></label>
-      <label>优化服务<select id="optimizeProvider"><option value="codex">直接使用 Codex</option><option value="deepseek">DeepSeek API</option><option value="openai">OpenAI（ChatGPT 模型）API</option><option value="gemini">Gemini API</option><option value="geminiApp">Gemini App（静默）</option><option value="grs">GRS API</option><option value="aji">阿吉 AI</option><option value="jimengProxy">即梦兼容 API</option><option value="momo">墨墨代理</option><option value="custom">自定义兼容 API</option></select></label>
+      <label>出图服务<select id="imageProvider"><option value="codex">Codex</option><option value="openai">OpenAI 官方图像 API</option><option value="gemini">Gemini 官方图像 API</option><option value="geminiApp">Gemini App（静默）</option><option value="grs">GRS API</option><option value="aji">阿吉 AI</option><option value="runninghub">RunningHub</option><option value="jimeng">即梦官方 API</option><option value="jimengWeb">即梦网页端</option><option value="jimengProxy">即梦兼容 API</option><option value="momo">墨墨代理</option><option value="custom">自定义兼容 API</option></select></label>
+      <label>优化服务<select id="optimizeProvider"><option value="codex">直接使用 Codex</option><option value="deepseek">DeepSeek API</option><option value="openai">OpenAI（ChatGPT 模型）API</option><option value="gemini">Gemini API</option><option value="geminiApp">Gemini App（静默）</option><option value="grs">GRS API</option><option value="aji">阿吉 AI</option><option value="runninghub">RunningHub</option><option value="jimengProxy">即梦兼容 API</option><option value="momo">墨墨代理</option><option value="custom">自定义兼容 API</option></select></label>
       <label id="jimengUrlField" hidden>即梦参考图网址（可选）
         <textarea id="jimengUrls" placeholder="每行一个 HTTPS 图片网址，最多 10 张"></textarea>
         <span class="help">来源选「仅提示词」。网址会随任务发送至火山引擎。本地图片或图层请用网页端或兼容 API。</span>
@@ -433,17 +443,20 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
         <label id="geminiThinkingField" hidden>质量档（思考深度）<select id="geminiThinking"></select></label>
         <div id="additionalModelFields" hidden>
           <label>出图模型<select id="additionalModel"></select></label>
-          <label>质量档<select id="additionalQuality"></select></label>
+          <label id="additionalQualityField">质量档<select id="additionalQuality"></select></label>
           <p id="additionalPrice" class="help"></p>
         </div>
-        <label id="upscaleField" hidden><input id="upscale4k" type="checkbox"><span>成图后用 Gemini 官方 API 放大至 4K<br><small class="help">另一次 API 请求，4K 图像输出约 US$0.113，另计输入。勾选会将成图发送给 Gemini API。</small></span></label>
+        <label id="upscaleField" hidden>成图后用 Gemini API 放大
+          <select id="upscaleTarget" aria-describedby="upscaleHint"><option value="">关闭</option><option value="4K">4K · 约 US$0.113</option><option value="8K">8K · 约 US$0.3402</option></select>
+          <small id="upscaleHint" class="help">价格为单次图像输出。8K 需官方 API，小图会先放大至 2K，输入和中间档另计。</small>
+        </label>
         <label>背景<input id="background" placeholder="例如 透明或纯白"></label>
       </div>
     </details>
     </div>
   </section>
   <section id="references" role="tabpanel" aria-labelledby="tab-references" hidden>
-    <div class="card stack"><h2>Photoshop 来源</h2><select aria-label="Photoshop 来源" id="kind"><option value="promptImages">使用提示词和下方图片</option><option value="layer">使用提示词和图层参考</option><option value="layerOnly">仅图层参考</option><option value="text" selected>仅提示词</option><option value="imagesOnly">仅下方图片</option><option value="selection">PS 选区参考</option><option value="edit">PS 选区局部重绘</option></select></div>
+    <div class="card stack"><h2>Photoshop 来源</h2><div class="row" id="sourceChecks" role="group" aria-label="任务素材"><label><input id="sourcePrompt" type="checkbox" checked> 提示词</label><label><input id="sourceLayer" type="checkbox"> 图层</label><label><input id="sourceSelection" type="checkbox"> 选区</label><label><input id="sourceLocal" type="checkbox"> 本地参考图</label></div><label id="sourceRedrawLabel" hidden><input id="sourceRedraw" type="checkbox"> 仅重绘选区并按选区置入</label><select hidden aria-label="兼容旧版预设的来源" id="kind"><option value="promptImages">使用提示词和下方图片</option><option value="layer">使用提示词和图层参考</option><option value="layerOnly">仅图层参考</option><option value="text" selected>仅提示词</option><option value="imagesOnly">仅下方图片</option><option value="selection">PS 选区参考</option><option value="edit">PS 选区局部重绘</option></select></div>
     <div class="card stack">
       <h2>本地参考图</h2>
       <div class="row"><button class="primary" id="addReferences">选择图片</button><button id="clearReferences">清空</button></div>
@@ -491,6 +504,12 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
       <div id="exchangeList" aria-label="交接目录内容"></div>
     </div>
     <div class="card stack">
+      <h2>成图缓存</h2>
+      <label>自动清理阈值（MB）<input id="imageCacheLimit" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="0"></label>
+      <p class="help">0 为关闭。总量超限时从最早的成图缓存开始清理，待置入和正在查看的成图暂时保留。</p>
+      <div class="row"><button id="saveImageCache" type="button">保存缓存设置</button><span id="imageCacheUsage" class="help" role="status"></span></div>
+    </div>
+    <div class="card stack">
       <div class="bar"><h2>额度与用量</h2><button id="refreshQuota" class="link">刷新额度</button></div>
       <p class="help">平台余额按支持情况更新。本机月额度与累计总额度仅作提醒。</p>
       <div id="serviceUsage">等待助手同步…</div>
@@ -506,7 +525,7 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
     </div>
     <div class="card stack">
       <div class="bar"><h2>反馈与帮助</h2><img src="panel-icon.png" width="28" height="28" alt=""></div>
-      <p class="help">PS 桥接助手 1.0.0.1 · 制作人 南城pp</p>
+      <p class="help">PS 桥接助手 1.0.0.2 · 制作人 南城pp</p>
       <div class="row"><button id="surveyLink" class="accent">反馈问卷 ↗</button><button id="copyGroup">复制 QQ 群号 894822156</button></div>
       <div class="row"><button id="mailLink">2170224306@qq.com ↗</button><button id="projectLink">GitHub ↗</button></div>
     </div>
@@ -524,7 +543,7 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
   </section>
 </main>
 <footer>
-  <div class="task-actions"><button class="primary" id="run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4l15 8-15 8z"/></svg>生成并预览</button><button id="pendingPreview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8l10-5 10 5-10 5z M2 12l10 5 10-5M2 16l10 5 10-5"/></svg>待置入</button><button type="button" id="pageSort" title="调整当前页面卡片顺序">排序</button><button class="danger" id="cancel" disabled>取消</button></div>
+  <div class="task-actions"><button class="primary" id="run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4l15 8-15 8z"/></svg>生成并置入</button><button id="pendingPreview" title="查看待置入及已置入成图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8l10-5 10 5-10 5z M2 12l10 5 10-5M2 16l10 5 10-5"/></svg>待置入</button><button type="button" id="pageSort" title="调整当前页面卡片顺序">排序</button><button class="danger" id="cancel" disabled>取消</button></div>
   <div id="taskProgress" class="progress" data-state="idle" hidden>
     <div class="progress-head"><span id="progressLabel">准备素材</span><span id="progressDetail"></span></div>
     <div id="progressTrack" class="progress-track" role="progressbar" aria-label="生成任务进度" aria-valuemin="0" aria-valuemax="4">
@@ -598,17 +617,53 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
     <button value="cancel">返回修改</button>
   </form>
 </dialog>
+<dialog id="inputPreview" aria-labelledby="inputPreviewTitle">
+  <div class="stack">
+    <h2 id="inputPreviewTitle">确认提交内容</h2>
+    <p id="inputPreviewSummary" class="help"></p>
+    <div id="inputPreviewBody">
+      <section id="inputPreviewPrompt" hidden>
+        <h3 id="inputPreviewTextLabel">提示词</h3>
+        <p id="inputPreviewPromptText"></p>
+      </section>
+      <div id="inputPreviewGrid"></div>
+    </div>
+    <div class="row"><button id="inputPreviewConfirm" class="primary" type="button">确认提交</button><button id="inputPreviewCancel" type="button">返回修改</button></div>
+  </div>
+</dialog>
 <dialog id="placementPreview" aria-labelledby="previewTitle">
   <form method="dialog">
     <h2 id="previewTitle" style="font-size:15px; margin:0 0 8px">成图预览</h2>
     <p id="previewDimensions" class="help" aria-live="polite"></p>
     <select id="previewChoice" aria-label="选择待置入图片" hidden></select>
     <img id="previewImage" alt="待置入的生成图片">
+    <p class="help" id="placementColorStatus" aria-live="polite"></p>
     <div id="previewError" class="help" role="status"></div>
-    <div class="row"><button class="primary" id="confirmPlacement" type="button">确认置入</button><button id="openPreviewFolder" type="button">打开文件夹</button><button class="danger" id="deferPlacement" type="button">放弃置入</button></div>
+    <div class="row" id="placementAnalysisActions"><button id="colorPreviewToggle" type="button" hidden>查看校色后画面</button><button id="checkPSArtifacts" type="button">查看黑白差异蒙版</button><button id="splitAddedElements" type="button">拆为独立图层</button></div>
+    <section id="repairProgress" class="stack" aria-label="穿帮修复进度" hidden>
+      <div class="progress-head"><strong id="repairProgressStage"></strong><span id="repairProgressTime" class="help"></span></div>
+      <div id="repairProgressTrack" class="progress-track" role="progressbar" aria-label="穿帮修复阶段" aria-valuemin="0" aria-valuemax="4"><div id="repairProgressFill" class="progress-fill"></div></div>
+      <p id="repairProgressMessage" class="help" role="status"></p>
+    </section>
+    <div id="repairConsentBox" class="stack" hidden>
+      <p id="repairConsentDetails" class="help"></p>
+      <div class="row"><button type="button" id="repairAccept">同意调用 AI 修复</button><button type="button" id="repairSkip">跳过修复</button></div>
+    </div>
+    <div id="repairViewBox" class="row" hidden><button type="button" id="repairMaskView">查看黑白蒙版</button><button type="button" id="repairImageView">查看修复成图</button><button type="button" id="repairOriginal">使用原成图</button></div>
+    <div class="row"><button class="primary" id="confirmPlacement" type="button">确认置入</button><button id="focusPlacement" type="button" hidden>定位原图层</button><button id="openPreviewFolder" type="button">打开文件夹</button><button class="danger" id="deferPlacement" type="button">清除缓存</button></div>
   </form>
 </dialog>
-<script src="main.js?v=1.0.0.1-release"></script>
+<dialog id="elementDialog" aria-labelledby="elementTitle">
+  <div class="stack">
+    <h2 id="elementTitle">新增元素拆分</h2>
+    <p id="elementStatus" class="help" role="status"></p>
+    <canvas id="elementCanvas" aria-label="在成图上拖框划分独立元素"></canvas>
+    <div id="elementList" class="stack"></div>
+    <div class="row"><button type="button" id="elementClear">清空候选</button><button type="button" id="elementCancel">返回</button><button class="primary" type="button" id="elementApply">生成图层</button></div>
+  </div>
+</dialog>
+<script src="elements.js?v=2"></script>
+<script src="main.js?v=1.0.0.2"></script>
 </body>
 </html>
 
