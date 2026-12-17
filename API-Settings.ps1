@@ -243,8 +243,9 @@
         $popup.CancelButton = $cancelQuota
         $okButton = Add-Button '确定' 606 516 120 $popup -Primary
         $okButton.DialogResult = 'OK'
+        [BridgeGlass]::Surface($popup,$false)
         [BridgeGlass]::Style($popup)
-        [BridgeGlass]::Round($table,12,$false)
+        [BridgeGlass]::Round($table,14,$true)
         try {
             Update-QuotaTable
             if ($popup.ShowDialog($dialog) -eq 'OK') {

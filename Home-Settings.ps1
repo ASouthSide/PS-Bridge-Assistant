@@ -121,15 +121,16 @@ function Test-Motion {
     $homeConfig.motion -and [Windows.Forms.SystemInformation]::IsMenuAnimationEnabled -and ![Windows.Forms.SystemInformation]::HighContrast
 }
 $motionTimer = New-Object Windows.Forms.Timer
-$motionTimer.Interval = 15
+$motionTimer.Interval = 16
 $motion = @{clock=[Diagnostics.Stopwatch]::new(); target=$overview}
 $motionTimer.Add_Tick({
-    $t = [Math]::Min(1.0,$motion.clock.Elapsed.TotalMilliseconds/190.0)
-    $shift = [Math]::Pow((1-$t),3)
+    $t = [Math]::Min(1.0,$motion.clock.Elapsed.TotalMilliseconds/240.0)
+    $shift = [Math]::Pow((1-$t),4)
     $selectionBar.Top = $motion.target.Top + 11 + [int]($motion.delta*$shift)
-    $motion.page.Left = $navigation.Right + 1 + [int](10*$shift)
+    $motion.page.Left = $navigation.Right + 1 + [int](16*$shift)
     if ($t -ge 1) {
         $motionTimer.Stop()
+        $motion.page.Left = $navigation.Right + 1
         $motion.target.Controls.Add($selectionBar)
         $selectionBar.Location = [Drawing.Point]::new(1,11)
     }

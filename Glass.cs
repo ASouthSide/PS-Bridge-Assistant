@@ -41,7 +41,7 @@ public sealed class BridgeLogView : RichTextBox {
                     string level = header.Groups[1].Value.ToUpperInvariant();
                     if (level == "ERROR" || level == "SUCCESS" || Completed.IsMatch(line.Substring(header.Length))) {
                         Select(start, line.Length);
-                        SelectionColor = level == "ERROR" ? Color.FromArgb(185,28,28) : Color.FromArgb(13,119,73);
+                        SelectionColor = level == "ERROR" ? Color.FromArgb(215, 0, 21) : Color.FromArgb(29, 143, 86);
                     }
                 }
                 start += line.Length + 1;
@@ -81,9 +81,9 @@ public sealed class BridgeLogView : RichTextBox {
         DetectUrls = false;
         ScrollBars = RichTextBoxScrollBars.Vertical;
         BorderStyle = BorderStyle.None;
-        Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Regular, GraphicsUnit.Point);
+        Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular, GraphicsUnit.Point);
         BackColor = Color.White;
-        ForeColor = Color.FromArgb(48,48,48);
+        ForeColor = Color.FromArgb(29, 29, 31);
         Dock = DockStyle.Fill;
     }
     protected override void OnHandleCreated(EventArgs e) {
@@ -103,8 +103,16 @@ public sealed class BridgeLogView : RichTextBox {
     }
 }
 
-// Lightweight, locally painted surfaces. No screen capture or transparency of window contents.
+// Lightweight, locally painted Apple-inspired surfaces with smooth anti-aliased rendering.
 public static class BridgeGlass {
+    static readonly System.Reflection.PropertyInfo DoubleBufferedProp =
+        typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+    public static void EnableDoubleBuffer(Control c) {
+        if (c == null || DoubleBufferedProp == null) return;
+        try { DoubleBufferedProp.SetValue(c, true, null); } catch {}
+    }
+
     static GraphicsPath Shape(Rectangle rect, int radius) {
         var path = new GraphicsPath();
         int d = Math.Min(2 * radius, Math.Min(rect.Width, rect.Height));
@@ -116,7 +124,9 @@ public static class BridgeGlass {
         path.CloseFigure();
         return path;
     }
+
     public static void Round(Control c, int radius, bool line) {
+        EnableDoubleBuffer(c);
         EventHandler resize = delegate {
             if (c.Width < 2 || c.Height < 2) return;
             using (var shape = Shape(new Rectangle(0, 0, c.Width, c.Height), radius))
@@ -129,102 +139,126 @@ public static class BridgeGlass {
             if (c.Width < 3 || c.Height < 3) return;
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var outline = Shape(new Rectangle(0, 0, c.Width-1, c.Height-1), radius))
-            using (var pen = new Pen(c.ContainsFocus ? Color.FromArgb(90,158,232) : Color.FromArgb(190,209,227)))
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            bool focused = c.ContainsFocus;
+            using (var outline = Shape(new Rectangle(0, 0, c.Width - 1, c.Height - 1), radius))
+            using (var pen = new Pen(focused ? Color.FromArgb(0, 122, 255) : Color.FromArgb(212, 219, 230), focused ? 1.6f : 1.0f))
                 g.DrawPath(pen, outline);
         };
     }
+
     static void Glow(Graphics g, Rectangle rect, Color color) {
+        if (rect.Width < 4 || rect.Height < 4) return;
         using (var path = new GraphicsPath()) {
             path.AddEllipse(rect);
             using (var brush = new PathGradientBrush(path)) {
                 brush.CenterColor = color;
-                brush.SurroundColors = new Color[] { Color.FromArgb(0,color) };
-                g.FillEllipse(brush,rect);
+                brush.SurroundColors = new Color[] { Color.FromArgb(0, color) };
+                g.FillEllipse(brush, rect);
             }
         }
     }
+
     public static void Surface(Control c, bool card) {
+        EnableDoubleBuffer(c);
         c.Paint += delegate(object sender, PaintEventArgs e) {
             int w = c.Width, h = c.Height;
             if (w < 2 || h < 2) return;
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             using (var b = new LinearGradientBrush(c.ClientRectangle,
-                card ? Color.White : Color.FromArgb(227,241,255),
-                card ? Color.FromArgb(245,249,255) : Color.FromArgb(245,247,255), 60f))
-                e.Graphics.FillRectangle(b,c.ClientRectangle);
+                card ? Color.White : Color.FromArgb(244, 246, 251),
+                card ? Color.FromArgb(250, 251, 254) : Color.FromArgb(238, 242, 249), 135f))
+                g.FillRectangle(b, c.ClientRectangle);
             if (!card) {
-                Glow(e.Graphics,new Rectangle(w/3,-h/2,w,h),Color.FromArgb(136,204,227,255));
-                Glow(e.Graphics,new Rectangle(-w/3,h/3,w,h),Color.FromArgb(110,207,243,243));
-                Glow(e.Graphics,new Rectangle(w/2,h/2,w,h),Color.FromArgb(140,227,219,255));
+                Glow(g, new Rectangle(w / 2, -h / 2, w, h), Color.FromArgb(88, 178, 216, 255));
+                Glow(g, new Rectangle(-w / 3, h / 3, w, h), Color.FromArgb(68, 186, 234, 242));
+                Glow(g, new Rectangle(w / 2, h / 2, w, h), Color.FromArgb(72, 214, 206, 255));
+            } else if (w > 8 && h > 8) {
+                using (var sheen = new LinearGradientBrush(new Rectangle(0, 0, w, Math.Min(36, h)),
+                    Color.FromArgb(22, 255, 255, 255), Color.Transparent, 90f))
+                    g.FillRectangle(sheen, 0, 0, w, Math.Min(36, h));
             }
         };
         c.SizeChanged += delegate { c.Invalidate(); };
-        if (card) Round(c,16,true);
+        if (card) Round(c, 16, true);
     }
+
     static void DrawService(object sender, DrawItemEventArgs e) {
         var list = (ListBox)sender;
         if (e.Index < 0 || e.Index >= list.Items.Count) return;
         bool selected = (e.State & DrawItemState.Selected) != 0;
         var r = e.Bounds;
-        using (var bg = new SolidBrush(list.BackColor)) e.Graphics.FillRectangle(bg,r);
-        r.Inflate(-1,-2);
+        using (var bg = new SolidBrush(list.BackColor)) e.Graphics.FillRectangle(bg, r);
+        r.Inflate(-3, -2);
         if (selected) {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = Shape(r,10))
-            using (var b = new LinearGradientBrush(r,Color.FromArgb(193,223,255),Color.FromArgb(216,234,255),0f))
-                e.Graphics.FillPath(b,path);
+            e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using (var path = Shape(r, 10))
+            using (var b = new SolidBrush(Color.FromArgb(220, 235, 255)))
+                e.Graphics.FillPath(b, path);
+            using (var accent = Shape(new Rectangle(r.Left + 2, r.Top + 8, 3, Math.Max(10, r.Height - 16)), 2))
+            using (var ab = new SolidBrush(Color.FromArgb(0, 122, 255)))
+                e.Graphics.FillPath(ab, accent);
         }
-        r.Inflate(-9,0);
-        TextRenderer.DrawText(e.Graphics,list.GetItemText(list.Items[e.Index]),list.Font,r,
-            selected ? Color.FromArgb(8,82,166) : Color.FromArgb(39,59,84),
+        r.Inflate(-11, 0);
+        TextRenderer.DrawText(e.Graphics, list.GetItemText(list.Items[e.Index]), list.Font, r,
+            selected ? Color.FromArgb(0, 102, 214) : Color.FromArgb(29, 29, 31),
             TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
     }
+
     public static void Style(Control container) {
+        EnableDoubleBuffer(container);
         var children = new Control[container.Controls.Count];
-        container.Controls.CopyTo(children,0);
+        container.Controls.CopyTo(children, 0);
         foreach (Control c in children) {
             if (c is BridgeLogView) continue;
             var button = c as Button;
             if (button != null) {
                 bool outline = button.FlatAppearance.BorderSize > 0;
                 button.FlatAppearance.BorderSize = 0;
-                Round(c,11,outline);
+                Round(c, 10, outline);
                 c.Paint += delegate(object sender, PaintEventArgs e) {
                     if (c.Width < 5 || c.Height < 5) return;
-                    var r = new Rectangle(1,1,c.Width-2,c.Height-2);
-                    using (var b = new LinearGradientBrush(r,Color.FromArgb(28,255,255,255),Color.Transparent,90f))
-                    using (var path = Shape(r,10)) e.Graphics.FillPath(b,path);
+                    var g = e.Graphics;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    var r = new Rectangle(1, 1, c.Width - 2, Math.Max(4, c.Height / 2));
+                    using (var b = new LinearGradientBrush(r, Color.FromArgb(36, 255, 255, 255), Color.Transparent, 90f))
+                    using (var path = Shape(r, 9)) g.FillPath(b, path);
                 };
             } else if (c is Label || c is CheckBox || c is TableLayoutPanel) {
+                EnableDoubleBuffer(c);
                 c.BackColor = Color.Transparent;
             } else if (c is PictureBox) {
-                Round(c,16,true);
+                Round(c, 14, true);
             } else if (c is ListBox) {
+                EnableDoubleBuffer(c);
                 if (!(c is CheckedListBox)) {
                     var list = (ListBox)c;
                     list.HorizontalScrollbar = false;
                     list.DrawMode = DrawMode.OwnerDrawFixed;
-                    list.ItemHeight = 38;
+                    list.ItemHeight = 40;
                     list.DrawItem += DrawService;
                 }
-                Round(c,10,false);
+                Round(c, 12, false);
             } else if (c is ComboBox || c is TextBox) {
                 var box = c as TextBox;
                 if (box == null) ((ComboBox)c).FlatStyle = FlatStyle.Flat;
                 var frame = new Panel();
-                frame.SetBounds(c.Left,c.Top-4,c.Width,c.Height+8);
+                frame.SetBounds(c.Left, c.Top - 4, c.Width, c.Height + 8);
                 frame.BackColor = Color.White;
                 frame.TabIndex = c.TabIndex;
                 frame.Anchor = c.Anchor;
                 container.Controls.Add(frame);
                 if (box != null) box.BorderStyle = BorderStyle.None;
                 frame.Controls.Add(c);
-                int inset = box == null ? 5 : 8;
-                c.SetBounds(inset,(frame.Height-c.Height)/2,frame.Width-2*inset,c.Height);
+                int inset = box == null ? 6 : 9;
+                c.SetBounds(inset, (frame.Height - c.Height) / 2, frame.Width - 2 * inset, c.Height);
                 c.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
                 c.GotFocus += delegate { frame.Invalidate(); };
                 c.LostFocus += delegate { frame.Invalidate(); };
-                Round(frame,10,true);
+                Round(frame, 10, true);
             }
             if (c.HasChildren && !(c is ComboBox)) Style(c);
         }

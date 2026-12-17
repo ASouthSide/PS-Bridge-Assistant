@@ -26,6 +26,7 @@ function Show-BridgeHelp {
     $closeHelp=Add-Button '关闭' 350 306 112 $win
     $closeHelp.DialogResult='Cancel'
     $win.CancelButton=$closeHelp
+    [BridgeGlass]::Surface($win,$false)
     [BridgeGlass]::Style($win)
     try{[void]$win.ShowDialog($form)}finally{$win.Dispose()}
 }
@@ -61,6 +62,7 @@ function Show-BridgeGuide {
     $prev.Add_Click({$step.index--;& $render})
     $next.Add_Click({if($step.index -eq $steps.Count-1){$win.Close()}else{$step.index++;& $render}})
     & $render
+    [BridgeGlass]::Surface($win,$false)
     [BridgeGlass]::Style($win)
     try{[void]$win.ShowDialog($form)}finally{$win.Dispose()}
 }

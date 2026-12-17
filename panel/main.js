@@ -407,6 +407,74 @@ function restoreDraft() {
     document.addEventListener("visibilitychange", () => { if (document.hidden) commit(); });
 }
 const folds = new Map();
+const prefersReducedMotion = () => !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+function getFoldSummary(card) {
+    if (card.querySelector("#prompt")) {
+        const len = $("prompt")?.value.trim().length || 0;
+        return len ? len + " 字" : "未填写";
+    }
+    if (card.querySelector("#imageProvider")) {
+        const sel = $("imageProvider");
+        return sel?.selectedOptions?.[0]?.textContent?.trim() || "";
+    }
+    if (card.querySelector("#roleName")) {
+        return $("roleName")?.value.trim() || ($("halfComposite")?.checked ? "半合成" : "");
+    }
+    if (card.querySelector("#promptSkill")) {
+        const sel = $("promptSkill");
+        return sel?.selectedOptions?.[0]?.textContent?.trim() || "";
+    }
+    if (card.querySelector("#presetCards")) {
+        const active = card.querySelector(".preset-card[aria-pressed='true']");
+        return active ? active.textContent.trim() : "";
+    }
+    if (card.querySelector("#referenceList")) {
+        const n = $("referenceCount")?.textContent?.trim();
+        return n && n !== "0" ? n + " 张" : "";
+    }
+    if (card.querySelector("#connectionState")) {
+        return $("connectionState")?.dataset.state === "ready" ? "已连接" : "等待连接";
+    }
+    return "";
+}
+function refreshFoldBadges() {
+    for (const card of document.querySelectorAll("main .card")) {
+        const badge = card.querySelector(":scope > .fold-head > .fold-badge");
+        if (badge) badge.textContent = getFoldSummary(card);
+    }
+}
+function animateCardFold(card, closed) {
+    if (!card.animate || prefersReducedMotion()) {
+        card.classList.toggle("folded", closed);
+        return;
+    }
+    if (card._foldAnim) { card._foldAnim.cancel(); card._foldAnim = null; }
+    const fromHeight = card.offsetHeight;
+    card.classList.toggle("folded", closed);
+    const toHeight = card.offsetHeight;
+    if (Math.abs(fromHeight - toHeight) < 2) return;
+    card.classList.add("fold-animating");
+    const anim = card.animate(
+        [{ height: fromHeight + "px" }, { height: toHeight + "px" }],
+        { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+    );
+    card._foldAnim = anim;
+    const cleanup = () => {
+        if (card._foldAnim === anim) card._foldAnim = null;
+        card.classList.remove("fold-animating");
+    };
+    anim.onfinish = cleanup;
+    anim.oncancel = cleanup;
+    if (!closed) {
+        const children = Array.from(card.children).filter(el => !el.classList.contains("fold-head") && !el.hidden);
+        children.forEach(el => {
+            el.animate(
+                [{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }],
+                { duration: 210, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+            );
+        });
+    }
+}
 function installFolds() {
     for (const card of document.querySelectorAll("main .card")) {
         const first = card.firstElementChild;
@@ -423,13 +491,19 @@ function installFolds() {
         const head = isBar ? first : document.createElement("div");
         if (!isBar) { first.before(head); head.appendChild(first); }
         head.classList.add("bar", "fold-head");
+        const badge = document.createElement("span");
+        badge.className = "fold-badge";
+        badge.setAttribute("aria-hidden", "true");
+        head.appendChild(badge);
         const toggle = document.createElement("button");
         toggle.className = "fold-toggle";
         toggle.type = "button";
         toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
         head.appendChild(toggle);
         const setFold = (closed, persist = true) => {
-            card.classList.toggle("folded", closed);
+            if (persist && !card.closest("section")?.hidden) animateCardFold(card, closed);
+            else card.classList.toggle("folded", closed);
+            badge.textContent = getFoldSummary(card);
             toggle.setAttribute("aria-expanded", String(!closed));
             toggle.title = (closed ? "展开" : "收起") + title;
             toggle.setAttribute("aria-label", toggle.title);
@@ -438,7 +512,7 @@ function installFolds() {
         };
         head.addEventListener("click", event => {
             if (event.target.closest("button") && !toggle.contains(event.target)) return;
-            if (!toggle.contains(event.target) && event.target !== head && !caption.contains(event.target)) return;
+            if (!toggle.contains(event.target) && event.target !== head && !caption.contains(event.target) && !badge.contains(event.target)) return;
             event.preventDefault();
             setFold(!card.classList.contains("folded"));
         });
@@ -451,34 +525,61 @@ function revealField(id) {
     const card = field.closest(".card");
     if (card && folds.has(card)) folds.get(card)(false);
     if (card && card.tagName === "DETAILS") card.open = true;
-    field.scrollIntoView({ block:"nearest" });
+    field.scrollIntoView({ block:"nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
 }
 let finishDeck;
+let tabIndicatorReady = false;
+function syncTabIndicator(instant = false) {
+    const nav = document.querySelector(".tabs");
+    const indicator = nav?.querySelector(".tab-indicator");
+    const active = nav?.querySelector('[role="tab"][aria-selected="true"]');
+    if (!nav || !indicator || !active) return;
+    const x = active.offsetLeft - 3;
+    const w = active.offsetWidth;
+    if (w <= 0) return;
+    nav.classList.add("has-indicator");
+    if (instant || !tabIndicatorReady || prefersReducedMotion()) {
+        const prev = indicator.style.transition;
+        indicator.style.transition = "none";
+        indicator.style.width = w + "px";
+        indicator.style.transform = "translate3d(" + x + "px, 0, 0)";
+        indicator.style.opacity = "1";
+        indicator.offsetWidth;
+        indicator.style.transition = prev;
+        tabIndicatorReady = true;
+        return;
+    }
+    indicator.style.width = w + "px";
+    indicator.style.transform = "translate3d(" + x + "px, 0, 0)";
+    indicator.style.opacity = "1";
+}
 function changePage(previous, next) {
     if (finishDeck) finishDeck();
     if (!previous || previous === next) return;
     const main = $("panelContent");
     const offset = main.scrollTop;
     main.scrollTop = 0;
-    if (!next.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!next.animate || prefersReducedMotion()) return;
     const direction = tabs.findIndex(t => t.getAttribute("aria-controls") === next.id) >
         tabs.findIndex(t => t.getAttribute("aria-controls") === previous.id) ? 1 : -1;
     previous.classList.add("deck-back");
-    previous.style.top = "calc(var(--pad) - " + offset + "px)";
+    previous.style.top = "calc(10px - " + offset + "px)";
     previous.setAttribute("aria-hidden", "true");
     previous.inert = true;
     next.classList.add("deck-front");
-    const timing = { duration:290, easing:"cubic-bezier(.2,.7,.25,1)", fill:"both" };
     const back = previous.animate([
-        { transform:"none", opacity:1 },
-        { transform:"translateY(10px) scale(.94)", opacity:.72, offset:.52 },
-        { transform:"translateY(16px) scale(.89)", opacity:0 }
-    ], timing);
+        { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
+        { transform: "translate3d(" + (-direction * 18) + "px, 0, 0) scale(0.985)", opacity: 0 }
+    ], { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" });
     const front = next.animate([
-        { transform:"translate(" + direction*74 + "%, 20px) rotate(" + direction*3 + "deg) scale(.94)", opacity:.3 },
-        { transform:"translate(" + direction*10 + "%, 4px) scale(.985)", opacity:1, offset:.58 },
-        { transform:"none", opacity:1 }
-    ], timing);
+        { transform: "translate3d(" + (direction * 24) + "px, 4px, 0) scale(0.988)", opacity: 0.05 },
+        { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 }
+    ], { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" });
+    const cards = Array.from(next.querySelectorAll(".card")).filter(c => !c.hidden).slice(0, 6);
+    const cardAnims = cards.map((card, i) => card.animate([
+        { transform: "translate3d(0, " + (6 + i * 2) + "px, 0)", opacity: 0.65 },
+        { transform: "translate3d(0, 0, 0)", opacity: 1 }
+    ], { duration: 280, delay: i * 24, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" }));
     const finish = () => {
         if (finishDeck !== finish) return;
         finishDeck = null;
@@ -489,6 +590,7 @@ function changePage(previous, next) {
         previous.classList.remove("deck-back");
         next.classList.remove("deck-front");
         front.cancel(); back.cancel();
+        cardAnims.forEach(a => a.cancel());
     };
     finishDeck = finish;
     front.onfinish = finish;
@@ -496,6 +598,11 @@ function changePage(previous, next) {
 function selectTab(id, focus = false) {
     const current = document.querySelector('[role="tab"][aria-selected="true"]');
     const previous = current && $(current.getAttribute("aria-controls"));
+    if (previous && previous.id === id) {
+        $("panelContent").scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+        if (focus) current.focus();
+        return;
+    }
     changePage(previous, $(id));
     preferences.setItem("ps-gpt-tab", id);
     if (id === "connection") requestAnimationFrame(() => refreshExchange());
@@ -507,6 +614,7 @@ function selectTab(id, focus = false) {
         $(panelId).hidden = !selected && !$(panelId).classList.contains("deck-back");
         if (selected && focus) tab.focus();
     }
+    requestAnimationFrame(() => { syncTabIndicator(); refreshFoldBadges(); });
 }
 const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
 tabs.forEach(tab => {
@@ -2874,8 +2982,27 @@ for (const option of $("orderGroup").options) {
     const order = Array.from(new Set([...(Array.isArray(saved)?saved:[]),...ids])).filter(id=>ids.includes(id));
     function apply(save) {
         const sorted = order.map(id=>nodes[ids.indexOf(id)]);
+        const shouldFlip = save && !prefersReducedMotion() && sorted.some(n => n.animate);
+        const before = shouldFlip ? new Map(sorted.map(n => [n, n.getBoundingClientRect()])) : null;
         slots.forEach((slot,i)=>slot.after(sorted[i]));
-        if (key === "tabs") tabs.splice(0,tabs.length,...sorted);
+        if (key === "tabs") {
+            tabs.splice(0,tabs.length,...sorted);
+            requestAnimationFrame(() => syncTabIndicator(true));
+        }
+        if (before) {
+            for (const node of sorted) {
+                const prev = before.get(node);
+                const next = node.getBoundingClientRect();
+                const dx = prev.left - next.left;
+                const dy = prev.top - next.top;
+                if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+                    node.animate(
+                        [{ transform: "translate3d(" + dx + "px, " + dy + "px, 0)" }, { transform: "none" }],
+                        { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+                    );
+                }
+            }
+        }
         if (save) preferences.setItem(storage,JSON.stringify(order));
     }
     groups.set(key,{ids,labels,order,apply,nodes});
@@ -3167,6 +3294,62 @@ reportPanelStatus();
 installDialogBackdropDismiss();
 try { hideHostResizeGripper(); } catch(error) { console.warn(error.message); }
 setInterval(reportPanelStatus, 3000);
+
+function installAppleUX() {
+    // 1. Sync sliding tab indicator on init and resize.
+    requestAnimationFrame(() => syncTabIndicator(true));
+    window.addEventListener("resize", () => syncTabIndicator(true));
+    // 2. Sync Photoshop source chip states for older CEP builds without :has().
+    const syncSourceChips = () => {
+        for (const label of document.querySelectorAll("#sourceChecks label, #sourceRedrawLabel")) {
+            const box = label.querySelector('input[type="checkbox"]');
+            if (box) label.dataset.checked = box.checked ? "true" : "false";
+        }
+    };
+    syncSourceChips();
+    document.querySelectorAll("#sourceChecks input, #sourceRedraw").forEach(input => {
+        input.addEventListener("change", syncSourceChips);
+    });
+    // 3. Live prompt character counter & Ctrl/Cmd+Enter quick run shortcut.
+    const promptLabel = document.querySelector('label[for="prompt"]');
+    const promptEl = $("prompt");
+    if (promptLabel && promptEl) {
+        const counter = document.createElement("span");
+        counter.className = "prompt-meta";
+        promptLabel.appendChild(counter);
+        const updateCounter = () => {
+            const len = promptEl.value.trim().length;
+            counter.textContent = len ? len + " 字" : "";
+            refreshFoldBadges();
+        };
+        promptEl.addEventListener("input", updateCounter);
+        $("clearPrompt")?.addEventListener("click", () => requestAnimationFrame(updateCounter));
+        promptEl.addEventListener("keydown", e => {
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !$("run").disabled && !document.querySelector("dialog[open]")) {
+                e.preventDefault();
+                $("run").click();
+            }
+        });
+        updateCounter();
+    }
+    // 4. Visual drop feedback on local references card.
+    const refCard = $("referenceList")?.closest(".card");
+    if (refCard) {
+        let depth = 0;
+        refCard.addEventListener("dragenter", e => {
+            if (e.dataTransfer?.types?.includes("Files")) { depth++; refCard.classList.add("drag-over"); }
+        });
+        refCard.addEventListener("dragleave", () => {
+            depth = Math.max(0, depth - 1);
+            if (!depth) refCard.classList.remove("drag-over");
+        });
+        refCard.addEventListener("drop", () => { depth = 0; refCard.classList.remove("drag-over"); });
+    }
+    // 5. Keep folded card summary badges fresh.
+    document.addEventListener("change", () => requestAnimationFrame(() => { syncSourceChips(); refreshFoldBadges(); }));
+    refreshFoldBadges();
+}
+installAppleUX();
 
 
 

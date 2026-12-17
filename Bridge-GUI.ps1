@@ -59,19 +59,19 @@ $panelEvents = New-Object 'System.Collections.Generic.Queue[string]'
 
 function Get-Color([string]$hex) { [Drawing.ColorTranslator]::FromHtml($hex) }
 $theme = @{
-    Canvas = Get-Color '#F8FAFC'
-    Navigation = Get-Color '#EDF5FF'
-    Selected = Get-Color '#D4E9FF'
+    Canvas = Get-Color '#F5F6FA'
+    Navigation = Get-Color '#ECEFF5'
+    Selected = Get-Color '#DCEBFF'
     Surface = Get-Color '#FFFFFF'
-    Inset = Get-Color '#FFFFFF'
-    Border = Get-Color '#DCE2E9'
-    Text = Get-Color '#1C2025'
-    Muted = Get-Color '#546274'
-    Accent = Get-Color '#0867B8'
+    Inset = Get-Color '#F4F6FA'
+    Border = Get-Color '#D6DDE8'
+    Text = Get-Color '#1D1D1F'
+    Muted = Get-Color '#6E6E73'
+    Accent = Get-Color '#007AFF'
     Primary = Get-Color '#FFFFFF'
-    Hover = Get-Color '#E7F0F9'
-    Warning = Get-Color '#985B00'
-    Error = Get-Color '#BF272C'
+    Hover = Get-Color '#E3E9F3'
+    Warning = Get-Color '#B26A00'
+    Error = Get-Color '#D70015'
 }
 $form = New-Object Windows.Forms.Form
 $form.Text = 'PS 桥接助手'
@@ -120,26 +120,19 @@ function Add-Button($value, $x, $y, $width, $parent = $workspace, [switch]$Prima
         $button.BackColor = $theme.Accent
         $button.ForeColor = $theme.Primary
         $button.FlatAppearance.BorderSize = 0
-        $button.FlatAppearance.MouseOverBackColor = Get-Color '#075DA6'
-        $button.FlatAppearance.MouseDownBackColor = Get-Color '#064D8B'
+        $button.FlatAppearance.MouseOverBackColor = Get-Color '#0066D6'
+        $button.FlatAppearance.MouseDownBackColor = Get-Color '#0055B8'
     }
     $parent.Controls.Add($button)
     $button
 }
 
-function Set-NavigationItem($button, $glyph, [switch]$Selected) {
-    $button.Height = 42
-    $button.TextAlign = 'MiddleLeft'
-    $button.Padding = [Windows.Forms.Padding]::new(12,0,0,0)
-    $button.FlatAppearance.BorderSize = 0
-    $button.BackColor = if ($Selected) { $theme.Selected } else { $theme.Navigation }
-    $button.FlatAppearance.MouseOverBackColor = $theme.Selected
-    $button.ImageAlign = 'MiddleLeft'
-    $button.TextImageRelation = 'ImageBeforeText'
-    $icon = [Drawing.Bitmap]::new(32,22)
+$script:navIcons = @{}
+function New-NavGlyphBitmap($glyph, $color) {
+    $icon = [Drawing.Bitmap]::new(32, 22)
     $graphics = [Drawing.Graphics]::FromImage($icon)
     $font = [Drawing.Font]::new('Segoe MDL2 Assets', 12)
-    $brush = [Drawing.SolidBrush]::new($theme.Text)
+    $brush = [Drawing.SolidBrush]::new($color)
     try {
         $graphics.TextRenderingHint = 'AntiAliasGridFit'
         $graphics.DrawString([string][char]$glyph, $font, $brush, 0, 1)
@@ -148,7 +141,22 @@ function Set-NavigationItem($button, $glyph, [switch]$Selected) {
         $font.Dispose()
         $brush.Dispose()
     }
-    $button.Image = $icon
+    $icon
+}
+
+function Set-NavigationItem($button, $glyph, [switch]$Selected) {
+    $button.Height = 42
+    $button.TextAlign = 'MiddleLeft'
+    $button.Padding = [Windows.Forms.Padding]::new(12,0,0,0)
+    $button.FlatAppearance.BorderSize = 0
+    $button.BackColor = if ($Selected) { $theme.Selected } else { $theme.Navigation }
+    $button.FlatAppearance.MouseOverBackColor = $theme.Hover
+    $button.ImageAlign = 'MiddleLeft'
+    $button.TextImageRelation = 'ImageBeforeText'
+    $normalIcon = New-NavGlyphBitmap $glyph (Get-Color '#555B66')
+    $activeIcon = New-NavGlyphBitmap $glyph $theme.Accent
+    $script:navIcons[$button] = @{ Normal = $normalIcon; Active = $activeIcon }
+    $button.Image = if ($Selected) { $activeIcon } else { $normalIcon }
 }
 
 $logo=New-Object Windows.Forms.PictureBox
@@ -175,6 +183,10 @@ function Set-ActivePage($item,[bool]$active) {
     $item.ForeColor = if ($active) { $theme.Accent } else { $theme.Text }
     $item.Font = if ($active) { $navBold } else { $form.Font }
     $item.FlatAppearance.MouseOverBackColor = if ($active) { $theme.Selected } else { $theme.Hover }
+    if ($script:navIcons.ContainsKey($item)) {
+        $pair = $script:navIcons[$item]
+        $item.Image = if ($active) { $pair.Active } else { $pair.Normal }
+    }
 }
 Set-ActivePage $overview $true
 $resultsButton = Add-Button '成图预览' 8 122 171 $navigation
@@ -278,9 +290,9 @@ $usageRows = @(foreach ($top in 42, 108) {
     $usageLine.Font = $smallFont
     $usageLine.Visible = $false
     $track = New-Object Windows.Forms.Panel
-    $track.SetBounds(16, $top + 46, $width, 6)
+    $track.SetBounds(16, $top + 45, $width, 8)
     $track.Anchor = 'Top, Left, Right'
-    $track.BackColor = $theme.Border
+    $track.BackColor = Get-Color '#E3E8F0'
     $track.Visible = $false
     $fill = New-Object Windows.Forms.Panel
     $fill.Dock = 'Left'
@@ -314,7 +326,7 @@ $workspace.Controls.Add($followLog)
 $logFrame = New-Object Windows.Forms.Panel
 $logFrame.SetBounds(24, 366, 878, 288)
 $logFrame.Anchor = 'Top, Bottom, Left, Right'
-$logFrame.BackColor = $theme.Inset
+$logFrame.BackColor = $theme.Surface
 $logFrame.Padding = [Windows.Forms.Padding]::new(14,12,10,12)
 $workspace.Controls.Add($logFrame)
 $logView = New-Object BridgeLogView
@@ -322,8 +334,8 @@ $logView.AccessibleName = '运行日志'
 $logFrame.Controls.Add($logView)
 [BridgeGlass]::Round($logFrame,16,$true)
 foreach ($row in $usageRows) {
-    [BridgeGlass]::Round($row.Track,3,$false)
-    [BridgeGlass]::Round($row.Fill,3,$false)
+    [BridgeGlass]::Round($row.Track,4,$false)
+    [BridgeGlass]::Round($row.Fill,4,$false)
 }
 
 function Show-UsageError {
@@ -600,19 +612,19 @@ function Update-BridgeStatus {
 
     $stateTitle = '已停止'
     $stateDetail = '点击「启动助手」后，回到 Photoshop 的桥接面板使用。'
-    $color = '#566476'
+    $color = '#6E6E73'
     if ($locked -and $fresh -and $state.provider -eq 'codex') {
         $stateTitle = '运行中'
         $stateDetail = "$($state.message)  最近响应 $($updated.ToLocalTime().ToString('HH:mm:ss'))"
-        $color = if ($state.available) { '#147452' } else { '#9A5900' }
+        $color = if ($state.available) { '#248A3D' } else { '#B26A00' }
     } elseif ($locked -or $script:launchProcess) {
         $stateTitle = '等待助手响应'
         $stateDetail = '正在等待交接目录中的 Codex 后台更新状态。'
-        $color = '#9A5900'
+        $color = '#B26A00'
     } elseif ($script:launchError) {
         $stateTitle = '启动失败'
         $stateDetail = $script:launchError
-        $color = '#B72F35'
+        $color = '#D70015'
     }
     $status.Text = $stateTitle
     $status.ForeColor = [Drawing.ColorTranslator]::FromHtml($color)
@@ -647,6 +659,8 @@ $directoryLabel.Add_Click({ $openButton.PerformClick() })
 . (Join-Path $PSScriptRoot 'Home-Settings.ps1')
 . (Join-Path $PSScriptRoot 'Support.ps1')
 . (Join-Path $PSScriptRoot 'Desktop-Order.ps1')
+[BridgeGlass]::EnableDoubleBuffer($form)
+[BridgeGlass]::EnableDoubleBuffer($navigation)
 [BridgeGlass]::Surface($workspace,$false)
 [BridgeGlass]::Surface($gallery,$false)
 [BridgeGlass]::Round($workspace,18,$false)
@@ -815,7 +829,10 @@ try {
     $copyMenu.Dispose()
     if ($picture.Image) { $picture.Image.Dispose() }
     if ($latestPicture.Image) { $latestPicture.Image.Dispose() }
-    foreach ($navItem in $navItems) { if ($navItem.Image) { $navItem.Image.Dispose() } }
+    foreach ($pair in $script:navIcons.Values) {
+        if ($pair.Normal) { $pair.Normal.Dispose() }
+        if ($pair.Active) { $pair.Active.Dispose() }
+    }
     $brandIcon.Dispose()
     $navBold.Dispose()
     $tooltip.Dispose()

@@ -50,6 +50,8 @@ $jobBoard.Add_Click({
     $tick=New-Object Windows.Forms.Timer
     $tick.Interval=4000
     $tick.Add_Tick($refresh)
+    [BridgeGlass]::Surface($win,$false)
+    [BridgeGlass]::Style($win)
     try{& $refresh; $tick.Start();[void]$win.ShowDialog($form)}finally{$tick.Stop();$tick.Dispose();$win.Dispose()}
 })
 $upDir = Add-Button '上一级' 550 18 90 $exchangePage
