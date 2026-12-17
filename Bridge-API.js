@@ -72,10 +72,25 @@ function openaiCapabilities(config) {
     return { model, models };
 }
 
+let vaultCache;
 async function settings() {
-    try { return JSON.parse((await fs.readFile(settingsPath, "utf8")).replace(/^\uFEFF/, "")); }
+    try {
+        const raw = await fs.readFile(settingsPath,"utf8");
+        const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+        if (process.platform !== "win32") return parsed;
+        if (parsed.dpapiV1 && vaultCache?.sealed === parsed.dpapiV1) return vaultCache.config;
+        const execFile = require("node:util").promisify(require("node:child_process").execFile);
+        const executable = path.join(process.env.SystemRoot,"System32","WindowsPowerShell","v1.0","powershell.exe");
+        const {stdout} = await execFile(executable,["-NoProfile","-NonInteractive","-WindowStyle","Hidden",
+            "-ExecutionPolicy","RemoteSigned","-File",path.join(__dirname,"Vault.ps1"),"-ReadForWorker"],
+            {windowsHide:true,timeout:15000,maxBuffer:4*1024*1024});
+        const config = JSON.parse(stdout);
+        if (parsed.dpapiV1 && await fs.readFile(settingsPath,"utf8")===raw)
+            vaultCache={sealed:parsed.dpapiV1,config};
+        return config;
+    }
     catch (error) {
-        if (error.code === "ENOENT") return {};
+        if (error.code === "ENOENT" && error.path===settingsPath) return {};
         throw Error("API 设置无法读取，请检查桌面助手的 API 设置文件是否为有效 JSON。");
     }
 }
@@ -379,11 +394,16 @@ async function generateGrsBanana(task, files, model, prompt, config, signal) {
     return Buffer.from(await response.arrayBuffer());
 }
 
-async function generateRunningHub(task, files, prompt, config, signal) {
+async function generateRunningHub(task, files, prompt, config, signal, progress) {
     const model = task.runningHubModel || config.runninghub?.imageModel || defaultRunningHubModel;
     if (!Object.hasOwn(runningHubModels,model)) throw Error("请选择插件支持的 RunningHub 出图模型。");
     validateImageTier(task,"runninghub",model,config);
     if (files.length > 14) throw Error("RunningHub Nano Banana 2 最多支持 14 张参考图。");
+    let reply;
+    if (progress?.resumeId) {
+        reply={taskId:progress.resumeId,status:"QUEUED"};
+    } else {
+    await progress?.update("uploading");
     const body = {prompt,resolution:(task.resolution || "1K").toLowerCase()};
     const ratio = String(task.size || "").replace("×",":").replace("x",":");
     const [width,height] = ratio.split(":").map(Number);
@@ -407,13 +427,15 @@ async function generateRunningHub(task, files, prompt, config, signal) {
         }
     }
     const mode = files.length ? "image-to-image" : "text-to-image";
-    let reply = await request("runninghub",`/openapi/v2/${model}/${mode}`,body,signal,config);
+    reply = await request("runninghub",`/openapi/v2/${model}/${mode}`,body,signal,config);
+    }
     const taskId = reply.taskId;
     if (typeof taskId !== "string" || !/^\d{1,32}$/.test(taskId)) {
         const code = String(reply.errorCode || reply.code || "");
         throw Error("RunningHub 未接受任务，请检查企业级共享密钥、余额和模型权限。" +
             (/^[A-Z0-9_]{1,48}$/.test(code) ? " 错误码 " + code + "。" : ""));
     }
+    await progress?.update("accepted",taskId);
     while (["QUEUED","RUNNING","PENDING","CREATE"].includes(reply.status)) {
         await delay(2250,undefined,{signal});
         reply = await request("runninghub","/openapi/v2/query",{taskId},signal,config);
@@ -423,7 +445,11 @@ async function generateRunningHub(task, files, prompt, config, signal) {
         throw Error("RunningHub 出图失败（任务 " + taskId + "）。" +
             (/^[A-Z0-9_]{1,48}$/.test(code) ? "错误码 " + code + "。" : "请在 RunningHub 任务与账单中查看详情。"));
     }
-    await meter.record("runninghub",reply.usage,identity("runninghub",config));
+    await progress?.update("downloading",taskId);
+    if (!progress?.counted) {
+        await meter.record("runninghub",reply.usage,identity("runninghub",config));
+        await progress?.update("downloading",taskId,true);
+    }
     const result = reply.results?.find(item => /^(image|png|jpe?g)$/i.test(item.outputType || "") ||
         /\.(png|jpe?g)(?:[?#]|$)/i.test(item.url || ""));
     let url;
@@ -440,21 +466,21 @@ async function generateRunningHub(task, files, prompt, config, signal) {
     return output;
 }
 
-async function generate(task, files, signal) {
+async function generate(task, files, signal, progress) {
     const config = await settings();
     const provider = task.provider || "openai";
     if (!isProvider(provider,config)) throw Error("该出图服务不可用。");
     const prompt = [task.prompt, task.size && "Target ratio: " + task.size,
         task.quality && "Quality preference: " + task.quality,
         task.background && "Background: " + task.background].filter(Boolean).join("\n");
-    if (provider === "runninghub") return generateRunningHub(task,files,prompt,config,signal);
+    if (provider === "runninghub") return generateRunningHub(task,files,prompt,config,signal,progress);
     if (provider === "jimeng" || provider === "jimengWeb") {
         validateImageTier(task,provider,"",config);
         let output;
         if (provider === "jimeng") {
             configureProxy(config);
             const entry = config.jimeng || {};
-            output = await require("./Jimeng-API").generate({accessKey:entry.apiKey,secretKey:entry.secretKey},task,files,prompt,signal);
+            output = await require("./Jimeng-API").generate({accessKey:entry.apiKey,secretKey:entry.secretKey},task,files,prompt,signal,progress);
         } else output = await require("./Jimeng-Web").generate(prompt,files,signal);
         await meter.record(provider,undefined,identity(provider,config));
         return output;
@@ -636,7 +662,7 @@ async function listModels(provider, config, signal) {
     return [...new Set(payload.data.map(item => item?.id).filter(id => typeof id === "string" && id.trim()))].sort();
 }
 
-module.exports = { serviceList, optimize, generate, listModels, imageCapabilities, prepareGeminiUpscale, upscaleGemini };
+module.exports = { probe: async provider => listModels(provider,await settings(),AbortSignal.timeout(25000)), serviceList, optimize, generate, listModels, imageCapabilities, prepareGeminiUpscale, upscaleGemini };
 if (require.main === module && process.argv[2] === "--models") {
     (async () => {
         let input = "";

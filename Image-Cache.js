@@ -2,7 +2,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
-const taskName = /^psgpt-\d{13}-[a-f0-9]+$/;
+const taskName = /^(?:ps bridge|psgpt)-\d{13}-[a-f0-9]+$/;
 const leaseName = /^preview-[a-f0-9]+\.lease$/;
 const imageName = /^(?:reference|selection|result|placement-original|placement-color-preview|repair-mask|repair-result|app-result|attachment-[1-9]\d*|element-[1-9]\d*)\.(?:png|jpe?g|bmp)$/i;
 const controlNames = ["task.json","status.json","placed.json","pending-placement","evict-image-cache"];
@@ -36,47 +36,75 @@ async function hasPreview(job, now) {
     return false;
 }
 
-async function removeRecord(record,known,now) {
-    const job = record.job;
-    const lockName = job && path.join(job,"cache-deleting");
-    let lock;
-    if (lockName) {
-        const active = await stat(lockName);
-        if (active && (!active.isFile() || now-active.mtimeMs<leaseDuration)) return false;
-        if (active) await unlink(lockName);
-        try { lock = await fs.open(lockName,"wx"); }
-        catch(error) { if (error.code==="EEXIST" || error.code==="ENOENT") return false; throw error; }
-    }
-    let removed = false;
+// Keep a complete, reversible record on the same volume. Never follow reparse points.
+async function transfer(root,id,restore,keepArchive=false) {
+    const bin=path.join(root,".ps-bridge-trash");
+    await fs.mkdir(bin,{recursive:true});
+    if(!(await stat(bin))?.isDirectory())throw Error("回收站路径异常");
+    const home=path.join(bin,id), job=path.join(root,id);
+    const results=path.join(root,"results");
+    await fs.mkdir(results,{recursive:true});
+    if(!(await stat(results))?.isDirectory())throw Error("归档路径异常");
+    if(!restore)await fs.mkdir(home);
+    if(!(await stat(home))?.isDirectory())throw Error("回收项目异常");
+    const moved=[];
     try {
-        if (await hasPreview(job,now)) return false;
-        if (record.archive) {
-            await unlink(record.archive.image);
-            await unlink(record.archive.recipe);
+        const files=keepArchive?[]:[".png",".json"].map(ext=>[path.join(results,id+ext),path.join(home,"result"+ext)]);
+        files.push([job,path.join(home,"job")]);
+        for (const pair of files) {
+            const [from,to]=restore?pair.reverse():pair;
+            const info=await stat(from);
+            if(!info)continue;
+            if(info.isSymbolicLink() || await stat(to))throw Error("目标冲突，无法移动");
+            await fs.rename(from,to);
+            moved.push([from,to]);
         }
-        if (job) {
-            const entries = await fs.readdir(job,{withFileTypes:true});
-            for (const entry of entries) {
-                if (entry.isFile() && !controlNames.includes(entry.name) &&
-                    (known.has(entry.name) || imageName.test(entry.name) || leaseName.test(entry.name))) {
-                    await unlink(path.join(job,entry.name));
-                }
+        if(restore){
+            await unlink(path.join(job,"evict-image-cache"));
+            await unlink(path.join(job,"cache-deleting"));
+            if((await stat(job))?.isDirectory())await fs.writeFile(path.join(job,"keep-cache"),"1");
+            await unlink(path.join(home,"restore"));
+        } else {
+            const saved=path.join(home,"job");
+            if((await stat(saved))?.isDirectory()){
+                await unlink(path.join(saved,"evict-image-cache"));
+                await unlink(path.join(saved,"cache-deleting"));
             }
-            for (const file of controlNames) if ((await stat(path.join(job,file)))?.isFile()) await unlink(path.join(job,file));
         }
-        removed = true;
-    } finally {
-        if (lock) {
-            await lock.close();
-            await unlink(lockName);
-            if (removed) await fs.rmdir(job).catch(error=>{if(!["ENOENT","ENOTEMPTY","EEXIST"].includes(error.code))throw error;});
-        }
+    } catch(error) {
+        for(const [from,to] of moved.reverse())await fs.rename(to,from);
+        if(!restore)await fs.rmdir(home).catch(()=>{});
+        throw error;
     }
-    return removed;
+    if(restore)await fs.rmdir(home).catch(()=>{});
+}
+
+async function removeRecord(root,record,now) {
+    const job=record.job;
+    const marker=job && path.join(job,"cache-deleting");
+    if(marker){
+        const active=await stat(marker);
+        if(active && (!active.isFile() || now-active.mtimeMs<leaseDuration))return false;
+        if(active)await unlink(marker);
+        await fs.writeFile(marker,"1",{flag:"wx"});
+    }
+    try{
+        if(await hasPreview(job,now) || (job && await stat(path.join(job,"keep-cache"))))return false;
+        await transfer(root,record.id,false,record.keepArchive);
+        return true;
+    }finally{if(marker)await unlink(marker);}
 }
 
 async function maintain(root,known,log) {
     const now = Date.now();
+    const bin=path.join(root,".ps-bridge-trash");
+    if((await stat(bin))?.isDirectory()){
+        for(const item of await fs.readdir(bin,{withFileTypes:true})){
+            if(!item.isDirectory() || !taskName.test(item.name))continue;
+            if((await stat(path.join(bin,item.name,"restore")))?.isFile())
+                await transfer(root,item.name,true).catch(()=>log("WARN","恢复冲突，请检查同名文件。"));
+        }
+    }
     const settings = await read(path.join(root,"image-cache-settings.json"));
     const mb = Number.isSafeInteger(settings?.limitMb) && settings.limitMb >= 0 && settings.limitMb <= 1000000 ? settings.limitMb : 0;
     const records = new Map();
@@ -105,7 +133,9 @@ async function maintain(root,known,log) {
         record.job = job;
         record.pending = !Number.isFinite((await read(path.join(job,"placed.json")))?.placedAt);
         record.explicit = (await stat(path.join(job,"evict-image-cache")))?.isFile();
-        record.protected = await hasPreview(job,now) || (record.pending && !record.explicit);
+        record.locked=!!(await stat(path.join(job,"keep-cache")));
+        record.keepArchive=record.explicit && (await fs.readFile(path.join(job,"evict-image-cache"),"utf8"))==="keep-archive";
+        record.protected = record.locked || await hasPreview(job,now) || (record.pending && !record.explicit);
         for (const file of await fs.readdir(job,{withFileTypes:true})) {
             if (file.isFile() && imageName.test(file.name)) record.bytes += (await stat(path.join(job,file.name)))?.size || 0;
         }
@@ -113,10 +143,18 @@ async function maintain(root,known,log) {
     }
     let bytes = [...records.values()].reduce((total,item)=>total+item.bytes,0);
     let removed = 0;
-    for (const record of [...records.values()].sort((a,b)=>a.id.localeCompare(b.id))) {
+    const inventory=[...records.values()].map(({id,bytes,protected:held,locked})=>({id,bytes,held,locked}));
+    const candidates=[];
+    let projected=bytes;
+    for (const record of [...records.values()].sort((a,b)=>Number(a.id.split("-")[1]) - Number(b.id.split("-")[1]))) {
+        if(!record.protected && mb && projected>mb*1048576){
+            candidates.push(record.id);
+            projected-=record.bytes;
+        }
+        if (settings?.review && !record.explicit)continue;
         if (record.protected || (!record.explicit && (!mb || bytes<=mb*1048576))) continue;
         try {
-            if (!await removeRecord(record,known,now)) continue;
+            if (!await removeRecord(root,record,now)) continue;
             bytes-=record.bytes;
             records.delete(record.id);
             removed++;
@@ -125,7 +163,7 @@ async function maintain(root,known,log) {
         }
     }
     if (removed) log("INFO","已清理 "+removed+" 项成图缓存。");
-    return {bytes,protectedBytes:[...records.values()].reduce((sum,item)=>sum+(item.protected?item.bytes:0),0)};
+    return {bytes,inventory,candidates,protectedBytes:[...records.values()].reduce((sum,item)=>sum+(item.protected?item.bytes:0),0)};
 }
 
 module.exports = {maintain};

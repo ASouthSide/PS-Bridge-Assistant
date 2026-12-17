@@ -15,6 +15,9 @@ photoshop-panel.json
 task.json
 status.json
 psgpt-*/
+ps bridge-*/
+.ps-bridge-trash/
+image-cache-*.json
 results/
 JimengBrowser/
 node_modules/

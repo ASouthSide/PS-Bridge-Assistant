@@ -26,7 +26,7 @@ async function call(action, input, auth, signal) {
     }
     return reply.data;
 }
-async function generate(auth,task,files,prompt,signal) {
+async function generate(auth,task,files,prompt,signal,progress) {
     if(!auth?.accessKey?.trim() || !auth.secretKey?.trim()) throw Error("请在即梦官方 API 设置填写 Access Key 和 Secret Key。");
     if(files.length) throw Error("即梦官方 4.0 需要 HTTPS 参考图网址。本地图层或文件请选择即梦网页端或兼容 API。");
     const urls=task.jimengUrls || [];
@@ -47,13 +47,15 @@ async function generate(auth,task,files,prompt,signal) {
         }
     }
     if(urls.length) input.image_urls=urls;
-    const {task_id}=await call("CVSync2AsyncSubmitTask",input,auth,signal);
+    const task_id=progress?.resumeId || (await call("CVSync2AsyncSubmitTask",input,auth,signal)).task_id;
     if(!task_id) throw Error("即梦没有返回任务编号，未自动重试。");
+    await progress?.update("accepted",String(task_id));
     for (;;) {
         await delay(2500,undefined,{signal});
         const data=await call("CVSync2AsyncGetResult",{task_id,req_json:JSON.stringify({return_url:false})},auth,signal);
         if(["in_queue","generating"].includes(data.status)) continue;
         if(data.status!=="done") throw Error("即梦任务失效或未完成，未自动重试。");
+        await progress?.update("downloading",String(task_id));
         if(data.binary_data_base64?.[0]) return Buffer.from(data.binary_data_base64[0],"base64");
         const url=new URL(data.image_urls?.[0] || "about:blank");
         if(url.protocol!=="https:" || url.username || url.password) throw Error("即梦未返回有效成图。");

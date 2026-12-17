@@ -424,6 +424,10 @@ function Update-PanelStatus {
     }
 }
 
+function Format-BridgeTaskName([string]$value) {
+    return $value -creplace '\bpsgpt-(?=\d{13}-[a-f0-9]+\b)', 'ps bridge-'
+}
+
 function Update-BridgeLog {
     if (!$followLog.Checked -and $logView.Text) { return }
     $files = @($eventLog, $previousEventLog)
@@ -454,6 +458,7 @@ function Update-BridgeLog {
         if ($errors.Count) { $lines += @('── 启动错误 ──') + $errors }
     }
     $text = if ($lines.Count) { $lines -join "`r`n" } else { '暂无日志。启动助手后，运行信息会出现在这里。' }
+    $text = Format-BridgeTaskName $text
     $script:logRevision = $revision
     if ($logView.Text -ne $text) {
         $logView.SetLog($text)

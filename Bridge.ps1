@@ -387,8 +387,8 @@ try{
  Write-Host "桥接助手已启动：$root"
  while($true){
   $null=Heartbeat
-  foreach($entry in Get-ChildItem -LiteralPath $root -Directory -Filter 'psgpt-*'){
-   if($entry.Name -notmatch '^psgpt-[0-9]{13}-[a-f0-9]+$' -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)){continue}
+  foreach($entry in Get-ChildItem -LiteralPath $root -Directory -Filter 'ps*'){
+   if($entry.Name -notmatch '^(?:ps bridge|psgpt)-[0-9]{13}-[a-f0-9]+$' -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)){continue}
    if([DateTime]::UtcNow -gt $entry.CreationTimeUtc.AddHours(24) -or (Test-Path -LiteralPath (Join-Path $entry.FullName 'cleanup'))){
     $known='ready','task.json','status.json','status.json.tmp','reference.raw','reference.json','mask.raw','mask.json','cancel','result.png','reference.png','selection.png','cleanup'
     foreach($file in Get-ChildItem -LiteralPath $entry.FullName -File){

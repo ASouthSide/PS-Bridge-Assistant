@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $target=Join-Path $env:APPDATA 'Adobe\CEP\extensions\local.ps.gpt.bridge.cep'
 $record=Join-Path $target 'psgpt-install-state.json'
 $keys=@('HKCU:\Software\Adobe\CSXS.11','HKCU:\Software\Adobe\CSXS.12')
-$assets=@('index.html','main.js','photoshop.jsx','content-align.jsx','elements.js','Hide-ResizeGripper.ps1','panel-small.png','panel-icon.png')
+$assets=@('index.html','main.js','photoshop.jsx','content-align.jsx','elements.js','studio.js','pixels.js','Hide-ResizeGripper.ps1','panel-small.png','panel-icon.png')
 function Read-OriginalMode($key) {
     $old=Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
     $info=@{hadValue=$false;value=$null;kind=$null}

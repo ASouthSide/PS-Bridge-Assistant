@@ -86,6 +86,14 @@ async function checkRunningHub() {
     const task={provider:"runninghub",prompt:"fixture",resolution:"2K",size:"1536x1024"};
     assert.deepEqual(await api.generate(task,["reference.png"],signal),png(2048,2048));
     await api.generate(task,[],signal);
+    const before=calls.length;
+    await assert.rejects(api.generate(task,Array(15).fill("reference.png"),signal),/14/);
+    assert.equal(calls.length,before);
+    const phases=[],prior=stats.length;
+    await api.generate(task,["reference.png"],signal,{resumeId:"1234567890123456789",counted:true,update:async s=>phases.push(s)});
+    assert.deepEqual(phases,["accepted","downloading"]);
+    assert.equal(stats.length,prior);
+    assert.ok(calls.slice(before).every(([url])=>url.endsWith("/query")||url.endsWith("/test.png")));
     const image=calls.find(([url])=>url.endsWith("/image-to-image"));
     const body=JSON.parse(image[1].body);
     assert.equal(body.aspectRatio,"3:2");

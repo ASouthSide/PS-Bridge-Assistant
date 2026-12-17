@@ -7,14 +7,14 @@ using System.Windows.Forms;
 using System.Drawing;
 [assembly: AssemblyTitle("PS 桥接助手安装程序")]
 [assembly: AssemblyCompany("南城pp")]
-[assembly: AssemblyVersion("1.0.0.2")]
-[assembly: AssemblyFileVersion("1.0.0.2")]
-[assembly: AssemblyInformationalVersion("1.0.0.2")]
+[assembly: AssemblyVersion("1.0.0.3")]
+[assembly: AssemblyFileVersion("1.0.0.3")]
+[assembly: AssemblyInformationalVersion("1.0.0.3")]
 class Setup : Form {
  Label text=new Label(); Button install=new Button(), exit=new Button();
  CheckBox guide=new CheckBox(); ProgressBar progress=new ProgressBar();
  string home;
- static string[] required={"PS-Bridge.exe","runtime/node.exe","runtime/LICENSE","Bridge-GUI.ps1","Bridge-API.js","CodexWorker.js","Image-Cache.js","Support.ps1","Install-CEP.ps1","Install.ps1","panel/main.js","panel/index.html","panel/photoshop.jsx","panel/elements.js","panel/Hide-ResizeGripper.ps1","panel/CSXS/manifest.xml","panel/panel-small.png","bridge.ico","vendor/playwright-core/index.js","Quota.js"};
+ static string[] required={"PS-Bridge.exe","runtime/node.exe","runtime/LICENSE","Bridge-GUI.ps1","Bridge-API.js","CodexWorker.js","Image-Cache.js","Support.ps1","Install-CEP.ps1","Install.ps1","panel/main.js","panel/index.html","panel/photoshop.jsx","panel/elements.js","panel/studio.js","panel/pixels.js","Vault.ps1","panel/Hide-ResizeGripper.ps1","panel/CSXS/manifest.xml","panel/panel-small.png","bridge.ico","vendor/playwright-core/index.js","Quota.js"};
  static void Unpack(string path) {
   using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
   using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)) {
@@ -35,7 +35,7 @@ class Setup : Form {
   ClientSize=new Size(548,388); FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
   BackColor=Color.FromArgb(242,247,254);ForeColor=Color.FromArgb(27,43,68);
   var brand=new PictureBox{Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom};brand.SetBounds(26,24,44,44);Controls.Add(brand);
-  var title=new Label{Text="PS 桥接助手  1.0.0.2",Font=new Font("Microsoft YaHei",17,FontStyle.Bold)};title.SetBounds(82,27,400,43);Controls.Add(title);
+  var title=new Label{Text="PS 桥接助手  1.0.0.3",Font=new Font("Microsoft YaHei",17,FontStyle.Bold)};title.SetBounds(82,27,400,43);Controls.Add(title);
   text.SetBounds(30,90,486,145);
   text.Text="将为当前用户安装桌面助手、Photoshop CEP 面板和独立 Node.js 运行时，并在桌面及开始菜单创建快捷方式。\r\n\r\n适配目标为 Windows x64、Photoshop 2022–2026。安装会为当前用户启用 CEP 11 / 12 的未签名扩展加载。请仅安装可信扩展。安装完成后请重启 Photoshop。";
   guide.Text="完成后打开使用教程（可随时跳过）";guide.Checked=true;guide.SetBounds(30,240,470,32);
@@ -50,7 +50,7 @@ class Setup : Form {
   install.Enabled=exit.Enabled=ControlBox=false;progress.Visible=true;progress.Style=ProgressBarStyle.Marquee;
   text.Text="正在安装桌面助手和 Photoshop 面板…";
   try{
-   var dest=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PS-Bridge-Assistant","1.0.0.2-"+Guid.NewGuid().ToString("N").Substring(0,8));
+   var dest=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PS-Bridge-Assistant","1.0.0.3-"+Guid.NewGuid().ToString("N").Substring(0,8));
    await System.Threading.Tasks.Task.Run(()=>{
     Unpack(dest);
     var ps=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");

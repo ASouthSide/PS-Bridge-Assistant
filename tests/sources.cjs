@@ -4,7 +4,8 @@ const assert = require("node:assert/strict");
 const source = fs.readFileSync("panel/main.js", "utf8");
 const slice = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
 const materials = slice("function sourceMaterials(", "function syncSourceControls(");
-const taskSource = slice("async function generateTask(", "const taskButtons =");
+const taskSource = slice("function newTaskId(", "function displayTaskName(") +
+    slice("async function generateTask(", "const taskButtons =");
 const previewSource = slice("async function previewTaskInputs(", "async function generateTask(");
 
 async function exercisePreview(button, approved) {
@@ -83,6 +84,7 @@ async function exercise(mask, optimizing = false, redraw = false, approved = tru
         return;
     }
     assert.ok(task);
+    assert.match(task.id, /^ps bridge-\d{13}-[a-f0-9]+$/);
     if(action) {
         assert.equal(task.analysisSource,"layer");
         assert.equal(task.roleAction,action);

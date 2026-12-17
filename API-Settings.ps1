@@ -1,8 +1,9 @@
 ﻿function Show-ApiSettings($owner) {
+    . (Join-Path $PSScriptRoot 'Vault.ps1')
     $file = Join-Path $env:LOCALAPPDATA 'PS-GPT-Bridge\api.json'
     $config = [ordered]@{}
     if (Test-Path -LiteralPath $file) {
-        $saved = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+        $saved = Read-BridgeConfig $file | ConvertFrom-Json
         foreach ($property in $saved.PSObject.Properties) { $config[$property.Name] = $property.Value }
     }
     $builtins = [ordered]@{ openai='OpenAI'; deepseek='DeepSeek'; gemini='Gemini'; grs='GRS API'; aji='阿吉 AI'; runninghub='RunningHub'; jimeng='即梦官方 API'; jimengWeb='即梦网页端'; jimengProxy='即梦兼容 API'; momo='墨墨代理'; custom='自定义兼容 API' }
@@ -463,8 +464,8 @@
             }
             [void][IO.Directory]::CreateDirectory((Split-Path -Parent $file))
             $config['serviceDisplay'] = $displaySettings
-            $temporary = $file + '.tmp'
-            [IO.File]::WriteAllText($temporary, ($config | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+            $temporary = $file + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+            [IO.File]::WriteAllText($temporary, (Protect-BridgeConfig ($config | ConvertTo-Json -Depth 8)), [Text.UTF8Encoding]::new($false))
             if (Test-Path -LiteralPath $file) { [IO.File]::Replace($temporary, $file, [NullString]::Value) }
             else { [IO.File]::Move($temporary, $file) }
             $hint.Text = '设置已保存。下次任务会自动读取。'

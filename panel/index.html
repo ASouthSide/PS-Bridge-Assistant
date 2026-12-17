@@ -354,7 +354,10 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
 
 #geminiCost, #geminiRemaining { font-size: 17px; color: var(--accent); font-variant-numeric: tabular-nums; }
 </style>
-</head>
+<style>
+.tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tools button,.tools select{min-height:32px;padding:5px 9px;font-size:13px;width:auto;flex:auto}.tools input:not([type=checkbox]){flex:1 1 85px;min-width:0}.tools label{flex:auto;min-width:70px}
+#previewImage{max-height:36vh}#placementPreview,#inputPreview{overflow-y:auto}#studioDialog{background:#f8fbff;color:#24354b;border:1px solid #cee0f9;border-radius:18px;box-shadow:0 14px 50px #18305640;width:min(96vw,880px);max-height:93vh;overflow:auto;padding:16px}#studioDialog .bar{position:sticky;top:-16px;background:#f8fbff;z-index:2;padding:6px 0}#studioBody{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}#studioBody article{margin-bottom:7px;padding:10px;border:1px solid #d6e3f6;border-radius:14px;background:#ffffffd9;overflow-wrap:anywhere}#studioBody p,#inputFacts{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin:0;font-size:13px}#studioBody canvas{display:block;max-width:100%;touch-action:none;cursor:crosshair}#studioBody img{display:block;max-width:100%;max-height:300px;object-fit:contain;margin:auto}#studioBody .picks{display:grid;gap:5px;grid-template-columns:repeat(2,minmax(0,1fr))}.tools summary,details.studio summary{font-weight:600;color:#335995;cursor:pointer}#referenceList li .tools{grid-column:1/-1;width:100%}#referenceList li:has(.tools){flex-wrap:wrap}#studioBody input[type=checkbox]{flex:0 0 auto}#studioBody label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}#studioBody input[type=range]{flex:1}.studio[open] summary{margin-bottom:8px}#studioNote{color:#984421;overflow-wrap:anywhere}#inputFacts{max-height:15vh;overflow:auto}
+</style></head>
 <body>
 <nav class="tabs" role="tablist" aria-label="面板分页">
   <button type="button" role="tab" id="tab-generate" aria-controls="generate" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3l2.4 6.6L19 12l-6.6 2.4L10 21l-2.4-6.6L1 12l6.6-2.4Z M19 2v6m-3-3h6"/></svg>生成</button>
@@ -372,6 +375,11 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
         <button class="link" id="clearPrompt" type="button" aria-controls="prompt" aria-label="清空提示词" disabled>清空</button>
       </div></div>
       <textarea id="prompt" placeholder="描述想生成的画面，或需要调整的部分…"></textarea>
+<details class="studio"><summary>写词与批量生成</summary><div class="stack">
+<div class="tools"><button id="chat">修图对话</button><button id="compareText">对比 / 撤销优化</button></div>
+<input id="locked" placeholder="优化时锁定要求，用；分隔">
+<div class="tools"><input id="project" placeholder="拍摄项目"><select id="count"><option value="1">1 张</option><option value="2">2 张 · 选片</option><option value="4">4 张 · 选片</option></select><input id="budget" type="number" min="0" step=".01" placeholder="预算 USD"></div>
+<div class="tools"><button id="board">任务看板</button><button id="manyDocs">多文档</button><button id="workflow">文件夹批处理</button></div></div></details>
       <div class="row">
         <button id="optimizePrompt" class="accent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L17 3l4 4-12 12z M14 6l4 4"/></svg>优化提示词</button>
         <button id="jumpReferences"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Z M3 16l5-5 5 5 3-3 5 5 M16 8h.1"/></svg>参考图 <span id="referenceCount">0</span></button>
@@ -383,7 +391,7 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
           <input type="text" id="roleName" maxlength="120" autocomplete="off" placeholder="角色名或外观描述" aria-label="角色名或外观描述">
           <button id="identifyRole" class="accent" title="将当前 Photoshop 图层发送给优化服务，只回填角色栏">识别当前图层</button>
         </div>
-        <div class="role-actions">
+        <details class="studio"><summary>构图要求 · 可选</summary><div class="tools"><select id="depth"><option value="">默认位置</option><option>前景</option><option>中景</option><option>背后</option><option>贴地</option><option>悬浮</option></select><input id="copies" type="number" min="1" placeholder="数量"><input id="avoid" placeholder="禁止遮挡部位"></div></details><div class="role-actions">
           <button id="rolePrompt" title="仅提交角色名和当前图层，结果回填提示词栏">根据角色写提示词</button>
           <label class="mode-switch" title="结合当前图层或指定选区编写半合成提示词"><input id="halfComposite" type="checkbox" role="switch">半合成</label>
         </div>
@@ -401,6 +409,8 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
     <div class="card">
       <h2>图层调整</h2>
       <div class="stack" id="layerPlacementHome">
+<div class="tools"><button id="matchTool">校色与对齐</button><button id="matteTool">蒙版精修</button><button id="zones">部位与选区库</button></div>
+<label class="mode-switch"><input type="checkbox" id="editableTone">可编辑剪贴校色</label><label class="mode-switch"><input type="checkbox" id="protectSkin">校色时保护肤色</label>
         <div class="stack" id="layerPlacementSettings">
           <strong>成图置入设置</strong>
           <p class="help">置入时用 Photoshop 根据原图校色。AI 穿帮修复需在成图预览中确认。</p>
@@ -417,7 +427,7 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
     </div>
     <div class="card stack">
       <div class="bar"><h2>提示词预设</h2><button class="link" id="managePresets">管理预设</button></div>
-      <div id="presetCategories" class="preset-categories" aria-label="预设分类"></div>
+      <div class="tools"><button id="findPreset">搜索 · 收藏 · 最近</button><button id="variables">预设参数</button></div><div id="presetCategories" class="preset-categories" aria-label="预设分类"></div>
       <div id="presetCards" class="preset-grid" aria-label="可套用预设"></div>
     </div>
     </div>
@@ -461,7 +471,8 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
       <h2>本地参考图</h2>
       <div class="row"><button class="primary" id="addReferences">选择图片</button><button id="clearReferences">清空</button></div>
       <p class="help" id="referenceHelp"></p>
-      <ul id="referenceList" aria-label="本地参考图"></ul>
+      <details class="studio"><summary>局部重绘 · 取景与回贴（px）</summary><div class="tools"><label>外扩<input type="number" id="pad" min="0" max="4096" value="0"></label><label>收缩<input type="number" id="shrink" min="0" max="100" value="0"></label><label>羽化<input type="number" id="feather" min="0" max="250" value="0"></label></div></details>
+<p class="help">可拖入图片或粘贴截图。底图与选区蒙版固定配对。</p><ul id="referenceList" aria-label="本地参考图"></ul>
     </div>
     <div class="card stack"><h2>图层 PNG 导出</h2><div class="row"><button class="primary" id="exportLayers">分别导出图层 PNG</button><button id="openLayerExport">打开导出目录</button></div><p class="help">每张保留原画布尺寸和图层位置，背景透明。</p></div>
   </section>
@@ -499,13 +510,13 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
       <p class="help path" id="exchangePath" dir="ltr">尚未选择交接目录。</p>
       <div class="row"><button id="exchangeChoose">选择目录</button><button id="exchangeOpen">打开目录</button><button id="exchangeCopy">复制路径</button></div>
       <div class="row"><button id="exchangeUp">上一级</button><button id="exchangeRoot">根目录</button><button id="exchangeResults" class="accent">查看成图</button></div>
-      <div id="exchangeThumbs" aria-label="成图缩略图"></div>
+      <div class="tools"><button id="library">项目图库</button><button id="board2">任务看板</button><button id="diagnose">服务检测与诊断</button><button id="verifyPS">置入自检</button><button id="layouts">工作区与动作</button></div><div id="exchangeThumbs" aria-label="成图缩略图"></div>
       <p id="exchangeTrail" role="status"></p>
       <div id="exchangeList" aria-label="交接目录内容"></div>
     </div>
     <div class="card stack">
       <h2>成图缓存</h2>
-      <label>自动清理阈值（MB）<input id="imageCacheLimit" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="0"></label>
+      <button id="cacheTools">缓存明细与回收站</button><label class="mode-switch"><input id="reviewCache" type="checkbox">超限时先列候选，手动确认</label><label>自动清理阈值（MB）<input id="imageCacheLimit" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="0"></label>
       <p class="help">0 为关闭。总量超限时从最早的成图缓存开始清理，待置入和正在查看的成图暂时保留。</p>
       <div class="row"><button id="saveImageCache" type="button">保存缓存设置</button><span id="imageCacheUsage" class="help" role="status"></span></div>
     </div>
@@ -525,7 +536,7 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
     </div>
     <div class="card stack">
       <div class="bar"><h2>反馈与帮助</h2><img src="panel-icon.png" width="28" height="28" alt=""></div>
-      <p class="help">PS 桥接助手 1.0.0.2 · 制作人 南城pp</p>
+      <p class="help">PS 桥接助手 1.0.0.3 · 制作人 南城pp</p>
       <div class="row"><button id="surveyLink" class="accent">反馈问卷 ↗</button><button id="copyGroup">复制 QQ 群号 894822156</button></div>
       <div class="row"><button id="mailLink">2170224306@qq.com ↗</button><button id="projectLink">GitHub ↗</button></div>
     </div>
@@ -620,7 +631,7 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
 <dialog id="inputPreview" aria-labelledby="inputPreviewTitle">
   <div class="stack">
     <h2 id="inputPreviewTitle">确认提交内容</h2>
-    <p id="inputPreviewSummary" class="help"></p>
+    <p id="inputFacts"></p><p id="inputPreviewSummary" class="help"></p>
     <div id="inputPreviewBody">
       <section id="inputPreviewPrompt" hidden>
         <h3 id="inputPreviewTextLabel">提示词</h3>
@@ -635,7 +646,7 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
   <form method="dialog">
     <h2 id="previewTitle" style="font-size:15px; margin:0 0 8px">成图预览</h2>
     <p id="previewDimensions" class="help" aria-live="polite"></p>
-    <select id="previewChoice" aria-label="选择待置入图片" hidden></select>
+    <div class="tools"><button type="button" id="compare">原图对比</button><button type="button" id="inspect">边缘检查与局部修复</button></div><select id="previewChoice" aria-label="选择待置入图片" hidden></select>
     <img id="previewImage" alt="待置入的生成图片">
     <p class="help" id="placementColorStatus" aria-live="polite"></p>
     <div id="previewError" class="help" role="status"></div>
@@ -662,8 +673,9 @@ input, textarea, select, .preset-card { transition: background-color .14s, borde
     <div class="row"><button type="button" id="elementClear">清空候选</button><button type="button" id="elementCancel">返回</button><button class="primary" type="button" id="elementApply">生成图层</button></div>
   </div>
 </dialog>
+<dialog id="studioDialog"><div class="bar"><h2 id="studioTitle"></h2><button id="studioClose">关闭</button></div><div id="studioBody"></div><p id="studioNote" role="status"></p></dialog>
 <script src="elements.js?v=2"></script>
-<script src="main.js?v=1.0.0.2"></script>
+<script src="main.js?v=1.0.0.3"></script><script src="pixels.js"></script><script src="studio.js"></script>
 </body>
 </html>
 

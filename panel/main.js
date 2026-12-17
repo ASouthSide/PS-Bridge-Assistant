@@ -3,6 +3,16 @@ const disk = node.require("fs");
 const path = node.require("path");
 const buffers = node.require("buffer").Buffer;
 const formats = { binary: "binary" };
+const taskIdPattern = /^(?:ps bridge|psgpt)-\d{13}-[a-f0-9]+$/;
+function newTaskId() {
+    return "ps bridge-" + Date.now() + "-" + node.require("crypto").randomBytes(8).toString("hex");
+}
+function displayTaskName(name) {
+    return name.replace(/\bpsgpt-(?=\d{13}-[a-f0-9]+\b)/g, "ps bridge-");
+}
+function newestTaskFirst(a, b) {
+    return displayTaskName(b.name).localeCompare(displayTaskName(a.name), "zh-CN", {numeric:true});
+}
 function hideHostResizeGripper() {
     const runtime = node.require("process");
     if (runtime.platform !== "win32") return;
@@ -73,7 +83,7 @@ function photoshopCall(method, values) {
         'f.encoding="UTF-8";if(!f.open("r"))throw Error("无法读取 "+name);' +
         'var src;try{src=f.read();}finally{f.close();}eval(src);}' +
         'var g=$.global, name=' + JSON.stringify(method) + ';' +
-        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || g.PSGPT.selectionRevision!==10)load("photoshop.jsx");' +
+        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || g.PSGPT.selectionRevision!==12)load("photoshop.jsx");' +
         'return g.PSGPT[name](' + values.join(",") + ');' +
         '}catch(e){return "ERR|"+e.message+(e.line?"（JSX "+e.line+"）":"");}}())';
 }
@@ -97,7 +107,7 @@ async function getContext() {
 async function capture(job, doc, kind, fileName = "") {
     if (kind === "text") return null;
     if (!doc) throw Error("参考图或局部重绘需要打开 Photoshop 文档。");
-    const result = await host("capture", [job.nativePath, doc.id, kind, fileName]);
+    const result = await host("capture", [job.nativePath, doc.id, kind, fileName, window.PSStudio?.region() || null]);
     if (!result) return null;
     const [left, top, right, bottom] = result.split(",").map(Number);
     return { left, top, right, bottom };
@@ -108,7 +118,7 @@ function layerInfo(task, id) {
 function placementOptions(repaired = false, tone = null) {
     return { match: true, align: $("autoAlignBackground").checked,
         mask: $("autoPlacementMask").checked ? $("placementMaskMode").value : "", repaired, tone,
-        colorSettings: matchSettings() };
+        editable: !!$("editableTone")?.checked, skin: !!$("protectSkin")?.checked, colorSettings: matchSettings() };
 }
 async function place(job, task, result, repaired = false, savedOptions = null) {
     const bounds = task.bounds;
@@ -118,10 +128,12 @@ async function place(job, task, result, repaired = false, savedOptions = null) {
         tone=analysis.tone;
     }catch(_){ /* The Photoshop background layer can still guide Match Color. */ }
     const options = savedOptions ? {...placementOptions(),...savedOptions,match:true,repaired,tone} : placementOptions(repaired,tone);
+    if (window.PSStudio) writeCacheJson(job,"placing.json",{options,started:Date.now()});
     const response = await host("placeRetained", [job.nativePath, task.documentId || 0, task.documentWidth || 0, task.documentHeight || 0,
         task.kind, bounds ? [bounds.left, bounds.top, bounds.right, bounds.bottom].join(",") : "",
         result.width, result.height, ...layerInfo(task, task.id), options]);
     const [documentId,layerId,name,warning,colorStatus,colorPreview] = response.split("|");
+    if(!Number(documentId) || !Number(layerId))throw Error("未能确认图层编号，请核对 Photoshop 后重试。");
     return {documentId:Number(documentId),layerId:Number(layerId),name:decodeURIComponent(name),warning,options,colorStatus,colorPreview:colorPreview==="1"};
 }
 const $ = id => document.getElementById(id);
@@ -539,6 +551,7 @@ function renderReferences() {
         item.appendChild(name);
         item.appendChild(remove);
         list.appendChild(item);
+        window.PSStudio?.referenceRow(item,file,index);
     });
 }
 function validateReference(file) {
@@ -860,12 +873,13 @@ function retainPlacement(job,placement) {
     const status=[...new Set([placement.colorStatus,placement.warning].filter(Boolean))].join("。");
     try {
         writeCacheJson(job,"placed.json",{...placement,placedAt:Date.now()});
+        if(disk.existsSync(path.join(job.nativePath,"placing.json")))disk.unlinkSync(path.join(job.nativePath,"placing.json"));
         if (placement.colorStatus) {
             const level=placement.colorStatus.includes("未完成") || placement.colorStatus.includes("缺少") ? "WARN":"INFO";
             const stamp=new Date().toLocaleString("sv-SE",{hour12:false});
             try {
                 disk.appendFileSync(path.join(path.dirname(job.nativePath),"bridge-events.log"),
-                    `[${stamp}] [${level}] ${job.name.replace(/^psgpt-/,"ps bridge-")} · ${placement.colorStatus}。\r\n`,"utf8");
+                    `[${stamp}] [${level}] ${displayTaskName(job.name)} · ${placement.colorStatus}。\r\n`,"utf8");
             } catch(error) { console.warn(error.message); }
         }
         return status;
@@ -1150,7 +1164,7 @@ async function reportPanelStatus() {
         const temporary = target + ".tmp";
         disk.writeFileSync(temporary, JSON.stringify({
             updatedAt: new Date().toISOString(),
-            photoshopVersion: hostInfo.appVersion, panelBuild:"1.0.0.2", sourceCombinations:true, sortHandles:document.querySelectorAll("main .card-grip").length
+            photoshopVersion: hostInfo.appVersion, panelBuild:"1.0.0.3", sourceCombinations:true, sortHandles:document.querySelectorAll("main .card-grip").length
         }), "utf8");
         disk.renameSync(temporary, target);
     } catch (_) {
@@ -1174,7 +1188,9 @@ let cacheSettingsRoot="", cacheLimitSaved="0";
 async function refreshImageCache(root, syncInput = false) {
     const field=$("imageCacheLimit");
     if(syncInput || cacheSettingsRoot!==root.nativePath || (field.value===cacheLimitSaved && document.activeElement!==field)) {
-        cacheLimitSaved=String((await readJson(root,"image-cache-settings.json"))?.limitMb || 0);
+        const cached=await readJson(root,"image-cache-settings.json");
+        if(syncInput || cacheSettingsRoot!==root.nativePath)$("reviewCache").checked=!!cached?.review;
+        cacheLimitSaved=String(cached?.limitMb || 0);
         field.value=cacheLimitSaved;
         cacheSettingsRoot=root.nativePath;
     }
@@ -1187,7 +1203,7 @@ async function refreshImageCache(root, syncInput = false) {
 bind("saveImageCache",async()=>{
     const root=await getFolder(), field=$("imageCacheLimit");
     if(!field.value.trim() || !field.checkValidity())throw Error("请输入有效的整数 MB，0 表示关闭自动清理。");
-    writeCacheJson(root,"image-cache-settings.json",{limitMb:Number(field.value)});
+    writeCacheJson(root,"image-cache-settings.json",{limitMb:Number(field.value),review:$("reviewCache").checked});
     await refreshImageCache(root,true);
     show("成图缓存设置已保存。");
 });
@@ -1211,7 +1227,7 @@ async function checkBridge(requireCodex = true) {
 }
 async function removeTask(job) {
     const known = ["ready", "task.json", "status.json", "status.json.tmp", "reference.raw", "reference.json",
-        "mask.raw", "mask.json", "cancel", "result.png", "reference.png", "selection.png", "placement-original.png", "placement-color-preview.png", "repair-mask.png", "repair-result.png", "cleanup", "result.tmp", "optimized.txt", "app-prompt.txt", "app-result.png", "app-status.txt", "app-submitted", "pending-placement", "placed.json", "auto-placement-attempted"];
+        "mask.raw", "mask.json", "cancel", "result.png", "reference.png", "selection.png", "placement-original.png", "placement-color-preview.png", "repair-mask.png", "repair-result.png", "cleanup", "remote.json","recover-remote","placing.json", "result.tmp", "optimized.txt", "app-prompt.txt", "app-result.png", "app-status.txt", "app-submitted", "pending-placement", "placed.json", "auto-placement-attempted"];
     for (let attempt = 0; attempt < 12; attempt++) {
         try {
             if (!disk.existsSync(job.nativePath)) return true;
@@ -1299,7 +1315,7 @@ async function refreshThumbs(root, relative, request, force) {
         const stamp = dir + "|" + (await disk.promises.stat(dir)).mtimeMs + "|" + relative;
         if (request !== exchangeRequest || (!force && stamp === thumbStamp)) return;
         const files = (await disk.promises.readdir(dir,{withFileTypes:true}))
-            .filter(f => f.isFile() && /\.png$/i.test(f.name)).sort((a,b)=>b.name.localeCompare(a.name));
+            .filter(f => f.isFile() && /\.png$/i.test(f.name)).sort(newestTaskFirst);
         if (request !== exchangeRequest) return;
         thumbStamp = stamp;
         grid.replaceChildren();
@@ -1311,8 +1327,8 @@ async function refreshThumbs(root, relative, request, force) {
             for (const entry of files.slice(offset,offset+(relative ? 12 : 4))) {
                 const key = path.join("results",entry.name);
                 const tile = document.createElement("button"), img = new Image();
-                tile.title = entry.name;
-                img.alt = entry.name;
+                tile.title = displayTaskName(entry.name);
+                img.alt = tile.title;
                 img.loading = "lazy";
                 img.src = node.require("url").pathToFileURL(checkedExchangePath(root,key)).href;
                 tile.appendChild(img);
@@ -1347,7 +1363,7 @@ async function viewExchangeFile(relative) {
     if (!stat.isFile()) throw Error("此文件已移动或不可用。");
     releaseExchangePreview();
     exchangeFile = file;
-    $("exchangeName").textContent = path.basename(file);
+    $("exchangeName").textContent = displayTaskName(path.basename(file));
     const image = $("exchangeImage"), text = $("exchangeText");
     image.hidden = text.hidden = true;
     const size = stat.size < 1048576 ? Math.ceil(stat.size / 1024) + " KB" : (stat.size / 1048576).toFixed(1) + " MB";
@@ -1355,7 +1371,7 @@ async function viewExchangeFile(relative) {
     const ext = path.extname(file).toLowerCase();
     const mime = {".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".bmp":"image/bmp"}[ext];
     if (mime && (stat.size <= 64*1024*1024 ||
-        (/^results[\\/]psgpt-\d{13}-[a-f0-9]+\.png$/i.test(relative) && stat.size <= 180*1024*1024))) {
+        (/^results[\\/](?:ps bridge|psgpt)-\d{13}-[a-f0-9]+\.png$/i.test(relative) && stat.size <= 180*1024*1024))) {
         const data = await disk.promises.readFile(file);
         if (exchangeFile !== file) return;
         exchangeBlob = URL.createObjectURL(new Blob([data], {type:mime}));
@@ -1377,7 +1393,7 @@ async function viewExchangeFile(relative) {
                         throw Error("文件已变更，请重新预览。");
                     const id = path.basename(file).slice(0,-4);
                     let job = null, task = {};
-                    if (/^psgpt-\d{13}-[a-f0-9]+$/.test(id) && disk.existsSync(path.join(base,id,"pending-placement"))) {
+                    if (taskIdPattern.test(id) && disk.existsSync(path.join(base,id,"pending-placement"))) {
                         const dir = checkedExchangePath(base,id);
                         if (dir !== path.join(disk.realpathSync(base),id)) throw Error("任务目录异常。");
                         job = new Entry(dir);
@@ -1386,7 +1402,7 @@ async function viewExchangeFile(relative) {
                         if (task?.id !== id || (await readJson(job,"status.json"))?.stage !== "done") throw Error("任务尚未就绪。");
                     }
                     let recipe = task;
-                    if (!job && /^psgpt-\d{13}-[a-f0-9]+$/.test(id)) {
+                    if (!job && taskIdPattern.test(id)) {
                         try {
                             const sidecar = checkedExchangePath(base, path.join("results", id + ".json"));
                             const saved = JSON.parse(disk.readFileSync(sidecar, "utf8"));
@@ -1403,8 +1419,9 @@ async function viewExchangeFile(relative) {
                         const placed=await place(job,target,{width:image.naturalWidth,height:image.naturalHeight},false,saved?.options || task.placementOptions);
                         warning=retainPlacement(job,placed);
                     } else {
-                        warning=await host("placeArchive",[file,image.naturalWidth,image.naturalHeight,"",0,0,0,
-                            "text","",...layerInfo(recipe,id),placementOptions()]);
+                        const receipt=await host("placeArchive",[file,image.naturalWidth,image.naturalHeight,"",0,0,0,
+                            "text","",...layerInfo(recipe,id),recipe?.placementOptions || placementOptions()]);
+                        warning=receipt.split("|").slice(3,5).filter(Boolean).join(" · ");
                     }
                     $("exchangeView").close();
                     show("已置入 Photoshop，成图保留在交接目录。" + (warning ? " " + warning + "。" : ""));
@@ -1422,7 +1439,7 @@ async function viewExchangeFile(relative) {
             const fd = disk.openSync(file, "r");
             try { disk.readSync(fd,bytes,0,length,ext === ".log" ? stat.size-length : 0); }
             finally { disk.closeSync(fd); }
-            text.textContent = bytes.toString("utf8");
+            text.textContent = ext === ".log" ? displayTaskName(bytes.toString("utf8")) : bytes.toString("utf8");
             if (length < stat.size) $("exchangeMeta").textContent += ext === ".log" ? " · 仅显示末尾" : " · 仅显示开头";
         } else text.textContent = mime ? "图片超过 64 MB，请在文件夹中查看。" : "该文件仅支持查看文件信息。";
     }
@@ -1437,7 +1454,7 @@ function exchangeRow(entry) {
         ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6a2 2 0 0 1 2-2h6l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></svg>'
         : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8M8 17h6"/></svg>';
     const label = document.createElement("span"), meta = document.createElement("small");
-    label.textContent = row.title = entry.name;
+    label.textContent = row.title = displayTaskName(entry.name);
     meta.textContent = dir ? "›" : path.extname(entry.name).slice(1,7).toUpperCase();
     row.append(label,meta);
     const relative = path.join(exchangeSubdir,entry.name);
@@ -1462,7 +1479,7 @@ async function refreshExchange(relative = exchangeSubdir, force = false) {
         if (request !== exchangeRequest || (!force && stamp === exchangeStamp)) return;
         const entries = (await disk.promises.readdir(target, {withFileTypes:true})).filter(entry => entry.isDirectory() || entry.isFile());
         if (request !== exchangeRequest) return;
-        entries.sort((a,b) => Number(b.isDirectory()) - Number(a.isDirectory()) || b.name.localeCompare(a.name, "zh-CN", {numeric:true}));
+        entries.sort((a,b) => Number(b.isDirectory()) - Number(a.isDirectory()) || newestTaskFirst(a,b));
         const same = relative === exchangeSubdir;
         exchangeSubdir = relative;
         preferences.setItem("ps-gpt-browse-subdir",relative);
@@ -1762,7 +1779,7 @@ bind("import", async () => {
     show("已导入 " + imported.length + " 个预设。同名预设已覆盖。");
 });
 bind("export", async () => {
-    const file = await fs.getFileForSaving("ps-gpt-presets.json", { types: ["json"] });
+    const file = await fs.getFileForSaving("ps bridge-presets.json", { types: ["json"] });
     if (file) await file.write(JSON.stringify({ version: 1, presets, categories:presetCategories, hiddenPresets:[...hiddenPresets] }, null, 2));
 });
 function matchingPresetName(text) {
@@ -1777,6 +1794,7 @@ function applyPreset(value) {
     activePresetCard = (value.category || "我的") + ":" + value.name;
     activePresetCategory = value.category || "我的";
     $("prompt").value = value.prompt;
+    window.PSStudio?.preset(value);
     if (!value.promptOnly) for (const field of fields.slice(1)) {
         if (field === "model" && value.model !== "default" && !modes.includes(value.model)) {
             option($("model"), value.model, value.model + "（待检测）");
@@ -1794,14 +1812,15 @@ bind("cancel", async () => {
         show("已请求取消。");
     }
 });
-async function runArtifactRepair(job, task, notify) {
+async function runArtifactRepair(job, task, notify, scope=null) {
     notify("prepare","正在整理要发送的成图。");
     const root = await getFolder();
-    const id = "psgpt-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+    const id = newTaskId();
     const repair = await root.createFolder(id);
     let submitted = false, finished = false;
     try {
-        const {names} = await stageReferences(repair, [path.join(job.nativePath,"result.png")]);
+        const names=scope?["attachment-1.png"]:(await stageReferences(repair,[path.join(job.nativePath,"result.png")])).names;
+        if(scope)await write(repair,names[0],await (await canvasPng(scope.crop)).arrayBuffer(),true);
         const prompt = "Repair only localized compositing defects in the supplied image: visible seams, ghosting, edge halos and stray fragments. Preserve framing, subject, colors, transparency, and all unaffected pixels. Return the entire corrected image with the original aspect ratio. Preserve the original if no defects are visible.";
         const request = {...task,id,kind:"text",prompt,attachments:names,bounds:null,jimengUrls:[],
             roleAction:"",analysisSource:"",skill:"",linkedSkill:false,confirmPlacement:false,autoPlace:false,
@@ -1817,7 +1836,7 @@ async function runArtifactRepair(job, task, notify) {
                 finished = true;
                 if (state.stage !== "done") throw Error(state.message || "AI 修复未完成。");
                 notify("mask","已收到成图，正在计算白色修复区域。");
-                await buildRepairMask(job,path.join(repair.nativePath,"result.png"));
+                await buildRepairMask(job,path.join(repair.nativePath,"result.png"),scope);
                 return;
             }
             if (state?.stage === "generating" || state?.stage === "upload") {
@@ -1833,12 +1852,12 @@ async function runArtifactRepair(job, task, notify) {
     }
 }
 
-async function buildRepairMask(job, repairedFile) {
+async function buildRepairMask(job, repairedFile, scope=null) {
     const [original,repaired] = await Promise.all([
         loadLocalImage(path.join(job.nativePath,"result.png")),loadLocalImage(repairedFile)
     ]);
     const w=original.naturalWidth,h=original.naturalHeight;
-    if (Math.abs((repaired.naturalWidth/repaired.naturalHeight)/(w/h)-1)>.015)
+    if (Math.abs((repaired.naturalWidth/repaired.naturalHeight)/(scope?scope.crop.width/scope.crop.height:w/h)-1)>.015)
         throw Error("修复结果改变了宽高比，已保留原成图。");
     const make = () => {
         const canvas=document.createElement("canvas");
@@ -1848,7 +1867,7 @@ async function buildRepairMask(job, repairedFile) {
     const out=make(), candidate=make(), mask=make();
     const a=out.getContext("2d"),b=candidate.getContext("2d"),m=mask.getContext("2d");
     a.drawImage(original,0,0);
-    b.drawImage(repaired,0,0,w,h);
+    if(scope)b.drawImage(repaired,scope.x,scope.y,scope.crop.width,scope.crop.height);else b.drawImage(repaired,0,0,w,h);
     let changed=0;
     for(let y=0;y<h;y+=128){
         const rows=Math.min(128,h-y);
@@ -1856,7 +1875,7 @@ async function buildRepairMask(job, repairedFile) {
         for(let i=0;i<base.data.length;i+=4){
             let delta=0;
             for(let j=0;j<4;j++) delta=Math.max(delta,Math.abs(base.data[i+j]-next.data[i+j]));
-            const different=delta>=28 && Boolean(base.data[i+3] || next.data[i+3]);
+            const different=(!scope||scope.includes(i/4%w,y+Math.floor(i/4/w))) && delta>=28 && Boolean(base.data[i+3] || next.data[i+3]);
             matte.data[i]=matte.data[i+1]=matte.data[i+2]=different?255:0;
             matte.data[i+3]=255;
             if(different){
@@ -1908,7 +1927,7 @@ async function readPlacementAnalysis(entry,repaired=false) {
     const consistent=Math.abs((sw/sh)/(w/h)-1)<.035;
     const tone=PSBridgeElements.tonePlan(before,after);
     const {mask,fraction}=consistent?PSBridgeElements.difference(before,after):{mask:null,fraction:1};
-    return {result,w,h,aw,ah,mask,fraction,tone,repaired};
+    return {result,w,h,aw,ah,mask,fraction,tone,repaired,before,after};
 }
 function canvasPng(canvas) {
     return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error("无法建立 Photoshop 图层缓存。")),"image/png"));
@@ -2018,6 +2037,7 @@ function showElementEditor(entry,analysis) {
     };
     return new Promise(resolve=>{
         let layers=null,busy=false;
+        window.PSStudio?.elements(canvas,analysis,()=>boxes,b=>{boxes=b;render()},point);
         dialog.onclose=()=>resolve(layers);
         dialog.oncancel=event=>{if(busy)event.preventDefault();};
         $("elementClear").onclick=()=>{if(!busy){boxes=[];render();}};
@@ -2103,6 +2123,7 @@ function previewPlacement(entries, action = "") {
         checkArtifacts.textContent = "查看黑白差异蒙版";
         checkArtifacts.hidden = !psMode.checked;
         const entry = currentEntry();
+        if(typeof window!=="undefined")window.PSStudio?.preview(entry);
         const colorFile="placement-color-preview.png";
         colorToggle.hidden = !(entry.placement?.colorPreview && disk.existsSync(path.join(entry.job.nativePath,colorFile)));
         colorToggle.textContent = color ? "返回生成图" : "查看校色后画面";
@@ -2166,6 +2187,8 @@ function previewPlacement(entries, action = "") {
         later.onclick = async () => {
             setBusy(true);
             try {
+                if(disk.existsSync(path.join(currentEntry().job.nativePath,"keep-cache"))) throw Error("请先在「连接 → 成图缓存」解锁。");
+                if(!window.confirm("将此项和对应蒙版移到回收站？"))return;
                 await write(currentEntry().job,"evict-image-cache","1");
                 outcome = "abandoned";
                 dialog.close();
@@ -2316,8 +2339,8 @@ function previewPlacement(entries, action = "") {
 }
 async function placementEntries(root) {
     const entries = [];
-    for (const job of (await root.getEntries()).sort((a, b) => b.name.localeCompare(a.name))) {
-        if (!/^psgpt-[0-9]{13}-[a-f0-9]+$/.test(job.name) ||
+    for (const job of (await root.getEntries()).sort(newestTaskFirst)) {
+        if (!taskIdPattern.test(job.name) ||
             !disk.lstatSync(job.nativePath,{throwIfNoEntry:false})?.isDirectory() ||
             !disk.existsSync(path.join(job.nativePath, "pending-placement")) ||
             !disk.existsSync(path.join(job.nativePath, "result.png")) ||
@@ -2329,7 +2352,7 @@ async function placementEntries(root) {
     return entries;
 }
 function placementOwner() {
-    const key="ps-bridge-placement-owner";
+    const key="ps-gpt-placement-owner";
     let owner=preferences.getItem(key);
     if(!owner){
         owner=node.require("crypto").randomBytes(16).toString("hex");
@@ -2360,7 +2383,7 @@ async function recoverAutomaticPlacement(root) {
     if(recoveringPlacement || running || $("run").disabled || document.querySelector("dialog[open]")) return;
     recoveringPlacement=true;
     try {
-        const owner=preferences.getItem("ps-bridge-placement-owner");
+        const owner=preferences.getItem("ps-gpt-placement-owner");
         if(!owner)return;
         const waiting=(await placementEntries(root)).reverse();
         for(const {job,task,result,placement} of waiting){
@@ -2501,7 +2524,7 @@ async function previewTaskInputs(job, images, promptText, providerName, textLabe
         grid.hidden = !images.length;
         $("inputPreviewSummary").textContent = "发送至 " + providerName +
             (images.length ? " · " + images.length + " 张参考图" : "");
-        for (const { file, label, kind } of images) {
+        for (const { file, label, kind, overlay } of images) {
             if (!groups.has(kind)) {
                 const group = document.createElement("section");
                 const heading = document.createElement("h3");
@@ -2519,7 +2542,7 @@ async function previewTaskInputs(job, images, promptText, providerName, textLabe
             urls.push(url);
             const figure = document.createElement("figure");
             const picture = document.createElement("img");
-            picture.src = url;
+            picture.src = overlay || url;
             picture.alt = label;
             const caption = document.createElement("figcaption");
             caption.textContent = label;
@@ -2541,7 +2564,8 @@ async function previewTaskInputs(job, images, promptText, providerName, textLabe
         for (const url of urls) URL.revokeObjectURL(url);
     }
 }
-async function generateTask(optimizing, action, source) {
+async function generateTask(optimizing, action, source, batch=null) {
+    const studio=typeof window==="undefined"?null:window.PSStudio;
     const characterWriting = action === "characterPrompt" || action === "characterComposite";
     const linked = optimizing && action !== "identify" && !characterWriting && $("linkSkill").checked;
     const selectedSkill = linked || action === "skill" ? $("promptSkill").value : "";
@@ -2558,7 +2582,7 @@ async function generateTask(optimizing, action, source) {
     // Snapshot the name with the text, before bridge checks or PS capture can yield.
     const presetName = !materials.prompt || optimizing ? "" : appliedPreset || matchingPresetName(typed);
     const requirements = typed.trim();
-    const prompt = action === "identify" || characterWriting ? "" : materials.prompt || action ? requirements : "根据提供的参考素材处理，保留主体、构图、色彩和风格。";
+    let prompt = action === "identify" || characterWriting ? "" : materials.prompt || action ? requirements : "根据提供的参考素材处理，保留主体、构图、色彩和风格。";
     if (!action && materials.prompt && !requirements) throw Error("已勾选提示词，请填写提示词。");
     if (!action && !linked && !Object.values(materials).some(Boolean)) throw Error("请至少勾选一种素材。");
     if (!action && materials.local && !referenceFiles.length) {
@@ -2602,9 +2626,10 @@ async function generateTask(optimizing, action, source) {
     const analysisSource = optimizing ? capturePrimary : "";
     const { doc,sessionId } = optimizing && !capturePrimary ? { doc: null } : await getContext();
     if (characterWriting && !doc) throw Error("请先在 Photoshop 打开图片并选择图层。");
+    if(batch && batch.doc!==doc?.id)throw Error("文档已切换，未提交。");
     const kind = optimizing ? "optimize" : capturePrimary || "text";
     const root = await getFolder();
-    const id = "psgpt-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+    const id = newTaskId();
     const job = await root.createFolder(id);
     running = { job, published: false, cancelled: false };
     $("run").disabled = $("exchangeChoose").disabled = $("folder").disabled = $("kind").disabled = true;
@@ -2633,13 +2658,16 @@ async function generateTask(optimizing, action, source) {
         localAttachments.forEach((file, index) => images.push({file,
             label:path.basename(referenceFiles[index]) + (screenshots.includes(file) ? " · " + referenceScreenshotNotice : ""),
             kind:"本地参考图"}));
-        const visiblePrompt = characterWriting ? roleName : prompt === requirements ? prompt : "";
+        const extra=studio ? await studio.prepare({job,images,referenceFiles,attachments,provider,bridge,optimizing,action,characterWriting,prompt,batch,kind,jimengUrls}) : {};
+        prompt=extra.prompt ?? prompt;
+        const visiblePrompt = characterWriting ? [roleName,extra.composition].filter(Boolean).join("\n") : prompt === requirements || extra.showPrompt ? prompt : "";
         if (running.cancelled || !(await previewTaskInputs(job, images, visiblePrompt,
             providerName,characterWriting ? "角色名" : "提示词"))) {
             running.cancelled = true;
         }
         if (running.cancelled) { setProgress("cancelled"); show("已取消。"); return; }
         const task = {
+            ...extra.metadata,composition:extra.composition,
             presetName, jimengUrls,
             providerName,
             id, kind, model, provider, prompt, bounds, attachments, documentId: doc && doc.id, confirmPlacement: !optimizing,
@@ -2662,6 +2690,11 @@ async function generateTask(optimizing, action, source) {
             documentWidth: doc && doc.width, documentHeight: doc && doc.height,
             size: $("size").value, quality: $("quality").value, background: $("background").value
         };
+        if(studio && await studio.enqueue(job,task,batch)){
+            acknowledged=false;
+            running.published=true;
+            return;
+        }
         await write(job, "task.json", JSON.stringify(task));
         await write(job, "ready", "1");
         running.published = true;
@@ -2698,6 +2731,7 @@ async function generateTask(optimizing, action, source) {
                         show(state.optimizedPrompt);
                         return;
                     }
+                    if(studio && !studio.applyOptimization(typed,state.optimizedPrompt)){show("保留原词，可查看对比。");return;}
                     $("prompt").value = state.optimizedPrompt;
                     saveDraft();
                     selectTab("generate");
@@ -2725,7 +2759,7 @@ async function generateTask(optimizing, action, source) {
         await write(job, "cancel", "1");
         throw Error("等待超时，已请求助手取消。");
     } finally {
-        const shouldClean = !running.cleaned && (acknowledged || !running.published);
+        const shouldClean = !running.cleaned && (!running.published || (acknowledged && optimizing));
         running = null;
         $("exchangeChoose").disabled = $("folder").disabled = $("kind").disabled = false;
         setSourceControlsDisabled(false);
@@ -2735,7 +2769,7 @@ async function generateTask(optimizing, action, source) {
     }
 }
 const taskButtons = ["run", "optimizePrompt", "halfComposite", "linkSkill", "identifyRole", "rolePrompt", "applySkill", "promptSkill", "uploadSkill", "newSkill", "editSkill", "deleteSkill", "restoreSkills"];
-async function runTask(optimizing, action = "") {
+async function runTask(optimizing, action = "", batch=null) {
     if (running || recoveringPlacement || $("run").disabled) return;
     const source = $("kind").value || "text";
     if (!optimizing) {
@@ -2749,7 +2783,7 @@ async function runTask(optimizing, action = "") {
         $("loadPrompt").disabled = $("preset").disabled = true;
     }
     setProgress(optimizing ? "optimizePrepare" : "prepare", roleActions[action] ? "准备" + roleActions[action] : "");
-    try { await generateTask(optimizing, action, source); }
+    try { await generateTask(optimizing, action, source,batch); }
     catch (error) {
         setProgress("error");
         if (!optimizing) playSound(failureSound).catch(audioError => console.warn(audioError.message));

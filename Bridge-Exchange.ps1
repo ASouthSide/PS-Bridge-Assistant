@@ -5,6 +5,53 @@ $exchangePage.Visible = $false
 $form.Controls.Add($exchangePage)
 $exchangeTitle = Add-Label '交接目录' 22 14 280 42 $exchangePage
 $exchangeTitle.Font = $displayFont
+$jobBoard = Add-Button '任务看板' 410 18 125 $exchangePage
+$jobBoard.Anchor = 'Top,Right'
+$jobBoard.Add_Click({
+    $win=New-BridgeDialog '任务看板' 840 540
+    $table=New-Object Windows.Forms.ListView
+    $table.SetBounds(18,20,804,443)
+    $table.View='Details'
+    $table.FullRowSelect=$true
+    $table.HideSelection=$false
+    $win.Controls.Add($table)
+    [void]$table.Columns.Add('任务',253)
+    [void]$table.Columns.Add('渠道',110)
+    [void]$table.Columns.Add('状态',406)
+    $retrieve=Add-Button '取回远端结果' 640 475 180 $win
+    $detail=Add-Label '取回仅查询已有平台任务号。状态不明时，重新生成可能再次计费。' 20 475 613 48 $win
+    $refresh={
+        $focus=if($table.SelectedItems.Count){$table.SelectedItems[0].Text}
+        $table.BeginUpdate()
+        try {
+            $table.Items.Clear()
+            foreach($jobInfo in (Get-ChildItem -LiteralPath $root -Directory | Where-Object {$_.Name -cmatch '^(?:ps bridge|psgpt)-\d{13}-[a-f0-9]+$' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)} | Sort-Object CreationTime -Descending | Select-Object -First 200)){
+                $jobDir=$jobInfo.FullName
+                $recipe=Get-AlbumRecord (Join-Path $jobDir 'task.json')
+                if($recipe.id -cne $jobInfo.Name){continue}
+                $state=Get-AlbumRecord (Join-Path $jobDir 'status.json')
+                $placed=Get-AlbumRecord (Join-Path $jobDir 'placed.json')
+                $label=if($placed.layerId){"已置入 #$($placed.layerId) $($placed.colorStatus) $($placed.warning)"}elseif(Test-Path -LiteralPath (Join-Path $jobDir 'placing.json')){'置入回执待核对'}elseif($state.message){$state.message}else{'排队中'}
+                $item=$table.Items.Add((Format-BridgeTaskName $recipe.id))
+                [void]$item.SubItems.Add([string]$recipe.provider)
+                [void]$item.SubItems.Add([string]$label)
+                if($state.stage -in 'error','cancelled' -and (Get-AlbumRecord (Join-Path $jobDir 'remote.json')).id){$item.Tag=$jobDir}
+                if($focus -eq $item.Text){$item.Selected=$true}
+            }
+        }finally{$table.EndUpdate()}
+    }
+    $retrieve.Add_Click({
+        if(!$table.SelectedItems.Count -or !$table.SelectedItems[0].Tag){$detail.Text='请选择有远端回执且失败或已取消的任务。';return}
+        $jobDir=$table.SelectedItems[0].Tag
+        Assert-BridgeDirectory $jobDir
+        [IO.File]::WriteAllText((Join-Path $jobDir 'recover-remote'),'1')
+        $detail.Text='已请求取回，请等待后台查询。'
+    })
+    $tick=New-Object Windows.Forms.Timer
+    $tick.Interval=4000
+    $tick.Add_Tick($refresh)
+    try{& $refresh; $tick.Start();[void]$win.ShowDialog($form)}finally{$tick.Stop();$tick.Dispose();$win.Dispose()}
+})
 $upDir = Add-Button '上一级' 550 18 90 $exchangePage
 $reloadDir = Add-Button '刷新' 650 18 80 $exchangePage
 $systemDir = Add-Button '在资源管理器打开' 740 18 162 $exchangePage
@@ -57,7 +104,7 @@ function Update-Exchange([switch]$Force) {
                 $dirFiles.Items.Clear()
                 foreach ($item in $items) {
                     $prefix = if ($item.PSIsContainer) { '›  ' } else { '   ' }
-                    [void]$dirFiles.Items.Add($prefix + $item.Name)
+                    [void]$dirFiles.Items.Add($prefix + (Format-BridgeTaskName $item.Name))
                 }
                 if ($dirPath.Text -eq $browser.dir -and $pos -ge 0 -and $pos -lt $items.Count) { $dirFiles.TopIndex = $pos }
                 $browser.items = $items
@@ -93,7 +140,7 @@ function Update-Exchange([switch]$Force) {
                 $tile.FlatAppearance.BorderSize = 0
                 [BridgeGlass]::Round($tile,12,$true)
                 try { [void](Set-PreviewImage $tile $file 104) } catch { $tile.Text = '图片暂不可用'; $tile.Enabled = $false }
-                $tooltip.SetToolTip($tile,$file.Name)
+                $tooltip.SetToolTip($tile,(Format-BridgeTaskName $file.Name))
                 $tile.Add_Click({ Open-ExchangeResult $this.Tag })
             }
             $browser.grid = $key
@@ -116,7 +163,7 @@ $dirFiles.Add_DoubleClick({
     $item = $browser.items[$dirFiles.SelectedIndex]
     if ($item.PSIsContainer) { $browser.dir = $item.FullName; Update-Exchange -Force }
     elseif ($item.DirectoryName -eq $results -and $item.Extension -eq '.png') { Open-ExchangeResult $item.FullName }
-    else { $dirHelp.Text = "$($item.Name)   ·   $($item.Length) 字节" }
+    else { $dirHelp.Text = "$(Format-BridgeTaskName $item.Name)   ·   $($item.Length) 字节" }
 })
 $upDir.Add_Click({ $browser.dir = [IO.Directory]::GetParent($browser.dir).FullName; Update-Exchange -Force })
 $reloadDir.Add_Click({ Update-ResultList -Force; Update-Exchange -Force })
@@ -136,7 +183,7 @@ function Invoke-ArchivePlacement($entry) {
     $kind = 'text'
     $range = ''
     $candidate = Join-Path $root $file.BaseName
-    if ($file.BaseName -cmatch '^psgpt-\d{13}-[a-f0-9]+$' -and (Test-Path -LiteralPath (Join-Path $candidate 'pending-placement'))) {
+    if ($file.BaseName -cmatch '^(?:ps bridge|psgpt)-\d{13}-[a-f0-9]+$' -and (Test-Path -LiteralPath (Join-Path $candidate 'pending-placement'))) {
         Assert-BridgeDirectory $candidate
         $job = $candidate
         $task = Get-AlbumRecord (Join-Path $job 'task.json')
@@ -149,19 +196,34 @@ function Invoke-ArchivePlacement($entry) {
     }
     $recipe = if ($job) { $task } else { Get-Recipe $file }
     $service = if ($recipe.providerName) { $recipe.providerName } else { $recipe.provider }
-    $values = @($file.FullName,$rw,$rh,$job,[int]$task.documentId,[int]$task.documentWidth,[int]$task.documentHeight,$kind,$range,$file.BaseName,[string]$recipe.presetName,[string]$service)
-    $json = ConvertTo-Json -InputObject $values -Compress
-    $jsx = ConvertTo-Json -InputObject $archiveScript -Compress
-    $js = '(function(){var f=new File('+ $jsx +');f.encoding="UTF-8";if(!f.open("r"))throw Error("JSX");var src=f.read();f.close();var old=$.global.PSGPT;try{eval(src);return $.global.PSGPT.placeArchive.apply(null,'+$json+');}finally{$.global.PSGPT=old;}}())'
-    $photoshop = New-Object -ComObject Photoshop.Application
-    try { $reply = $photoshop.DoJavaScript($js) }
-    finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($photoshop) }
-    if ($reply -ne 'OK|') { throw "置入失败 $reply" }
-    if ($job) {
-        try { [void][IO.File]::Open((Join-Path $job 'cleanup'),'CreateNew','Write').Dispose() }
-        catch { return '已置入，任务缓存待清理。' }
+    $placed=if($job){Get-AlbumRecord (Join-Path $job 'placed.json')}
+    $options=if($placed.options){$placed.options}elseif($recipe.placementOptions){$recipe.placementOptions}else{[pscustomobject]@{align=$true;mask='auto'}}
+    $options | Add-Member NoteProperty match $true -Force
+    $options | Add-Member NoteProperty repaired $false -Force
+    if($task.kind -eq 'selection'){
+        $kind='selection'
+        $b=$task.bounds
+        $range=@($b.left,$b.top,$b.right,$b.bottom) -join ','
     }
-    return '已置入 Photoshop，原图保留在交接目录。'
+    $values = @($file.FullName,$rw,$rh,$job,[int]$task.documentId,[int]$task.documentWidth,[int]$task.documentHeight,$kind,$range,$file.BaseName,[string]$recipe.presetName,[string]$service,$options)
+    $jsx = ConvertTo-Json -InputObject $archiveScript -Compress
+    $photoshop = New-Object -ComObject Photoshop.Application
+    try {
+        $json = ConvertTo-Json -InputObject $values -Compress -Depth 12
+        $js = '(function(){var f=new File('+ $jsx +');f.encoding="UTF-8";if(!f.open("r"))throw Error("JSX");var src=f.read();f.close();var old=$.global.PSGPT;try{eval(src);return $.global.PSGPT.placeArchive.apply(null,'+$json+');}finally{$.global.PSGPT=old;}}())'
+        $reply = $photoshop.DoJavaScript($js)
+    } finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($photoshop) }
+    if (!$reply.StartsWith('OK|')) { throw "置入失败 $reply" }
+    $parts=$reply.Split('|')
+    if($job -and $parts.Length -ge 7){
+        $receipt=@{documentId=[int]$parts[1];layerId=[int]$parts[2];name=[Uri]::UnescapeDataString($parts[3]);warning=$parts[4];colorStatus=$parts[5];colorPreview=($parts[6] -eq '1');options=$options;placedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()}
+        $dest=Join-Path $job 'placed.json'
+        $temp=$dest+'.'+[guid]::NewGuid().ToString('N')
+        [IO.File]::WriteAllText($temp,($receipt | ConvertTo-Json -Depth 12))
+        if([IO.File]::Exists($dest)){[IO.File]::Replace($temp,$dest,[NullString]::Value)}else{[IO.File]::Move($temp,$dest)}
+    }
+    $detail=if($parts.Length -ge 7){@($parts[4],$parts[5]) -join ' '}else{$parts[1]}
+    return "已置入 Photoshop，成图可回看。 $detail"
 }
 $placeButton.Add_Click({
     if ($album.busy -or !$album.selected) { return }

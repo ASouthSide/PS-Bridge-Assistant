@@ -31,7 +31,7 @@ var PSGPT = (function () {
         var mask = new ActionReference();
         mask.putEnumerated(c("Chnl"), c("Chnl"), c("Msk "));
         change.putReference(c("At  "), mask);
-        change.putEnumerated(c("Usng"), c("UsrM"), c(mode === "black" ? "HdAl" : mode === "white" ? "RvlA" : "RvlS"));
+        change.putEnumerated(c("Usng"), c("UsrM"), c(mode === "black" ? "HdAl" : (mode === "white" ? "RvlA" : "RvlS")));
         executeAction(c("Mk  "), change, DialogModes.NO);
     }
     function layerPath(doc, layer) {
@@ -76,14 +76,14 @@ var PSGPT = (function () {
     // Photoshop 27.6 does not copy the live selection into a duplicate.
     function duplicateWithSelection(original) {
         var state=original.activeHistoryState, alpha=null, copy=null;
-        var name="PSGPT_selection_"+new Date().getTime()+"_"+Math.floor(Math.random()*1000000);
+        var name="PS Bridge_selection_"+new Date().getTime()+"_"+Math.floor(Math.random()*1000000);
         try {
             try {
                 alpha=original.channels.add();
                 alpha.name=name;
                 original.activeChannels=original.componentChannels;
                 original.selection.store(alpha);
-                copy=original.duplicate("PSGPT 临时参考",true);
+                copy=original.duplicate("PS Bridge 临时参考",true);
             } finally {
                 app.activeDocument=original;
                 if(alpha) {
@@ -104,7 +104,7 @@ var PSGPT = (function () {
             throw Error("无法将选区复制到临时文档："+error.message);
         }
     }
-    function captureFiles(folder,id,kind,outputName) {
+    function captureFiles(folder,id,kind,outputName,region) {
         var original=selectDocument(id);
         app.activeDocument=original;
         var width=original.width.as("px"),height=original.height.as("px");
@@ -121,10 +121,14 @@ var PSGPT = (function () {
             bounds=[Math.max(0,Math.floor(bounds[0])),Math.max(0,Math.floor(bounds[1])),
                 Math.min(width,Math.ceil(bounds[2])),Math.min(height,Math.ceil(bounds[3]))];
         }
+        if(kind==="edit" && region && region.pad>0){
+            var pad=Math.min(4096,region.pad);
+            bounds=[Math.max(0,bounds[0]-pad),Math.max(0,bounds[1]-pad),Math.min(width,bounds[2]+pad),Math.min(height,bounds[3]+pad)];
+        }
         if(bounds[2]<=bounds[0] || bounds[3]<=bounds[1]) throw Error("参考范围没有可用像素。");
         var work=null;
         try {
-            work=kind==="layer" ? original.duplicate("PSGPT 临时参考",false) : duplicateWithSelection(original);
+            work=kind==="layer" ? original.duplicate("PS Bridge 临时参考",false) : duplicateWithSelection(original);
             if(kind==="edit" || kind==="selection") {
                 // Paint the feathered selection on a separate black layer.
                 var selection=work.channels.add();
@@ -135,6 +139,10 @@ var PSGPT = (function () {
                 work.selection.selectAll();
                 work.selection.fill(color(0));
                 work.selection.load(selection);
+                if(kind==="edit" && region){
+                    if(region.shrink>0)work.selection.contract(Math.min(100,region.shrink));
+                    if(region.feather>0)work.selection.feather(Math.min(250,region.feather));
+                }
                 work.selection.fill(color(255));
                 work.selection.deselect();
                 pngMask(work,folder,bounds);
@@ -142,7 +150,7 @@ var PSGPT = (function () {
                     work.close(SaveOptions.DONOTSAVECHANGES);
                     work=null;
                     app.activeDocument=original;
-                    work=original.duplicate("PSGPT 临时参考",true);
+                    work=original.duplicate("PS Bridge 临时参考",true);
                 } else {
                     matte.remove();
                     work.activeChannels=work.componentChannels;
@@ -175,7 +183,7 @@ var PSGPT = (function () {
         }
     }
     function pngMask(source,folder,bounds) {
-        var mask=source.duplicate("PSGPT 临时选区",true);
+        var mask=source.duplicate("PS Bridge 临时选区",true);
         try {
             mask.selection.deselect();
             if(mask.mode!==DocumentMode.RGB) mask.changeMode(ChangeMode.RGB);
@@ -237,7 +245,7 @@ var PSGPT = (function () {
         var original=selectDocument(id), copy=null;
         app.activeDocument=original;
         try {
-            copy=original.duplicate("PSGPT 置入基准",true);
+            copy=original.duplicate("PS Bridge 置入基准",true);
             if(copy.mode!==DocumentMode.RGB) copy.changeMode(ChangeMode.RGB);
             if(copy.bitsPerChannel!==BitsPerChannelType.EIGHT) copy.bitsPerChannel=BitsPerChannelType.EIGHT;
             resizeReference(copy);
@@ -258,7 +266,7 @@ var PSGPT = (function () {
     function nativeAlignmentOffset(original,target,reference) {
         var targetPath=layerPath(original,target), refPath=layerPath(original,reference), clone=null;
         try {
-            clone=original.duplicate("PSGPT 对齐分析",false);
+            clone=original.duplicate("PS Bridge 对齐分析",false);
             app.activeDocument=clone;
             clone.selection.deselect();
             var a=layerAt(clone,targetPath), b=layerAt(clone,refPath);
@@ -303,6 +311,49 @@ var PSGPT = (function () {
         }
         return tools.join("、");
     }
+    function editableCorrection(doc,layer,plan,skin){
+        if(!plan)throw Error("缺少色调分析数据。");
+        var c=charIDToTypeID,tools=[],group=doc.layerSets.add();group.name="置入校色 · 可关闭";
+        group.move(layer,ElementPlacement.PLACEBEFORE);
+        group.blendMode=BlendMode.NORMAL;
+        var base=layer.duplicate(group,ElementPlacement.INSIDE);
+        base.name="校色基准";doc.activeLayer=base;
+        function adjustment(type,value,label){
+            var mk=new ActionDescriptor(),ref=new ActionReference(),use=new ActionDescriptor();
+            ref.putClass(c("AdjL"));mk.putReference(c("null"),ref);
+            use.putObject(c("Type"),c(type),value);mk.putObject(c("Usng"),c("AdjL"),use);
+            executeAction(c("Mk  "),mk,DialogModes.NO);
+            var adjustmentLayer=doc.activeLayer;adjustmentLayer.name=label;
+            adjustmentLayer.grouped=true;tools.push(label);
+        }
+        function numbers(a){var list=new ActionList();for(var i=0;i<a.length;i++)list.putInteger(a[i]);return list;}
+        var d=new ActionDescriptor(),list=new ActionList(),chan=new ActionDescriptor(),rgb=new ActionReference();
+        rgb.putEnumerated(c("Chnl"),c("Chnl"),c("Cmps"));chan.putReference(c("Chnl"),rgb);
+        if(plan.kind==="curves"||plan.kind==="brightness"){
+            var pts=new ActionList(),values=plan.points||[[0,0],[128,128+plan.brightness],[255,255]];
+            for(var i=0;i<values.length;i++){
+                var pt=new ActionDescriptor();pt.putDouble(c("Hrzn"),values[i][0]);pt.putDouble(c("Vrtc"),values[i][1]);pts.putObject(c("Pnt "),pt);
+            }
+            chan.putList(c("Crv "),pts);list.putObject(c("CrvA"),chan);d.putList(c("Adjs"),list);adjustment("Crvs",d,"曲线");
+        }else if(plan.kind==="levels"){
+            chan.putList(c("Inpt"),numbers([0,255]));chan.putDouble(c("Gmm "),plan.gamma);
+            list.putObject(c("LvlA"),chan);d.putList(c("Adjs"),list);adjustment("Lvls",d,"色阶");
+        }
+        if(plan.balance){
+            var bal=new ActionDescriptor();bal.putList(c("MdtL"),numbers(plan.balance));bal.putBoolean(c("PrsL"),true);
+            adjustment("ClrB",bal,"色彩平衡");
+        }
+        if(!tools.length)throw Error("没有适用的调整项。");
+        doc.activeLayer=group;
+        if(skin){
+            var desc=new ActionDescriptor();desc.putEnumerated(s("colors"),s("colors"),s("skinTone"));
+            desc.putInteger(s("fuzziness"),40);executeAction(s("colorRange"),desc,DialogModes.NO);
+            doc.selection.invert();maskFromSelection();doc.selection.deselect();tools.push("肤色保护");
+        }
+        group.link(layer);
+        doc.activeLayer=layer;
+        return {layer:layer,status:"剪贴校色 · "+tools.join("、"),applied:true};
+    }
     function colorPlacement(doc,layer,reference,options) {
         if(options.tone && options.tone.kind==="balanced")
             return {layer:layer,status:"与原画面色调接近，保留原色",applied:false};
@@ -320,6 +371,10 @@ var PSGPT = (function () {
                 method="匹配颜色";
             }
             return {layer:doc.activeLayer,status:"已校色 · "+method,applied:true};
+        }
+        if(options.editable||options.skin){
+            try{return editableCorrection(doc,layer,options.tone,options.skin);}
+            catch(err){doc.activeHistoryState=history;return {layer:doc.activeLayer,status:"剪贴校色未完成，已保留原色 · "+String(err.message).replace(/[|\r\n]/g," "),applied:false,problem:true};}
         }
         try { return adjust(true); }
         catch(_) {
@@ -348,7 +403,7 @@ var PSGPT = (function () {
         var service=names.hasOwnProperty(provider)?names[provider]:provider;
         if(service==="Gemini" || service==="OpenAI") service+=" API";
         return ["AI插件生成",part(preset,"自定义"),w+"×"+h,part(service,"未知渠道"),
-            part(String(taskId||"").replace(/^psgpt-/,""),"未知编号")].join("_");
+            part(String(taskId||"").replace(/^(?:ps bridge|psgpt)-/,""),"未知编号")].join("_");
     }
     function visibleBackground(doc) {
         try { if(doc.backgroundLayer.visible) return doc.backgroundLayer; } catch (_) {}
@@ -414,7 +469,7 @@ var PSGPT = (function () {
                     layer=doc.activeLayer;
                 }
             }
-            if(options.match) {
+            if(options.match && !(options.editable||options.skin)) {
                 var colorResult=colorPlacement(doc,layer,reference,options);
                 layer=colorResult.layer;
                 placedId=layer.id;
@@ -437,6 +492,12 @@ var PSGPT = (function () {
                     maskFromSelection(options.mask==="black" ? "black" : "white");
                 }
             }
+            if(options.match && (options.editable||options.skin)){
+                selectLayerId(placedId,false);doc.selection.deselect();
+                var editableResult=colorPlacement(doc,doc.activeLayer,reference,options);
+                if(report){report.status=editableResult.status;report.applied=editableResult.applied;}
+                if(editableResult.problem)warnings.push(editableResult.status);
+            }
             if(previous){doc.selection.load(previous);previous.remove();}else{doc.selection.deselect();}
             // Removing the temporary matte can invalidate a DOM layer reference.
             if(doc.activeLayer.id!==placedId) {
@@ -453,6 +514,27 @@ var PSGPT = (function () {
             else doc.close(SaveOptions.DONOTSAVECHANGES);
             throw error;
         }
+    }
+    function placeWithReceipt(folder,id,w,h,kind,range,rw,rh,file,taskId,preset,provider,options){
+        var expected=generatedLayerName(taskId,preset,provider,rw,rh);
+        var doc=id?selectDocument(id):null,prior=null;
+        var seen=$.global.PSBridgeReceipts || ($.global.PSBridgeReceipts={});
+        var last=seen[taskId];
+        if(!doc && last)doc=documentIfOpen(last.doc);
+        if(doc) visitLayers(doc,"",function(candidate){
+            if(candidate.name===expected || (last && last.doc===doc.id && last.layer===candidate.id))prior=candidate;
+        });
+        if(prior && !confirm("此任务已有图层「"+prior.name+"」。是否另放一份？",true)){
+            app.activeDocument=doc;
+            doc.activeLayer=prior;
+            return [doc.id,prior.id,encodeURIComponent(prior.name),"已定位已有图层，未重复置入","",0].join("|");
+        }
+        var report={};
+        var warning=placeFile(folder,id,w,h,kind,range,rw,rh,file,taskId,preset,provider,options,report);
+        doc=app.activeDocument;
+        var layer=doc.activeLayer;
+        seen[taskId]={doc:doc.id,layer:layer.id};
+        return [doc.id,layer.id,encodeURIComponent(layer.name),warning,report.status||"",report.preview?"1":""].join("|");
     }
     function placeElements(folder,id,rw,rh,parts,taskId,preset,provider,options) {
         if(!parts || !parts.length) throw Error("请先确认要生成的独立元素。");
@@ -599,7 +681,163 @@ var PSGPT = (function () {
         try { return selectDocument(id); } catch (_) { return null; }
     }
     return {
-        selectionRevision:10,
+        selectionRevision:12,
+        studioGrid:function(id,t,folder){return run(function(){
+            var d=selectDocument(id);app.activeDocument=d;var h=d.activeHistoryState,copy=null;
+            try{
+                selectLayerId(t,false);var target=d.activeLayer;
+                copy=app.open(new File(folder+"/result.png"));
+                if(copy.width.as("px")!==d.width.as("px")||copy.height.as("px")!==d.height.as("px"))throw Error("画布已改变，请重新预览。");
+                var result=copy.activeLayer.duplicate(target,ElementPlacement.PLACEBEFORE);
+                app.activeDocument=d;result.name=target.name+" · 网格对齐";d.activeLayer=result;return "";
+            }catch(e){app.activeDocument=d;d.activeHistoryState=h;throw e;}
+            finally{if(copy)copy.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=d;}
+        });},
+        studioDocs:function(){return run(function(){
+            var a=[];for(var i=0;i<app.documents.length;i++){var d=app.documents[i];a.push(d.id+","+encodeURIComponent(d.name));}return a.join("|");
+        });},
+        studioActivate:function(id){return run(function(){app.activeDocument=selectDocument(id);return "";});},
+        studioGroup:function(id,ids,name){return run(function(){
+            var d=selectDocument(id);app.activeDocument=d;var h=d.activeHistoryState;
+            try{
+                var group=d.layerSets.add();group.name=name;
+                for(var i=ids.length-1;i>=0;i--){selectLayerId(ids[i],false);d.activeLayer.move(group,ElementPlacement.INSIDE);}
+                return String(group.id);
+            }catch(err){d.activeHistoryState=h;throw err;}
+        });},
+        studioAction:function(set,name){return run(function(){app.doAction(name,set);return "";});},
+        studioZone:function(id,op,names,force){return run(function(){
+            var d=selectDocument(id),prefix="PS Bridge • ",channels=[],labels=[],i,j,c;
+            if(d.id!==app.activeDocument.id)throw Error("请先切回原文档。");
+            var size=d.width.as("px")+"x"+d.height.as("px"),h=d.activeHistoryState;
+            for(i=0;i<d.channels.length;i++){
+                c=d.channels[i];if(c.name.indexOf(prefix)!==0)continue;
+                if(op==="list")labels.push(encodeURIComponent(c.name.substring(prefix.length)));
+                else for(j=0;j<names.length;j++)if(c.name===prefix+names[j])channels.push(c);
+            }
+            if(op==="list")return labels.join("|");
+            try{
+                if(op==="save"){
+                    if(!names[0]||names[0].length>60)throw Error("请输入 1 到 60 字的名称。");
+                    d.selection.bounds;
+                    c=d.channels.add();c.name=prefix+names[0]+" "+(new Date()).getTime().toString().slice(-5)+" • "+size;d.selection.store(c);
+                    d.activeChannels=d.componentChannels;return "";
+                }
+                if(channels.length!==names.length)throw Error("同名或缺少通道，请检查名称。");
+                for(i=0;i<channels.length;i++)if(!force&&channels[i].name.split(" • ").pop()!==size)return "size";
+                for(i=0;i<channels.length;i++){
+                    if(op==="删除")channels[i].remove();
+                    else d.selection.load(channels[i],op==="从当前选区减去"?SelectionType.DIMINISH:(i?SelectionType.EXTEND:SelectionType.REPLACE));
+                }
+                return "";
+            }catch(e){d.activeHistoryState=h;throw e;}
+        });},
+        studioSample:function(id,layerId,folder,name,mode){return run(function(){
+            var doc=selectDocument(id),copy=null,target;
+            app.activeDocument=doc;
+            visitLayers(doc,"",function(l){if(l.id===layerId)target=l;});
+            if(!target)throw Error("图层已失效。");
+            var indices=layerPath(doc,target);
+            try{
+                copy=mode==="lock"?duplicateWithSelection(doc):doc.duplicate("PS Bridge 取样",false);
+                app.activeDocument=copy;
+                if(mode==="lock"){
+                    copy.selection.bounds;
+                    var chan=copy.channels.add();copy.selection.store(chan);copy.activeChannels=copy.componentChannels;
+                    copy.activeLayer=copy.artLayers.add();copy.selection.selectAll();copy.selection.fill(color(0));
+                    copy.selection.load(chan);copy.selection.fill(color(255));copy.selection.deselect();copy.flatten();
+                }else{
+                    copy.selection.deselect();isolateLayer(copy,indices);
+                    if(mode==="unmasked"){
+                        var del=new ActionDescriptor(),ref=new ActionReference();ref.putEnumerated(s("channel"),s("channel"),s("mask"));
+                        del.putReference(s("null"),ref);del.putBoolean(s("apply"),false);executeAction(s("delete"),del,DialogModes.NO);
+                    }
+                    if(mode==="mask"){
+                        var rr=new ActionReference(),ds=new ActionDescriptor(),mr=new ActionReference();
+                        rr.putProperty(s("channel"),s("selection"));ds.putReference(s("null"),rr);
+                        mr.putEnumerated(s("channel"),s("channel"),s("mask"));ds.putReference(s("to"),mr);
+                        executeAction(s("set"),ds,DialogModes.NO);
+                        var saved=copy.channels.add();copy.selection.store(saved);copy.activeChannels=copy.componentChannels;
+                        copy.activeLayer=copy.artLayers.add();copy.selection.selectAll();copy.selection.fill(color(0));copy.selection.load(saved);copy.selection.fill(color(255));copy.selection.deselect();copy.flatten();
+                    }
+                }
+                if(copy.mode!==DocumentMode.RGB)copy.changeMode(ChangeMode.RGB);
+                png(copy,folder,name);return "";
+            }finally{if(copy)copy.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc;}
+        });},
+        studioMatte:function(id,targetId,folder,defringe){return run(function(){
+            var d=selectDocument(id);app.activeDocument=d;var h=d.activeHistoryState;
+            try{
+                selectLayerId(targetId,false);var copy=d.activeLayer.duplicate();d.activeLayer=copy;copy.name+=" · 精修蒙版";
+                d.selection.deselect();var del=new ActionDescriptor(),ref=new ActionReference();
+                ref.putEnumerated(s("channel"),s("channel"),s("mask"));del.putReference(s("null"),ref);
+                del.putBoolean(s("apply"),false);executeAction(s("delete"),del,DialogModes.NO);
+                if(defringe){
+                    if(copy.kind!==LayerKind.NORMAL)copy.rasterize(RasterizeType.ENTIRELAYER);
+                    var desc=new ActionDescriptor();desc.putUnitDouble(s("width"),s("pixelsUnit"),defringe);
+                    executeAction(s("defringe"),desc,DialogModes.NO);
+                }
+                applySavedMask(d,copy,folder,0,0,d.width.as("px"),d.height.as("px"));
+                selectLayerId(targetId,false);d.activeLayer.visible=false;selectLayerId(copy.id,false);return "";
+            }catch(e){d.activeHistoryState=h;throw Error("请确认当前图层有像素蒙版且可编辑。"+e.message);}
+        });},
+        studioActive:function(){return run(function(){return String(app.activeDocument.activeLayer.id);});},
+        studioTone:function(id){return run(function(){
+            var doc=selectDocument(id);app.activeDocument=doc;var dup=doc.duplicate("PS Bridge 调色",true);
+            try{
+                dup.activeLayer.autoLevels();var result=dup.activeLayer.duplicate(doc,ElementPlacement.PLACEATBEGINNING);
+                app.activeDocument=doc;result.name="自动色阶";doc.activeLayer=result;
+            }finally{dup.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc;}
+            return "";
+        });},
+        studioFile:function(op,source,id){return run(function(){
+            var old=app.documents.length?app.activeDocument:null,d,f=new File(source),opened=null;
+            if(op==="open"){
+                for(var i=0;i<app.documents.length;i++){
+                    var same=false;try{same=app.documents[i].fullName.fsName===f.fsName;}catch(_){}
+                    if(same)throw Error("源文件已在编辑，请先关闭。");
+                }
+                try{
+                    opened=app.open(f);d=opened.duplicate("PS Bridge 批处理副本",false);
+                }finally{if(opened)opened.close(SaveOptions.DONOTSAVECHANGES);}
+                app.activeDocument=d;return String(d.id);
+            }
+            d=selectDocument(id);app.activeDocument=d;
+            if(op==="save"){
+                if(f.exists)throw Error("输出已存在，停止覆盖。");
+                var opt=new PhotoshopSaveOptions();opt.layers=true;d.saveAs(f,opt,true,Extension.LOWERCASE);
+            }
+            if(op==="close")d.close(SaveOptions.DONOTSAVECHANGES);
+            return "";
+        });},
+        studioVerify:function(folder){return run(function(){
+            var old=app.documents.length?app.activeDocument:null,a=null,b=null,src=null,log=[];
+            try{
+                src=app.documents.add(px(120),px(80),72,"PS Bridge 标记",NewDocumentMode.RGB,DocumentFill.TRANSPARENT);
+                var corners=[[0,0],[115,75],[0,75],[115,0]];
+                for(var i=0;i<4;i++){
+                    var x=corners[i][0],y=corners[i][1];
+                    src.selection.select([[x,y],[x+5,y],[x+5,y+5],[x,y+5]]);src.selection.fill(color(255));
+                }
+                src.selection.deselect();png(src,folder,"result.png");
+                src.selection.selectAll();src.selection.fill(color(255));src.flatten();png(src,folder,"selection.png");
+                src.close(SaveOptions.DONOTSAVECHANGES);src=null;
+                a=app.documents.add(px(240),px(160),72,"PS Bridge 自检");
+                b=app.documents.add(px(32),px(32),72,"PS Bridge 切换测试");
+                for(var j=0;j<3;j++){
+                    app.activeDocument=b;
+                    placeFile(folder,a.id,j===2?120:240,j===2?80:160,j?"edit":"text",j===2?"6,4,114,76":"12,8,132,88",120,80,null,"test"+j,"","",{},null);
+                    var l=a.activeLayer,actual=pixels(l.bounds),expected=[[0,0,240,160],[12,8,132,88],[12,8,228,152]][j];
+                    if(app.activeDocument.id!==a.id||!l.id)throw Error("文档或图层不匹配。");
+                    for(var k=0;k<4;k++)if(Math.abs(actual[k]-expected[k])>2)throw Error("置入范围异常 "+j+" "+l.name+" #"+l.id+" "+actual.join(","));
+                    log.push(["切换文档与整图","选区","缩放"][j]+" #"+l.id+" · "+actual.join(","));
+                }
+                return log.join("\n");
+            }finally{
+                if(src)src.close(SaveOptions.DONOTSAVECHANGES);if(b)b.close(SaveOptions.DONOTSAVECHANGES);
+                if(a)a.close(SaveOptions.DONOTSAVECHANGES);if(old)app.activeDocument=old;
+            }
+        });},
         focusPlacement:function(id,layerId,name){
             return run(function(){
                 var original=app.documents.length ? app.activeDocument : null;
@@ -644,7 +882,8 @@ var PSGPT = (function () {
                 });
                 if (!target || !reference || targetId === referenceId) throw Error("图层已变化，请重新选择参考图层。");
                 var targetPath = layerPath(original, target), referencePath = layerPath(original, reference);
-                var shift = mode === "color" ? null : alignmentOffset(original, target, reference, mode);
+                var shift=null;
+                if(mode!=="color")try{shift=alignmentOffset(original,target,reference,mode);}catch(_){throw Error("纹理不足或内容不匹配，已保留原位置。");}
                 var historyName = original.activeHistoryState.name, historyLength = original.historyStates.length;
                 var preview = original.duplicate("PS 桥接预览 - " + token, false);
                 try {
@@ -655,7 +894,7 @@ var PSGPT = (function () {
                     app.activeDocument = preview;
                     preview.selection.deselect();
                     var result = pTarget.duplicate(pTarget, ElementPlacement.PLACEBEFORE);
-                    result.name = pTarget.name + " · " + (mode === "color" ? "校色" : mode === "align" ? "中心对齐" : "内容对齐");
+                    result.name = pTarget.name + " · " + (mode === "color" ? "校色" : (mode === "align" ? "中心对齐" : "内容对齐"));
                     result.visible = true;
                     preview.activeLayer = result;
                     var baseline = preview.activeHistoryState;
@@ -669,7 +908,7 @@ var PSGPT = (function () {
                     app.activeDocument = original;
                     throw error;
                 }
-                return "";
+                return shift?"错位 ΔX "+shift.dx+" px · ΔY "+shift.dy+" px":"Photoshop 匹配颜色 · 在临时文档实时预览";
             });
         },
         updateMatch:function(token, settings){
@@ -770,12 +1009,12 @@ var PSGPT = (function () {
                 return [app.version,d.id,d.width.as("px"),d.height.as("px"),$.global.PSGPTSession].join("|");
             });
         },
-        capture:function(folder,id,kind,outputName){return run(function(){return captureFiles(folder,id,kind,outputName);});},
+        capture:function(folder,id,kind,outputName,region){return run(function(){return captureFiles(folder,id,kind,outputName,region);});},
         placeArchive:function(file,rw,rh,folder,id,w,h,kind,range,taskId,preset,provider,options){
             return run(function(){
                 var current=app.documents.length ? app.activeDocument.id : 0;
                 if(kind==="edit" && (!current || current!==id)) throw Error("请先切回原局部重绘文档，再确认置入。");
-                return placeFile(folder,current,w,h,kind,range,rw,rh,file,taskId,preset,provider,options);
+                return placeWithReceipt(folder,current,w,h,kind,range,rw,rh,file,taskId,preset,provider,options);
             });
         },
         place:function(folder,id,w,h,kind,range,rw,rh,taskId,preset,provider,options){
@@ -783,10 +1022,7 @@ var PSGPT = (function () {
         },
         placeRetained:function(folder,id,w,h,kind,range,rw,rh,taskId,preset,provider,options){
             return run(function(){
-                var report={};
-                var warning=placeFile(folder,id,w,h,kind,range,rw,rh,null,taskId,preset,provider,options,report);
-                var doc=app.activeDocument, layer=doc.activeLayer;
-                return [doc.id,layer.id,encodeURIComponent(layer.name),warning,report.status,report.preview?"1":""].join("|");
+                return placeWithReceipt(folder,id,w,h,kind,range,rw,rh,null,taskId,preset,provider,options);
             });
         }
     };

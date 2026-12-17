@@ -263,7 +263,7 @@ function Show-HomeSettings {
             if ($cacheLimit.Value -ne $cacheSaved) {
                 $cacheTemp = $cacheSettings + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
                 try {
-                    [IO.File]::WriteAllText($cacheTemp,(@{limitMb=[int]$cacheLimit.Value} | ConvertTo-Json -Compress))
+                    [IO.File]::WriteAllText($cacheTemp,(@{limitMb=[int]$cacheLimit.Value;review=([bool]$raw.review)} | ConvertTo-Json -Compress))
                     if ([IO.File]::Exists($cacheSettings)) { [IO.File]::Replace($cacheTemp,$cacheSettings,[NullString]::Value) }
                     else { [IO.File]::Move($cacheTemp,$cacheSettings) }
                 } finally { if ([IO.File]::Exists($cacheTemp)) { [IO.File]::Delete($cacheTemp) } }

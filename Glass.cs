@@ -19,7 +19,7 @@ public sealed class BridgeLabel : Label {
 // local avoids changing the system's ClearType preference or the form's DPI mode.
 public sealed class BridgeLogView : RichTextBox {
     static readonly System.Text.RegularExpressions.Regex Header = new System.Text.RegularExpressions.Regex(
-        @"^(?:\[\d{4}-\d\d-\d\d [^\]]+\]\s*)?\[(ERROR|SUCCESS|INFO)\]\s*(?:psgpt-\d+-[a-f0-9]+\s*·\s*)?",
+        @"^(?:\[\d{4}-\d\d-\d\d [^\]]+\]\s*)?\[(ERROR|SUCCESS|INFO)\]\s*(?:(?:ps bridge|psgpt)-\d+-[a-f0-9]+\s*·\s*)?",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     static readonly System.Text.RegularExpressions.Regex Completed = new System.Text.RegularExpressions.Regex(
         @"^(?:Codex 后台桥接已启动|Codex 已用 ChatGPT 登录|Photoshop 插件已连接|成图已保留|已收到成图|提示词优化完成|角色识别完成|角色提示词编写完成|半合成提示词编写完成|Gemini App 提示词已回传|已置入 Photoshop|(?:生成|登录|连接|置入|保存|导出|操作|任务)?成功)(?:$|[（。 ·：:，])");

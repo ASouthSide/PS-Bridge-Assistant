@@ -137,6 +137,11 @@ async function main() {
             const matte=await api.loadLocalImage("job/repair-mask.png");
             const raster=document.createElement("canvas");raster.width=40;raster.height=40;
             const g=raster.getContext("2d");g.drawImage(matte,0,0);
+            await api.buildRepairMask({nativePath:"job"},"patched.png",{crop:{width:40,height:40},x:0,y:0,includes:(x,y)=>x<13&&y<13});
+            const scoped=await api.loadLocalImage("job/repair-result.png"),check=document.createElement("canvas").getContext("2d");
+            check.drawImage(scoped,0,0);
+            if(check.getImageData(9,9,1,1).data[0]!==224)throw Error("authorized patch missing");
+            for(let y=0;y<40;y++)for(let x=0;x<40;x++)if((x>=13||y>=13)&&check.getImageData(x,y,1,1).data[0]!==18)throw Error("unauthorized pixel changed");
             const {names,screenshots}=await api.stageReferences({nativePath:"job"},Array(12).fill("large.png"));
             const thumb=await api.loadLocalImage("job/"+names[11]);
             return {white:g.getImageData(9,9,1,1).data[0],black:g.getImageData(0,0,1,1).data[0],
