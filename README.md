@@ -10,6 +10,14 @@
 
 33 秒，1080p。快速了解安装引导、Photoshop 连接、成图预览和自定义排序。[观看配乐版](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.1/PS-Bridge-Promo.mp4) · [下载无声版](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.1/PS-Bridge-Promo-Silent.mp4)
 
+## 1.0.0.4 更新
+
+[下载安装包与校验文件](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.4) · [使用指南](操作指南.md)
+
+- Photoshop CEP 插件面板与 Windows 桌面助手全面升级为 Apple 风格视觉体系（Liquid Glass 毛玻璃卡片、System Blue 配色、iOS 开关、统一弹窗样式与主次按钮层级）。
+- 优化页面与卡片切换动画：顶部 Segmented 弹性滑动胶囊、平滑横向切页与卡片错峰进场、卡片折叠高度过渡与摘要微标、拖拽排序 FLIP 平滑补位，桌面端开启双缓冲绘制并同步升级侧边栏图标状态与切页缓动。
+- 优化常用交互细节：「Photoshop 来源」改为 2×2 可点选大芯片；提示词支持实时字数统计与 `Ctrl+Enter` 快捷提交；点击已选中分页自动滚回顶部；本地参考图拖放高亮提示。
+
 ## 1.0.0.3 更新
 
 [下载安装包与校验文件](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.3) · [使用指南](操作指南.md)

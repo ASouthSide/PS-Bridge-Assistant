@@ -1,6 +1,8 @@
-#Requires -Version 7
-param([string]$NodeZip, [string]$Output)
+﻿param([string]$NodeZip, [string]$Output)
 $ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $src=Split-Path -Parent $PSScriptRoot
 if(!$Output){$Output=Join-Path $src 'dist'}
 $out=[IO.Directory]::CreateDirectory($Output).FullName
@@ -27,8 +29,9 @@ function Copy-ReleaseFile($name,$dest){
 foreach($f in $appFiles){Copy-ReleaseFile $f $payload;Copy-ReleaseFile $f $repo}
 foreach($f in '.gitignore','packaging/Build.ps1','packaging/Install.ps1','packaging/Setup.cs','packaging/Launcher.cs','packaging/Icons.cs','tests/usage.js','tests/studio.cjs','tests/studio-ui.cjs','tests/vault.ps1','tests/photoshop.ps1','tests/photoshop.jsx','tests/image-cache.cjs','tests/panel-dialogs.cjs','tests/sources.cjs','tests/upscale-runninghub.cjs','Bridge.ps1'){Copy-ReleaseFile $f $repo}
 $vendor=Join-Path $src 'vendor/playwright-core'
+$srcPrefix=$src.TrimEnd('\','/')+'\'
 foreach($file in (Get-ChildItem $vendor -File -Recurse -Force)){
-    $name=[IO.Path]::GetRelativePath($src,$file.FullName)
+    $name=$file.FullName.Substring($srcPrefix.Length)
     Copy-ReleaseFile $name $repo
     Copy-ReleaseFile $name $payload
 }
@@ -47,8 +50,15 @@ $common=@('/nologo','/target:winexe','/platform:x64','/optimize+','/r:System.Dra
 & $csc @common "/out:$launcher" (Join-Path $PSScriptRoot 'Launcher.cs')
 if($LASTEXITCODE){throw 'Launcher failed'}
 $package=Join-Path $work 'payload.zip'
-[IO.Compression.ZipFile]::CreateFromDirectory($payload,$package)
-$setup=Join-Path $out 'PS-Bridge-Assistant-1.0.0.3-win-x64.exe'
+$zip=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Create)
+try{
+    $payloadPrefix=$payload.TrimEnd('\','/')+'\'
+    foreach($item in (Get-ChildItem $payload -File -Recurse -Force)){
+        $entryName=$item.FullName.Substring($payloadPrefix.Length).Replace('\','/')
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$item.FullName,$entryName,[IO.Compression.CompressionLevel]::Optimal)
+    }
+}finally{$zip.Dispose()}
+$setup=Join-Path $out 'PS-Bridge-Assistant-1.0.0.4-win-x64.exe'
 & $csc @common /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/resource:$package,payload" "/out:$setup" (Join-Path $PSScriptRoot 'Setup.cs')
 if($LASTEXITCODE){throw 'Setup failed'}
 $test=Start-Process -FilePath $setup -ArgumentList '--verify' -Wait -WindowStyle Hidden -PassThru
