@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -167,6 +167,7 @@ public static class BridgeGlass {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            if(!card && BridgeAppearance.Paint(g,c.ClientRectangle))return;
             using (var b = new LinearGradientBrush(c.ClientRectangle,
                 card ? Color.White : Color.FromArgb(244, 246, 251),
                 card ? Color.FromArgb(250, 251, 254) : Color.FromArgb(238, 242, 249), 135f))
@@ -209,6 +210,7 @@ public static class BridgeGlass {
     }
 
     public static void Style(Control container) {
+        if(container is Form)BridgeAppearance.RoundWindow((Form)container);
         EnableDoubleBuffer(container);
         var children = new Control[container.Controls.Count];
         container.Controls.CopyTo(children, 0);
@@ -261,6 +263,109 @@ public static class BridgeGlass {
                 Round(frame, 10, true);
             }
             if (c.HasChildren && !(c is ComboBox)) Style(c);
+        }
+    }
+}
+
+public static class BridgeAppearance {
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int size);
+    public static void RoundWindow(Form form){
+        if(form==null)return;
+        EventHandler apply=delegate{
+            if(form.WindowState==FormWindowState.Minimized)return;
+            int round=2;
+            try{if(DwmSetWindowAttribute(form.Handle,33,ref round,4)==0)return;}catch(DllNotFoundException){}
+            if(form.WindowState==FormWindowState.Maximized){form.Region=null;return;}
+            int r=12,w=form.Width,h=form.Height;if(w<2*r||h<2*r)return;
+            using(var path=new GraphicsPath()){
+                path.AddArc(0,0,r*2,r*2,180,90);path.AddArc(w-2*r,0,2*r,2*r,270,90);
+                path.AddArc(w-2*r,h-2*r,2*r,2*r,0,90);path.AddArc(0,h-2*r,2*r,2*r,90,90);
+                path.CloseFigure();form.Region=new Region(path);
+            }
+        };
+        form.HandleCreated+=apply;form.SizeChanged+=delegate{if(form.IsHandleCreated)apply(null,null);};
+        if(form.IsHandleCreated)apply(null,null);
+    }
+    static readonly string FileName=System.IO.Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),@"PS-GPT-Bridge\appearance.txt");
+    static Bitmap photo;
+    static Color color=Color.FromArgb(228,239,255);
+    static int effect=0,strength=38;
+    static string source="";
+    static BridgeAppearance(){
+        try{
+            var lines=System.IO.File.ReadAllLines(FileName);
+            color=Color.FromArgb(int.Parse(lines[0]));
+            effect=Math.Max(0,Math.Min(3,int.Parse(lines[1])));
+            strength=Math.Max(0,Math.Min(80,int.Parse(lines[2])));
+            source=lines[3];Reload();
+        }catch{source="";effect=0;}
+    }
+    static void Reload(){
+        Bitmap next=null;
+        if(source.Length>0){
+            if(source.StartsWith(@"\\")||!System.IO.Path.IsPathRooted(source))throw new ArgumentException("请选择本机图片。");
+            using(var original=Image.FromFile(source)){
+                float scale=Math.Min(1f,(effect==3?62f:1920f)/Math.Max(original.Width,original.Height));
+                next=new Bitmap(original,Math.Max(1,(int)(original.Width*scale)),Math.Max(1,(int)(original.Height*scale)));
+            }
+        }
+        if(photo!=null)photo.Dispose();photo=next;
+    }
+    public static bool Paint(Graphics g,Rectangle r){
+        if(effect==0)return false;
+        g.Clear(color);
+        if(photo!=null){
+            float scale=Math.Max((float)r.Width/photo.Width,(float)r.Height/photo.Height);
+            float w=photo.Width*scale,h=photo.Height*scale;
+            g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+            g.DrawImage(photo,(r.Width-w)/2,(r.Height-h)/2,w,h);
+        }
+        using(var veil=new SolidBrush(Color.FromArgb(255-strength*255/100,Color.White)))g.FillRectangle(veil,r);
+        if(effect==2)using(var b=new LinearGradientBrush(r,Color.FromArgb(108,255,255,255),Color.FromArgb(64,136,184,255),45f))g.FillRectangle(b,r);
+        return true;
+    }
+    public static void Edit(Form owner){
+        var saved=source;var oldColor=color;var oldMode=effect;var oldStrength=strength;
+        using(var win=new Form{Text="背景与效果",Font=owner.Font,Icon=owner.Icon,ClientSize=new Size(430,370),StartPosition=FormStartPosition.CenterParent,
+            MinimizeBox=false,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog,AutoScaleMode=AutoScaleMode.Dpi}){
+            var preview=new Panel();preview.SetBounds(22,20,386,125);BridgeGlass.Surface(preview,false);BridgeGlass.Round(preview,14,true);
+            var pick=new Button{Text="本地图片"};pick.SetBounds(22,158,117,38);
+            var tint=new Button{Text="选择底色"};tint.SetBounds(149,158,117,38);
+            var clear=new Button{Text="移除背景图"};clear.SetBounds(276,158,132,38);
+            var effects=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
+            effects.Items.AddRange(new object[]{"默认柔光","原色","柔光渐变","磨砂模糊"});effects.SelectedIndex=effect;effects.SetBounds(22,215,145,38);
+            var label=new Label();label.SetBounds(181,215,220,28);
+            var mix=new TrackBar{Maximum=80,Value=strength,TickStyle=TickStyle.None};mix.SetBounds(172,241,233,35);
+            var save=new Button{Text="保存",DialogResult=DialogResult.OK};save.SetBounds(293,300,115,43);
+            var cancel=new Button{Text="取消",DialogResult=DialogResult.Cancel};cancel.SetBounds(173,300,110,43);
+            var reset=new Button{Text="恢复默认"};reset.SetBounds(22,300,115,43);
+            win.Controls.AddRange(new Control[]{preview,pick,tint,clear,effects,label,mix,save,cancel,reset});
+            Action refresh=()=>{
+                effect=effects.SelectedIndex;strength=mix.Value;label.Text="背景浓度   "+strength+"%";
+                clear.Enabled=source.Length>0;preview.Invalidate();foreach(Form f in Application.OpenForms)f.Invalidate(true);
+            };
+            Action load=()=>{try{Reload();}catch{source="";Reload();MessageBox.Show(win,"图片无法读取，请重新选择本机图片。");}refresh();};
+            pick.Click+=delegate{using(var p=new OpenFileDialog{Filter="图片|*.png;*.jpg;*.jpeg;*.bmp"}){
+                if(p.ShowDialog(win)==DialogResult.OK){source=p.FileName;if(effect==0)effects.SelectedIndex=1;else load();}
+            }};
+            tint.Click+=delegate{using(var p=new ColorDialog{Color=color,FullOpen=true}){
+                if(p.ShowDialog(win)==DialogResult.OK){color=p.Color;source="";if(effect==0)effects.SelectedIndex=1;else load();}
+            }};
+            clear.Click+=delegate{source="";load();};
+            effects.SelectedIndexChanged+=delegate{effect=effects.SelectedIndex;load();};
+            mix.ValueChanged+=delegate{if(effect==0)effects.SelectedIndex=1;refresh();};
+            reset.Click+=delegate{source="";color=Color.FromArgb(228,239,255);mix.Value=38;effects.SelectedIndex=0;load();};
+            refresh();BridgeGlass.Style(win);win.CancelButton=cancel;
+            if(win.ShowDialog(owner)==DialogResult.OK){
+                try{
+                    System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(FileName));
+                    System.IO.File.WriteAllLines(FileName,new[]{color.ToArgb().ToString(),effect.ToString(),strength.ToString(),source});
+                    return;
+                }catch(Exception e){MessageBox.Show(owner,e.Message);}
+            }
+            source=saved;color=oldColor;strength=oldStrength;effect=oldMode;
+            try{Reload();}catch{source="";Reload();}
+            foreach(Form f in Application.OpenForms)f.Invalidate(true);
         }
     }
 }

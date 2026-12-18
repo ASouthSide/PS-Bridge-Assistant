@@ -95,6 +95,15 @@ async function removeRecord(root,record,now) {
     }finally{if(marker)await unlink(marker);}
 }
 
+async function diskUsage(dir){
+    let size=0;
+    for(const item of await fs.readdir(dir,{withFileTypes:true})){
+        const f=path.join(dir,item.name);
+        if(item.isFile())size+=(await stat(f))?.size||0;
+        else if(item.isDirectory()&&(taskName.test(item.name)||item.name==="job"))size+=await diskUsage(f);
+    }
+    return size;
+}
 async function maintain(root,known,log) {
     const now = Date.now();
     const bin=path.join(root,".ps-bridge-trash");
@@ -107,7 +116,7 @@ async function maintain(root,known,log) {
     }
     const settings = await read(path.join(root,"image-cache-settings.json"));
     const mb = Number.isSafeInteger(settings?.limitMb) && settings.limitMb >= 0 && settings.limitMb <= 1000000 ? settings.limitMb : 0;
-    const records = new Map();
+    const records = new Map(),referenced=new Set();
     const archiveDir = path.join(root,"results");
     if ((await stat(archiveDir))?.isDirectory()) {
         for (const item of await fs.readdir(archiveDir,{withFileTypes:true})) {
@@ -125,9 +134,14 @@ async function maintain(root,known,log) {
         const record = records.get(item.name) || {id:item.name,bytes:0};
         const status = await read(path.join(job,"status.json"));
         const task = await read(path.join(job,"task.json"));
+        if(task?.id===item.name){
+            const links=[task.sourceTask,task.series,...(Array.isArray(task.manifest)?task.manifest.map(x=>x?.sourceTask):[])];
+            for(const link of links)if(taskName.test(link)&&link!==item.name)referenced.add(link);
+        }
         if (status?.stage !== "done" || task?.id !== item.name) {
             record.protected = true;
-            if (record.archive) records.set(item.name,record);
+            record.bytes=await diskUsage(job)+record.bytes;
+            records.set(item.name,record);
             continue;
         }
         record.job = job;
@@ -135,15 +149,22 @@ async function maintain(root,known,log) {
         record.explicit = (await stat(path.join(job,"evict-image-cache")))?.isFile();
         record.locked=!!(await stat(path.join(job,"keep-cache")));
         record.keepArchive=record.explicit && (await fs.readFile(path.join(job,"evict-image-cache"),"utf8"))==="keep-archive";
-        record.protected = record.locked || await hasPreview(job,now) || (record.pending && !record.explicit);
+        record.protected = record.locked || !!await stat(path.join(job,"workflow-hold")) ||
+            !!await stat(path.join(job,"placing.json")) || await hasPreview(job,now) || (record.pending && !record.explicit);
+        record.previewBytes=0;record.sourceBytes=0;
         for (const file of await fs.readdir(job,{withFileTypes:true})) {
-            if (file.isFile() && imageName.test(file.name)) record.bytes += (await stat(path.join(job,file.name)))?.size || 0;
+            if(file.isFile()&&imageName.test(file.name)){
+                const n=(await stat(path.join(job,file.name)))?.size||0;record.bytes+=n;
+                if(/^placement-/.test(file.name))record.previewBytes+=n;
+                else if(/^(reference|attachment|selection)/.test(file.name))record.sourceBytes+=n;
+            }
         }
         records.set(item.name,record);
     }
+    for(const id of referenced)if(records.has(id))records.get(id).protected=true;
     let bytes = [...records.values()].reduce((total,item)=>total+item.bytes,0);
     let removed = 0;
-    const inventory=[...records.values()].map(({id,bytes,protected:held,locked})=>({id,bytes,held,locked}));
+    const inventory=[...records.values()].map(({id,bytes,protected:held,locked,previewBytes,sourceBytes})=>({id,bytes,held,locked,previewBytes,sourceBytes}));
     const candidates=[];
     let projected=bytes;
     for (const record of [...records.values()].sort((a,b)=>Number(a.id.split("-")[1]) - Number(b.id.split("-")[1]))) {
@@ -163,7 +184,7 @@ async function maintain(root,known,log) {
         }
     }
     if (removed) log("INFO","已清理 "+removed+" 项成图缓存。");
-    return {bytes,inventory,candidates,protectedBytes:[...records.values()].reduce((sum,item)=>sum+(item.protected?item.bytes:0),0)};
+    return {bytes,inventory,candidates,trashBytes:(await stat(bin))?.isDirectory()?await diskUsage(bin):0,protectedBytes:[...records.values()].reduce((sum,item)=>sum+(item.protected?item.bytes:0),0)};
 }
 
 module.exports = {maintain};

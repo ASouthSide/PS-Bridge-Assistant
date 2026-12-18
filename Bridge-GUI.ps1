@@ -73,7 +73,7 @@ $theme = @{
     Warning = Get-Color '#B26A00'
     Error = Get-Color '#D70015'
 }
-$form = New-Object Windows.Forms.Form
+$form = if ($BridgeWindow) { $BridgeWindow } else { New-Object Windows.Forms.Form }
 $form.Text = 'PS 桥接助手'
 $form.Icon = [Drawing.Icon]::new((Join-Path $PSScriptRoot 'bridge.ico'),32,32)
 $form.StartPosition = 'CenterScreen'
@@ -348,6 +348,7 @@ function Show-UsageError {
 }
 
 function Update-CodexUsage {
+    if($BridgeTest){return}
     if ($script:usageProcess) {
         if (!$script:usageProcess.HasExited -or !$script:usageOutput.IsCompleted) { return }
         try {
@@ -480,14 +481,17 @@ function Update-BridgeLog {
 $followLog.Add_CheckedChanged({ if ($followLog.Checked) { Update-BridgeLog } })
 
 function Test-BridgeLock {
-    if (!(Test-Path -LiteralPath $lockPath)) { return $false }
-    try {
-        $lock = [IO.File]::Open($lockPath, 'Open', 'Read', 'None')
-        $lock.Dispose()
-        return $false
-    } catch [IO.IOException] {
-        return $true
+    # The worker can outlive its launcher. Both keep their respective files open.
+    foreach ($file in @($lockPath, (Join-Path $root 'codex-worker.pid'))) {
+        if (![IO.File]::Exists($file)) { continue }
+        try {
+            $probe = [IO.File]::Open($file, 'Open', 'Read', 'None')
+            $probe.Dispose()
+        } catch [IO.IOException] {
+            if (($_.Exception.HResult -band 65535) -in 32,33) { return $true }
+        }
     }
+    return $false
 }
 
 function Read-BridgeState {
@@ -606,6 +610,7 @@ function Update-BridgeStatus {
         if ($script:launchProcess.ExitCode -ne 0 -and !$locked) {
             $script:launchError = '启动失败，请查看交接目录下的 bridge-launch-error.log。'
         }
+        if ($BridgeWindow) { [BridgeApplication]::ReleaseWorker() }
         $script:launchProcess.Dispose()
         $script:launchProcess = $null
     }
@@ -639,13 +644,20 @@ $startButton.Add_Click({
     try {
         if (Test-BridgeLock) { return }
         $script:launchError = ''
+        if ($BridgeWindow) {
+            try { $codex = Find-CodexExecutable } catch { $codex = 'codex.exe' }
+            if ($BridgeTest) { $codex=Join-Path $root 'missing-test-codex.exe' }
+            $script:launchProcess = [BridgeApplication]::StartWorker($codex)
+        } else {
         $exe = Join-Path $PSHOME 'powershell.exe'
         $arguments = '-NoProfile -STA -ExecutionPolicy RemoteSigned -File "' + $launcher + '" -Directory "' + $root + '"'
         $script:launchProcess = Start-Process -FilePath $exe -ArgumentList $arguments `
             -WorkingDirectory $PSScriptRoot -WindowStyle Hidden `
             -RedirectStandardOutput $outputLog -RedirectStandardError $errorLog -PassThru
+        }
         Update-BridgeStatus
     } catch {
+        if($BridgeTest){throw}
         [void][Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, '启动助手失败')
     }
 })
@@ -714,6 +726,7 @@ function Start-TrayAction([string]$action) {
 }
 
 function Update-TrayAction {
+    if($BridgeWindow -and $script:launchProcess -and $script:launchProcess.HasExited){[BridgeApplication]::ReleaseWorker()}
     $action = $script:trayAction
     if (!$action) { return }
     $now = [DateTimeOffset]::UtcNow
@@ -754,6 +767,11 @@ $timer.Add_Tick({
     if ($script:trayAction) {
         Update-TrayAction
         if ($script:trayAction) { return }
+    }
+    if ($BridgeTest -and !$script:trayAction) {
+        $script:smokeTicks++
+        if ((Test-Path -LiteralPath $heartbeat) -and $script:smokeTicks -ge 2) { Start-TrayAction 'Exit' }
+        if ($script:smokeTicks -gt 12) { [Windows.Forms.Application]::Exit() }
     }
     if ($script:quotaRequested -and ((Get-Date)-$script:quotaRequested).TotalSeconds -ge 5) {
         $refreshMeters.Text='刷新额度'
@@ -818,7 +836,7 @@ try {
         if($StartInTray){$form.Hide();$form.Opacity=1}
         if($Tutorial){Show-BridgeGuide}
     })
-    [Windows.Forms.Application]::Run($form)
+    if ($BridgeWindow) { [BridgeApplication]::RunWindow($form) } else { [Windows.Forms.Application]::Run($form) }
 } finally {
     if ($tray) { $tray.Dispose() }
     if ($trayMenu) { $trayMenu.Dispose() }
@@ -838,7 +856,9 @@ try {
     $tooltip.Dispose()
     $form.Dispose()
 }
-if($script:restartBridge){
+if($script:restartBridge -and $BridgeWindow){
+    [BridgeApplication]::Restart($script:restartInTray)
+} elseif($script:restartBridge){
     $arguments = '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + $PSCommandPath + '" -Directory "' + $root + '"'
     if($script:restartInTray){$arguments+=' -StartInTray'}
     Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -WindowStyle Hidden

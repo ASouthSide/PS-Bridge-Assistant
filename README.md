@@ -10,7 +10,16 @@
 
 33 秒，1080p。快速了解安装引导、Photoshop 连接、成图预览和自定义排序。[观看配乐版](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.1/PS-Bridge-Promo.mp4) · [下载无声版](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.1/PS-Bridge-Promo-Silent.mp4)
 
-## 1.0.0.4 更新
+## 1.0.0.4 桌面应用版
+
+[下载 Windows x64 安装包](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.4-desktop/PS-Bridge-Assistant-1.0.0.4-win-x64.exe) · [发布说明与校验文件](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.4-desktop) · [使用指南](操作指南.md)
+
+- 在 Windows 的「已安装的应用」中卸载，默认保留 API 配置和面板偏好。通过「主页设置 → 背景与效果」选择照片、底色、柔光或磨砂。
+- 「图层调整」支持原比例、标准扩边和方形扩边。可选灰阶色卡、RGB 剪贴曲线、局部校色、网格对齐、细节补偿和三维 LUT。
+- 「提示词 → 写词与批量生成 → 修图对话」可选语言模型并逐轮回填。新对话独立。交接目录直接显示成图缩略图。
+- 发布标签中的 desktop 用于区分同版本的两次构建。原安装包仍可在历史发布中下载。
+
+### 1.0.0.4 初版
 
 [下载安装包与校验文件](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.4) · [使用指南](操作指南.md)
 
@@ -64,7 +73,9 @@
 
 在 Windows x64 使用 PowerShell 7 运行 `./packaging/Build.ps1`，首次构建会下载并验证 Node.js 发行包。依赖的 Playwright Core 和 Node.js 的许可分别随 vendor 和安装包 runtime 目录保留。详见 [操作指南](操作指南.md)。
 
-卸载面板时，在应用安装目录执行 `powershell.exe -NoProfile -File .\Install-CEP.ps1 -Uninstall`，再重启 Photoshop。退出桌面端后可移除应用目录和快捷方式。个人设置和交接文件保留。
+退出托盘助手和 Photoshop 后，进入「Windows 设置 → 应用 → 已安装的应用 → PS 桥接助手 → 卸载」。默认勾选「保留本机设置」。取消勾选需再次确认。交接目录、作品、任务记录、本地用量历史和浏览器登录资料都会保留。旧版安装器遗留的独立程序目录不自动删除。
+
+桌面快捷方式指向常驻的 PS-Bridge.exe。安装、卸载、主窗口及后台启动不启动 powershell.exe。部分 WinForms 界面逻辑在应用进程内使用 Windows 自动化库。旧版脚本保留在源码中。部分 Gemini 操作仍会用到 Windows PowerShell。
 
 ## 反馈
 

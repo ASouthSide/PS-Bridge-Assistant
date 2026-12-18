@@ -202,12 +202,15 @@ function Invoke-ArchivePlacement($entry) {
     $options=if($placed.options){$placed.options}elseif($recipe.placementOptions){$recipe.placementOptions}else{[pscustomobject]@{align=$true;mask='auto'}}
     $options | Add-Member NoteProperty match $true -Force
     $options | Add-Member NoteProperty repaired $false -Force
+    $options | Add-Member NoteProperty session ([string]$recipe.photoshopSession) -Force
+    $options | Add-Member NoteProperty series ([string]$recipe.series) -Force
+    if(!$job -and $recipe.kind -eq 'edit'){throw '缺少原任务蒙版，请先恢复原任务。'}
     if($task.kind -eq 'selection'){
         $kind='selection'
         $b=$task.bounds
         $range=@($b.left,$b.top,$b.right,$b.bottom) -join ','
     }
-    $values = @($file.FullName,$rw,$rh,$job,[int]$task.documentId,[int]$task.documentWidth,[int]$task.documentHeight,$kind,$range,$file.BaseName,[string]$recipe.presetName,[string]$service,$options)
+    $values = @($file.FullName,$rw,$rh,$job,[int]$recipe.documentId,[int]$recipe.documentWidth,[int]$recipe.documentHeight,$kind,$range,$file.BaseName,[string]$recipe.presetName,[string]$service,$options)
     $jsx = ConvertTo-Json -InputObject $archiveScript -Compress
     $photoshop = New-Object -ComObject Photoshop.Application
     try {
@@ -218,7 +221,7 @@ function Invoke-ArchivePlacement($entry) {
     if (!$reply.StartsWith('OK|')) { throw "置入失败 $reply" }
     $parts=$reply.Split('|')
     if($job -and $parts.Length -ge 7){
-        $receipt=@{documentId=[int]$parts[1];layerId=[int]$parts[2];name=[Uri]::UnescapeDataString($parts[3]);warning=$parts[4];colorStatus=$parts[5];colorPreview=($parts[6] -eq '1');options=$options;placedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()}
+        $receipt=@{session=$options.session;parentId=[int]$parts[7];roundId=[int]$parts[8];documentId=[int]$parts[1];layerId=[int]$parts[2];name=[Uri]::UnescapeDataString($parts[3]);warning=$parts[4];colorStatus=$parts[5];colorPreview=($parts[6] -eq '1');options=$options;placedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()}
         $dest=Join-Path $job 'placed.json'
         $temp=$dest+'.'+[guid]::NewGuid().ToString('N')
         [IO.File]::WriteAllText($temp,($receipt | ConvertTo-Json -Depth 12))

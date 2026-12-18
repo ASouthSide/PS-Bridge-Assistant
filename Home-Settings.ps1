@@ -188,6 +188,8 @@ function Show-HomeSettings {
     $animate.Text = '启用切换动画'
     $animate.Checked = $homeConfig.motion
     $animate.SetBounds(24,274,232,30)
+    $appearance=Add-Button '背景与效果' 356 268 126 $win
+    $appearance.Add_Click({ [BridgeAppearance]::Edit($win) })
     $choose = Add-Button '＋ 添加文件夹快捷入口' 24 322 224 $win
     $remove = Add-Button '移除入口' 356 322 126 $win
     $folderHint = Add-Label $homeConfig.folder 24 366 458 30 $win

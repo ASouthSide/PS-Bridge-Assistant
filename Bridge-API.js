@@ -81,7 +81,9 @@ async function settings() {
         if (parsed.dpapiV1 && vaultCache?.sealed === parsed.dpapiV1) return vaultCache.config;
         const execFile = require("node:util").promisify(require("node:child_process").execFile);
         const executable = path.join(process.env.SystemRoot,"System32","WindowsPowerShell","v1.0","powershell.exe");
-        const {stdout} = await execFile(executable,["-NoProfile","-NonInteractive","-WindowStyle","Hidden",
+        const app = path.join(__dirname,"PS-Bridge.exe");
+        const installed = require("node:fs").existsSync(app);
+        const {stdout} = await execFile(installed ? app : executable,installed ? ["--worker-vault"] : ["-NoProfile","-NonInteractive","-WindowStyle","Hidden",
             "-ExecutionPolicy","RemoteSigned","-File",path.join(__dirname,"Vault.ps1"),"-ReadForWorker"],
             {windowsHide:true,timeout:15000,maxBuffer:4*1024*1024});
         const config = JSON.parse(stdout);
@@ -134,6 +136,15 @@ function openaiTierSize(task) {
     if (task.resolution === "4K") return "3840x2160";
     return task.resolution || task.size;
 }
+function publicLanguageModels(config,services){
+    const safe=id=>typeof id==="string"&&/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,159}$/.test(id)
+        &&!/^((sk-|AIza|AQ\.|ghp_|github_pat_)|https?:)/i.test(id)&&!id.includes("..");
+    return Object.fromEntries(services.filter(s=>s.chat).map(({id})=>{
+        const entry=config[id]||{},fallback=entry.model||defaults[id]?.model;
+        const detected=Array.isArray(entry.chatModels)?entry.chatModels:[];
+        return [id,[...new Set([fallback,...detected].filter(safe))].slice(0,251)];
+    }));
+}
 async function imageCapabilities(refreshQuota=false) {
     const app = { sizes: ["1K"] };
     const models = Object.entries(geminiImageCatalog).map(([id, info]) => ({ id, ...info }));
@@ -152,7 +163,7 @@ async function imageCapabilities(refreshQuota=false) {
             return [id,{ model:imageModel, options:imageTierOptions(id,imageModel,config),
                 models:Object.fromEntries(models.map(({id:modelId}) => [modelId,imageTierOptions(id,modelId,config)])) }];
         }));
-        return { services, serviceUsage, providers, gemini: { model, models, sizes: Object.keys(geminiModelInfo(model).prices) }, geminiApp: app, geminiUpscale4k: true, geminiUpscale8k: officialGemini(config), openai: openaiCapabilities(config),
+        return { services, serviceUsage, providers, languageModels:publicLanguageModels(config,services), gemini: { model, models, sizes: Object.keys(geminiModelInfo(model).prices) }, geminiApp: app, geminiUpscale4k: true, geminiUpscale8k: officialGemini(config), openai: openaiCapabilities(config),
             runninghub: {model: providers.runninghub?.model, models: Object.entries(runningHubModels).map(([id,name]) => ({id,name}))}, geminiApiUsage };
     } catch (_) {
         return { gemini: { sizes: [], models }, geminiApp: app, geminiUpscale4k: true, openai: openaiCapabilities({}), geminiApiUsage: { unavailable: true } };
@@ -305,10 +316,12 @@ async function request(provider, endpoint, body, signal, config, imageModel, pag
     return payload;
 }
 
-async function optimize(provider, prompt, files, signal, separateInstruction = false, roleName = "") {
+async function optimize(provider, prompt, files, signal, separateInstruction = false, roleName = "", selectedModel = "") {
     const config = await settings();
     if (provider === "runninghub" && !runningHubChatAvailable(config)) throw Error("RunningHub 提示词优化目前使用国内站 LLM 接口。");
-    const model = config[provider]?.model || defaults[provider]?.model;
+    if(selectedModel&&!publicLanguageModels(config,serviceList(config))[provider]?.includes(selectedModel))
+        throw Error("该语言模型已不在当前渠道的已保存列表，请重新检测模型。");
+    const model = selectedModel || config[provider]?.model || defaults[provider]?.model;
     if (!model) throw Error("请先填写自定义 API 的模型名称。");
     if (separateInstruction && files.length !== 1) throw Error("写提示词需要一张图片。");
     const base = config[provider]?.baseUrl?.trim() || defaults[provider]?.base || "";

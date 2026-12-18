@@ -5,7 +5,7 @@ const source = fs.readFileSync("Bridge-API.js","utf8");
 const worker = fs.readFileSync("CodexWorker.js","utf8");
 const token = "test-key";
 const config = {gemini:{apiKey:token,baseUrl:"https://generativelanguage.googleapis.com/v1"},
-    runninghub:{apiKey:token,model:"qwen/test"}};
+    runninghub:{apiKey:token,model:"qwen/test",chatModels:["qwen/alternate"]}};
 const signal = new AbortController().signal;
 const png = (width,height,size=24) => {
     const contents=Buffer.alloc(size);
@@ -102,6 +102,11 @@ async function checkRunningHub() {
     assert.ok(calls.some(([url])=>url.endsWith("/text-to-image")));
     assert.equal(await api.optimize("runninghub","fixture",[],signal),"测试提示词");
     assert.equal(calls.at(-1)[0],"https://llm.runninghub.cn/v1/chat/completions");
+    await api.optimize("runninghub","fixture",[],signal,false,"","qwen/alternate");
+    assert.equal(JSON.parse(calls.at(-1)[1].body).model,"qwen/alternate");
+    const sent=calls.length;
+    await assert.rejects(api.optimize("runninghub","fixture",[],signal,false,"","not-listed"),/重新检测模型/);
+    assert.equal(calls.length,sent);
     assert.equal(require("../Quota").parse("runninghub",{code:0,data:{currency:"CNY",remainMoney:"0",remainPoint:10}}),"余额 CNY 0 · 积分 10");
 }
 (async()=>{

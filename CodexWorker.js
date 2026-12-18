@@ -138,7 +138,7 @@ async function heartbeat() {
     const skills = Object.entries(promptSkills).map(([id, skill]) => ({id,name:skill.name}));
     await writeJson(path.join(root, "bridge.json"), {
         ...auth, updatedAt: new Date().toISOString(), protocol: 2, provider: "codex", modes: [],
-        instanceId, studio:1, promptOptimization: true, placementPreview: true, apiProviders: true, geminiAppSilent: true, configurableChannels: true, geminiImages: true, geminiApp: true, geminiAppAuto: true, halfComposite: true, linkedSkill: true, roleActions: true, imagePromptWriting: true, characterLayerWriting: true, customSkills: true, imageCapabilities, codexModels, skills
+        instanceId, studio:1, frameV1:true, independentChat:true, promptOptimization: true, placementPreview: true, apiProviders: true, geminiAppSilent: true, configurableChannels: true, geminiImages: true, geminiApp: true, geminiAppAuto: true, halfComposite: true, linkedSkill: true, roleActions: true, imagePromptWriting: true, characterLayerWriting: true, customSkills: true, imageCapabilities, codexModels, skills
     });
 }
 async function inputFiles(job, task) {
@@ -146,9 +146,17 @@ async function inputFiles(job, task) {
     if (!Array.isArray(local) || local.some(name => typeof name !== "string" || !attachmentName.test(name))
         || new Set(local).size !== local.length) throw Error("参考图列表无效。");
     const names = ["text", "optimize"].includes(task.kind) && !task.analysisSource ? local : ["reference.png", ...local];
-    for (const name of names) {
-        const stat = await fs.lstat(path.join(job, name));
+    if(task.manifest!==undefined&&(!Array.isArray(task.manifest)||task.manifest.length!==names.length))
+        throw Error("已确认的素材数量变化，未提交。");
+    for (const [i,name] of names.entries()) {
+        const f=path.join(job,name),stat=await fs.lstat(f);
         if (!stat.isFile() || stat.size < 1 || stat.size > 20 * 1024 * 1024) throw Error("参考图不可读取或超过 20 MB。");
+        if(task.manifest){
+            const item=task.manifest[i];
+            if(!item||item.file!==name||item.bytes!==stat.size||
+                item.sha256!==require("node:crypto").createHash("sha256").update(await fs.readFile(f)).digest("hex"))
+                throw Error("第 "+(i+1)+" 张素材与确认清单不一致，未提交。");
+        }
     }
     return names.map(name => path.join(job, name));
 }
@@ -286,7 +294,8 @@ function characterLayerAction(action) {
     return action === "characterPrompt" || action === "characterComposite";
 }
 function optimizationPrompt(task, skill, orbit = "") {
-    if (task.conversation) return "请根据修图对话回答最后的问题，不执行操作，不调用工具。\n"+task.prompt;
+    if (task.independentChat) return "仅使用以下本次任务的对话和明确附加的图片，按最后一轮修改要求写出完整、可直接回填的中文修图提示词。保留此前未被推翻的限制，不延续其他任务，不生成图片、不执行操作、不调用工具。只输出提示词正文。\n"+task.prompt;
+    if (task.conversation) return "请根据当前任务作答，不执行操作，不调用工具。\n"+task.prompt;
     if (characterLayerAction(task.roleAction)) {
         const description = task.roleAction === "characterComposite"
             ? "写一份适合这张图的中文半合成编辑提示词。保留人物、妆发、服装、姿势和原构图。让新增场景或特效呼应角色，明确效果的位置、前后遮挡、光线、色彩和景深。避免覆盖面部和关键道具。"
@@ -373,8 +382,9 @@ async function cleanJob(job) {
     if (!(await fs.readdir(job)).length) await fs.rmdir(job);
 }
 async function run(job, name, recovery=null) {
+    let phase="preflight";
     const state = async (stage, message, extra, logMessage = message) => {
-        await writeJson(path.join(job, "status.json"), { stage, message, ...extra });
+        await writeJson(path.join(job, "status.json"), { stage, message, phase, ...extra });
         log(stage === "error" ? "ERROR" : "INFO", `${name} · ${logMessage}`);
     };
     let id;
@@ -435,6 +445,7 @@ async function run(job, name, recovery=null) {
         const upscaleConfig = upscale ? await api.prepareGeminiUpscale(upscale) : null;
         const output = path.join(job, "optimized.txt");
         if (!task.prompt.trim() && !(optimizing && files.length) && task.roleAction !== "write") throw Error("任务文件无效。");
+        phase=recovery?"retrieving":"submitting";
         const operation = linked ? (task.roleAction ? "选区技能与半合成提示词融合" : "选区技能与提示词融合")
             : roleTasks[task.roleAction] || "提示词优化";
         async function finishText(text) {
@@ -451,7 +462,7 @@ async function run(job, name, recovery=null) {
         let image;
         if (provider === "geminiApp") {
             if (!optimizing && task.resolution && task.resolution !== "1K") throw Error("当前 Gemini App 自动回传仅支持 1K。");
-            if (optimizing && (task.analysisSource || task.roleAction)) await fs.writeFile(path.join(job, "app-prompt.txt"), clientInstructions, "utf8");
+            if (optimizing && (task.analysisSource || task.roleAction || task.conversation)) await fs.writeFile(path.join(job, "app-prompt.txt"), clientInstructions, "utf8");
             await runApi(job, signal => runGeminiApp(job, signal));
             await require("./Service-Usage").record(provider);
             if (optimizing) {
@@ -465,7 +476,7 @@ async function run(job, name, recovery=null) {
             await fs.writeFile(path.join(job, "result.png"), png);
         } else if (provider !== "codex") {
             if (optimizing) {
-                const optimizedPrompt = await runApi(job, signal => api.optimize(provider, optimizedInstructions, files, signal, visualWriting, submittedRole));
+                const optimizedPrompt = await runApi(job, signal => api.optimize(provider, optimizedInstructions, files, signal, visualWriting, submittedRole,task.conversation?task.languageModel:""));
                 await finishText(optimizedPrompt);
                 return;
             }
@@ -478,7 +489,9 @@ async function run(job, name, recovery=null) {
                 const progress={
                     resumeId:saved?.id, counted:saved?.counted,
                     async update(stage,remoteId,counted=false) {
-                        if (remoteId) await writeJson(receiptFile,{id:remoteId,provider,counted:!!(saved?.counted || counted)});
+                        phase=stage;
+                        progress.counted=!!(progress.counted||counted);
+                        if (remoteId) await writeJson(receiptFile,{id:remoteId,provider,counted:progress.counted});
                         await state(stage,{uploading:"正在上传素材",accepted:"平台已受理，等待取回",downloading:"正在取回成图"}[stage]);
                     }
                 };
@@ -573,8 +586,10 @@ async function run(job, name, recovery=null) {
                     : `Codex 已结束，但未返回成图 · 执行编号 ${id}`);
             }
         }
-        let upscaleWarning;
-        if (upscale && !reachesUpscaleTarget(image,upscale)) {
+        phase="received";
+        if(await exists(path.join(job,"cancel")))throw cancelled;
+        let upscaleWarning=recovery&&upscale?"取回任务不自动追加付费放大":"";
+        if (!recovery && upscale && !reachesUpscaleTarget(image,upscale)) {
             try {
                 image = await upscaleResult(job,image,upscale,upscaleConfig,state);
             } catch (error) {
@@ -582,6 +597,17 @@ async function run(job, name, recovery=null) {
                 upscaleWarning = upscale + " 放大未完成，当前显示原图：" + error.message;
                 log("WARN", `${name} · ${upscaleWarning}`);
             }
+        }
+        if(task.frame && task.kind==="layer"){
+            const {PNG}=require("./vendor/playwright-core/lib/utilsBundle");
+            const file=path.join(job,"result.png");
+            if(image.width*image.height>40000000)throw Error("成图过大，未自动裁切，请打开任务目录。");
+            const crop=require("./panel/pixels").restoreFrame(PNG.sync.read(await fs.readFile(file)),task.frame);
+            const temp=path.join(job,"result.tmp");
+            await fs.writeFile(temp,PNG.sync.write({width:crop.width,height:crop.height,data:Buffer.from(crop.data.buffer)}));
+            await fs.rename(temp,file);
+            image={...image,width:crop.width,height:crop.height,chartChannels:crop.channels};
+            if(task.frame.bar&&!crop.channels)log("WARN",name+" · 色卡已被改变，改用稳定区域校色。");
         }
         const archive = path.join(root, "results");
         const archivedImage = path.join(archive, name + ".png");
@@ -591,7 +617,7 @@ async function run(job, name, recovery=null) {
             await fs.copyFile(path.join(job, "result.png"), temporary);
             await fs.rename(temporary, archivedImage);
             // Preserve the recipe only, never credentials or duplicate references.
-            const keys = ["id", "project", "role", "studioModel", "photoshopSession", "batchId", "placementOptions", "provider", "providerName", "presetName", "prompt", "kind", "attachments", "model", "bounds",
+            const keys = ["id", "series", "sourceTask", "project", "role", "studioModel", "photoshopSession", "batchId", "placementOptions", "provider", "providerName", "presetName", "prompt", "kind", "attachments", "model", "bounds",
                 "documentId", "documentWidth", "documentHeight", "size", "quality", "background",
                 "openaiModel", "openaiQuality", "codexModel", "codexThinking", "runningHubModel", "resolution",
                 "geminiModel", "geminiThinking", "upscale4k", "upscaleTarget"];
@@ -604,11 +630,14 @@ async function run(job, name, recovery=null) {
         }
         await clearGenerated(id);
         id = undefined;
+        const late=await exists(path.join(job,"cancel"));
+        if(late)phase="late";
         if (task.confirmPlacement) await fs.writeFile(path.join(job, "pending-placement"), "1");
-        await state("done", task.autoPlace ? "已收到成图，等待 Photoshop 自动置入" : task.confirmPlacement ? "已收到成图，等待 Photoshop 预览确认" : "已收到成图", { ...image, upscaleWarning });
+        await state("done", late ? "取消后收到成图，已保留，未自动置入" : task.autoPlace ? "已收到成图，等待 Photoshop 自动置入" : task.confirmPlacement ? "已收到成图，等待 Photoshop 预览确认" : "已收到成图", { ...image, upscaleWarning,late });
     } catch (error) {
         failure = true;
-        await state(error === cancelled ? "cancelled" : "error", error === cancelled ? "已取消。" : error.message);
+        const stopped=error===cancelled||await exists(path.join(job,"cancel"));
+        await state(stopped?"cancelled":"error",stopped?(phase==="preflight"?"已取消，未提交。":"已停止本地等待，平台可能仍在处理，请先核对账单。"):error.message);
     } finally {
         if (child && child.exitCode === null && !child.killed) child.kill();
         activeChild = undefined;
@@ -669,14 +698,16 @@ async function main() {
                                 await run(job,entry.name,record);
                             }
                         } else if ((await exists(path.join(job,"cleanup")) || (expired && !pendingPlacement &&
-                            !(await exists(path.join(job,"remote.json"))) && await exists(ready))) &&
-                            !(await exists(path.join(job,"keep-cache")))) {
+                            !(await exists(path.join(job,"remote.json"))) && await exists(ready) &&
+                            (await readJson(path.join(job,"status.json")))?.stage==="done" &&
+                            !(await exists(path.join(job,"placed.json"))) && !(await exists(path.join(job,"result.png"))))) &&
+                            !(await exists(path.join(job,"workflow-hold"))) && !(await exists(path.join(job,"keep-cache")))) {
                             await cleanJob(job);
                         } else if (await exists(ready)) {
                             const current = await readJson(path.join(job,"status.json"));
                             if (!current) await run(job, entry.name);
                             else if (!terminal.has(current.stage)) {
-                                await writeJson(path.join(job,"status.json"), { stage:"error", message:"后台曾中断，请先查看任务看板。重新生成可能再次计费。" });
+                                await writeJson(path.join(job,"status.json"), { stage:"error", phase:current.phase||"unknown", message:"后台曾中断，请先查看任务看板。重新生成可能再次计费。" });
                                 log("WARN", `${entry.name} · 后台曾中断，请先查看任务看板。重新生成可能再次计费。`);
                             }
                         }

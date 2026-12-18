@@ -245,6 +245,8 @@ function Submit-RepeatTask($entry,$recipe,$provider,$content,$mode) {
     $task = [ordered]@{id=$id;provider=$provider;providerName=$services[$provider];presetName=$recipe.presetName;prompt=$content.Trim();kind='text';model='default';attachments=@();confirmPlacement=$true}
     $files = @{}
     if ($recipe) {
+        $task.series = if($recipe.series){$recipe.series}else{$entry.BaseName}
+        $task.sourceTask = $entry.BaseName
         foreach ($key in 'size','quality','background','documentId','documentWidth','documentHeight','placementOptions','project','role','photoshopSession') { $task[$key] = $recipe.$key }
         if ($recipe.provider -ceq $provider) {
             foreach ($key in 'openaiModel','openaiQuality','codexModel','codexThinking','geminiModel','geminiThinking','runningHubModel','resolution','upscale4k','upscaleTarget','model') {

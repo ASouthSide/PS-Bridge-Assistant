@@ -1,21 +1,145 @@
 ﻿using System;
-using System.IO;
 using System.Diagnostics;
+using System.IO;
+using System.Reflection;
 using System.Windows.Forms;
-[assembly: System.Reflection.AssemblyVersion("1.0.0.4")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.4")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.0.4")]
-class BridgeLauncher {
- [STAThread] static void Main(string[] args) {
-  string home=AppDomain.CurrentDomain.BaseDirectory;
-  try {
-   var prefs=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"PS-GPT-Bridge","exchange.txt");
-   var exchange=File.ReadAllText(prefs).Trim();
-   if(!Path.IsPathRooted(exchange)||exchange.IndexOf('"')>=0||!Directory.Exists(exchange))throw new Exception("交接目录不可用，请连接磁盘或重新安装。");
-   var ps=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
-   var cmd="-NoProfile -STA -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File \""+Path.Combine(home,"Bridge-GUI.ps1")+"\" -Directory \""+exchange.TrimEnd('\\')+"\"";
-   if(args.Length==1 && args[0]=="--tutorial") cmd+=" -Tutorial";
-   Process.Start(new ProcessStartInfo(ps,cmd){WorkingDirectory=home,CreateNoWindow=true,UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden});
-  } catch(Exception e) {MessageBox.Show(e.Message,"PS 桥接助手");}
- }
+using System.Threading;
+using System.Management.Automation;
+using System.Management.Automation.Runspaces;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web.Script.Serialization;
+using System.Collections.Generic;
+[assembly: AssemblyTitle("PS 桥接助手")]
+[assembly: AssemblyProduct("PS 桥接助手")]
+[assembly: AssemblyCompany("南城pp")]
+[assembly: AssemblyVersion("1.0.0.4")]
+[assembly: AssemblyFileVersion("1.0.0.4")]
+[assembly: AssemblyInformationalVersion("1.0.0.4")]
+
+public sealed class BridgeApplication : Form {
+    static readonly string Home=AppDomain.CurrentDomain.BaseDirectory;
+    static FileStream lease;
+    static bool restart, background;
+    static string root;
+    public static void Restart(bool tray){ restart=true; background=tray; }
+    public static void RunWindow(Form window) { Application.Run(window); }
+    public static void ReleaseWorker(){
+        if(lease!=null){lease.Dispose();lease=null;}
+    }
+    public static Process StartWorker(string codex){
+        string guard=Path.Combine(root,"codex-worker.pid");
+        if(lease!=null) return null;
+        try {
+            lease=File.Open(Path.Combine(root,"bridge.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+            if(File.Exists(guard)){
+                // Only a stale marker opens exclusively. A worker keeps its writer until exit.
+                using(var stream=File.Open(guard,FileMode.Open,FileAccess.Read,FileShare.None))
+                using(var reader=new StreamReader(stream)){
+                    int pid;
+                    if(Int32.TryParse(reader.ReadToEnd().Trim(),out pid) && pid>0){
+                        try { using(var old=Process.GetProcessById(pid)){
+                            if(!old.HasExited && old.ProcessName=="node"){ ReleaseWorker(); return null; }
+                        }} catch(ArgumentException){}
+                    }
+                }
+                File.Delete(guard);
+            }
+            var psi=new ProcessStartInfo(Path.Combine(Home,@"runtime\node.exe"),
+                "\""+Path.Combine(Home,"CodexWorker.js")+"\" \""+root.TrimEnd('\\')+"\" \""+codex+"\""){
+                UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Home,RedirectStandardError=true,
+                RedirectStandardOutput=true,StandardErrorEncoding=Encoding.UTF8,StandardOutputEncoding=Encoding.UTF8};
+            var child=new Process{StartInfo=psi};
+            child.OutputDataReceived+=(s,e)=>Log("bridge-launch.log",e.Data);
+            child.ErrorDataReceived+=(s,e)=>Log("bridge-launch-error.log",e.Data);
+            child.Start();child.BeginOutputReadLine();child.BeginErrorReadLine();
+            return child;
+        }catch(IOException ex){
+            ReleaseWorker();
+            if((ex.HResult&65535)==32 || (ex.HResult&65535)==33)return null;
+            throw;
+        }catch{ReleaseWorker();throw;}
+    }
+    static void Log(string file,string line){
+        if(line==null)return;
+        try{File.AppendAllText(Path.Combine(root,file),line+Environment.NewLine);}catch(IOException){}catch(UnauthorizedAccessException){}
+    }
+    // Only the local worker's redirected pipe receives plaintext. Never write it to a log.
+    static int ReadVault(){
+        try{
+            if(!Console.IsOutputRedirected)return 1;
+            var path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"PS-GPT-Bridge\api.json");
+            string json;
+            using(var fs=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete))
+            using(var sr=new StreamReader(fs)){
+                json=sr.ReadToEnd();
+                var data=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);
+                if(data.ContainsKey("dpapiV1"))
+                    json=Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String((string)data["dpapiV1"]),null,DataProtectionScope.CurrentUser));
+                else {
+                    var bytes=ProtectedData.Protect(Encoding.UTF8.GetBytes(json),null,DataProtectionScope.CurrentUser);
+                    if(Encoding.UTF8.GetString(ProtectedData.Unprotect(bytes,null,DataProtectionScope.CurrentUser))!=json)return 1;
+                    var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+                    try{
+                        File.WriteAllText(temp,new JavaScriptSerializer().Serialize(new {dpapiV1=Convert.ToBase64String(bytes)}));
+                        if(File.ReadAllText(path)==json)File.Replace(temp,path,null);
+                    }finally{File.Delete(temp);}
+                }
+            }
+            byte[] body=Encoding.UTF8.GetBytes(json);
+            using(var output=Console.OpenStandardOutput())output.Write(body,0,body.Length);
+            return 0;
+        }catch{return 1;}
+    }
+    [STAThread] static int Main(string[] args) {
+        if(args.Length==1 && args[0]=="--worker-vault")return ReadVault();
+        bool test=args.Length==1 && args[0]=="--self-test";
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        try{
+            string prefs=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),@"PS-GPT-Bridge\exchange.txt");
+            if(test){
+                root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"PSBridge-Check-"+Guid.NewGuid().ToString("N"))).FullName;
+                foreach(var env in new[]{"LOCALAPPDATA","APPDATA","CODEX_HOME"})Environment.SetEnvironmentVariable(env,root);
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+            }else root=File.ReadAllText(prefs).Trim();
+            if(!Path.IsPathRooted(root)||root.IndexOf('"')>=0||!Directory.Exists(root)||Path.GetPathRoot(root)==root)
+                throw new IOException("交接目录不可用，请连接磁盘或重新安装。");
+            root=Path.GetFullPath(root).TrimEnd('\\');
+            Directory.SetCurrentDirectory(Home);
+            Environment.SetEnvironmentVariable("PATH",Path.Combine(Home,"runtime")+";"+Environment.GetEnvironmentVariable("PATH"));
+            using(var instance=new Mutex(false,@"Local\PSBridge.Desktop.Running"))
+            using(var form=new BridgeApplication())
+            using(var ui=RunspaceFactory.CreateRunspace()){
+                ui.ApartmentState=ApartmentState.STA;
+                ui.ThreadOptions=PSThreadOptions.UseCurrentThread;
+                ui.Open();
+                ui.SessionStateProxy.SetVariable("BridgeHome",Home);
+                ui.SessionStateProxy.SetVariable("BridgeWindow",form);
+                ui.SessionStateProxy.SetVariable("BridgeTest",test);
+                using(var reader=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("winforms")))
+                using(var view=PowerShell.Create()){
+                    view.Runspace=ui;
+                    view.AddScript(reader.ReadToEnd()).AddParameter("Directory",root)
+                        .AddParameter("StartInTray",Array.IndexOf(args,"--tray")>=0)
+                        .AddParameter("Tutorial",Array.IndexOf(args,"--tutorial")>=0);
+                    view.Invoke();
+                    if(test){
+                        foreach(var e in view.Streams.Error)Console.Error.WriteLine(e.Exception.Message+" "+e.ScriptStackTrace);
+                        bool heartbeat=File.Exists(Path.Combine(root,"bridge.json")),pending=File.Exists(Path.Combine(root,"codex-worker.pid"));
+                        Log("self-test.txt","heartbeat="+heartbeat+" pending="+pending+" errors="+view.Streams.Error.Count+" state="+view.InvocationStateInfo.State);
+                        foreach(var issue in view.Streams.Error)Log("self-test.txt",issue.Exception.Message+" "+issue.ScriptStackTrace);
+                        if(!heartbeat||pending||view.Streams.Error.Count!=0||view.InvocationStateInfo.State!=PSInvocationState.Completed)return 4;
+                        Console.WriteLine("PASS desktop form, native worker, heartbeat and tray exit");
+                    }
+                }
+                GC.KeepAlive(instance);
+            }
+            if(restart)Process.Start(Application.ExecutablePath,background?"--tray":"");
+            return 0;
+        } catch(Exception e) {
+            if(test){Console.Error.WriteLine(e.ToString());return 3;}
+            MessageBox.Show(e.Message,"PS 桥接助手",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;
+        } finally{ ReleaseWorker(); }
+    }
 }

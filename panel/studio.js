@@ -38,7 +38,7 @@ const canvas=(w,h,parent=null)=>{const c=el(parent,"canvas");c.width=w;c.height=
 function point(c,e){const r=c.getBoundingClientRect();return [Math.max(0,Math.min(c.width-1,Math.floor((e.clientX-r.left)*c.width/r.width))),Math.max(0,Math.min(c.height-1,Math.floor((e.clientY-r.top)*c.height/r.height)))]}
 const png=async(c,p)=>disk.writeFileSync(p,new Uint8Array(await (await canvasPng(c)).arrayBuffer()));
 const imgPick=()=>fs.getFileForOpening({types:["png","jpg","jpeg","bmp"]});
-const prefs="pad shrink feather depth copies avoid project budget locked editableTone protectSkin".split(" ");
+const prefs="pad shrink feather depth copies avoid project budget locked editableTone protectSkin inputFit stampChart".split(" ");
 for(const id of prefs){
     const e=$(id),k=e.type==="checkbox"?"checked":"value";if(data[id]!=null)e[k]=data[id];
     e.addEventListener("change",()=>{data[id]=e[k];save()});
@@ -102,16 +102,42 @@ function composition(){
 function modelOf(provider,opt=false){
     return opt?"已配置的优化模型":provider==="gemini"?$("geminiModel").value:["codex","runninghub","openai"].includes(provider)?$("additionalModel").value:"";
 }
+const digest=value=>node.require("crypto").createHash("sha256").update(value).digest("hex");
+function fileDigest(f){
+    const hash=node.require("crypto").createHash("sha256"),fd=disk.openSync(f,"r");
+    const block=node.require("buffer").Buffer.alloc(1024*1024);
+    try{let n;while((n=disk.readSync(fd,block,0,block.length,null)))hash.update(block.subarray(0,n));}
+    finally{disk.closeSync(fd)}
+    return hash.digest("hex");
+}
+function asset(job,im,image,details={}){
+    const f=file(job,im.file);
+    return {file:im.file,kind:im.kind,width:image.naturalWidth,height:image.naturalHeight,
+        bytes:disk.statSync(f).size,sha256:fileDigest(f),...details};
+}
 async function prepare({job,images,referenceFiles,attachments,provider,bridge,optimizing,action,characterWriting,prompt,batch,kind,jimengUrls}){
     const count=optimizing?1:+$("count").value, cap=bridge.imageCapabilities||{};
     if(![1,2,4].includes(count))throw Error("请选择 1、2 或 4 张。");
     const firstCheck=P.limit(provider,images.length,0,optimizing);if(firstCheck)throw Error(firstCheck);
     if(!bridge.studio&&(count>1||batch||characterWriting&&composition()))throw Error("请先更新并重启桥接助手。");
-    const directions=[],facts=[];let bytes=0;
+    const directions=[],facts=[],manifest=[];let bytes=0,frame;
+    const fit=$("inputFit").value,chart=$("stampChart").checked;
+    if(!optimizing&&kind==="layer"&&(fit!=="none"||chart)&&!bridge.frameV1)throw Error("扩边和色卡需要新版桌面助手，请先更新并重启。");
     for(const [i,im] of images.entries()){
         let f=file(job,im.file),image=await loadLocalImage(f);
+        const details={};
         if(im.kind==="本地参考图"){
-            const opt=memo(referenceFiles[i-images.length+referenceFiles.length]);
+            const src=referenceFiles[i-images.length+referenceFiles.length],opt=memo(src);
+            details.use=opt.use||"参考";
+            details.annotated=!!opt.marks.length;
+            details.originalBytes=disk.statSync(src).size;
+            details.screenshot=details.originalBytes>referenceScreenshotThreshold;
+            const origin=details.screenshot?await loadLocalImage(src):image;
+            details.originalWidth=origin.naturalWidth;details.originalHeight=origin.naturalHeight;
+            const parent=path.basename(path.dirname(src));
+            const source=taskIdPattern.test(parent)?parent:path.basename(src).replace(/\.png$/i,"");
+            if(taskIdPattern.test(source))details.sourceTask=source;
+
             im.label+=" · "+(opt.use||"参考");
             if(opt.use&&opt.use!=="参考")directions.push("图"+(i+1)+"参考"+opt.use);
             if(opt.marks.length){
@@ -124,6 +150,31 @@ async function prepare({job,images,referenceFiles,attachments,provider,bridge,op
                 im.label+=" · 提交标注版";directions.push("图"+(i+1)+"（成图去除标记）"+opt.marks.map((x,n)=>" #"+(n+1)+" "+x.text).join("；"));
             }
         }
+        if(!details.originalBytes){
+            details.originalBytes=disk.statSync(f).size;
+            details.originalWidth=image.naturalWidth;details.originalHeight=image.naturalHeight;
+        }
+        if(!optimizing&&kind==="layer"&&im.file==="reference.png"&&(fit!=="none"||chart)){
+            frame=P.frame(image.naturalWidth,image.naturalHeight,fit,chart);
+            if(frame.width!==frame.w||frame.height!==frame.h){
+                const c=canvas(frame.width,frame.height),ctx=c.getContext("2d");
+                ctx.fillStyle="#808080";ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,frame.x,frame.y);
+                if(chart)P.patches.forEach((v,k)=>{
+                    const x=Math.round(k*c.width/P.patches.length);
+                    ctx.fillStyle="rgb("+[v,v,v].join(",")+")";
+                    ctx.fillRect(x,c.height-frame.bar,Math.round((k+1)*c.width/P.patches.length)-x,frame.bar);
+                });
+                await png(c,f);image=await loadLocalImage(f);
+                im.label+=chart?" · 含灰阶色卡":" · 50% 灰扩边";
+                directions.push("第 1 张图仅修改原画面区域，保持完整构图比例、外侧灰边"+(chart?"及底部灰阶校准条":"")+"的位置和宽度不变。");
+            }else frame=undefined;
+        }
+        if(disk.statSync(f).size>referenceScreenshotThreshold){
+            disk.writeFileSync(f,await referenceScreenshot(f));
+            details.screenshot=true;image=await loadLocalImage(f);
+            im.label+=" · "+referenceScreenshotNotice;
+        }
+        manifest.push(asset(job,im,image,details));
         const size=disk.statSync(f).size;bytes+=size;
         if(!size||size>20*1048576)throw Error("第 "+(i+1)+" 张文件为空或超过 20 MB。");
         if(!["codex","geminiApp","jimengWeb"].includes(provider)&&/\.bmp$/i.test(f))throw Error("第 "+(i+1)+" 张为 BMP，当前 API 请选择 PNG 或 JPEG。");
@@ -151,7 +202,7 @@ async function prepare({job,images,referenceFiles,attachments,provider,bridge,op
     $("inputFacts").textContent=facts.join("\n");
     if(error)throw Error(error);
     if(+$("budget").value>0&&(total>+$("budget").value||!total||upscale)&&!confirm(facts.join("\n")+"\n可能超过预算，继续核对？"))throw Error("未提交任务。");
-    return {prompt,showPrompt:!!directions.length,composition:characterWriting?composition():"",metadata:{project:$("project").value.trim(),role:$("roleName").value.trim(),studioCount:count,studioModel:modelOf(provider,optimizing)||cap.providers?.[provider]?.model||""}};
+    return {prompt,showPrompt:!!directions.length,composition:characterWriting?composition():"",metadata:{manifest,frame,estimatedUnit:price||null,project:$("project").value.trim(),role:$("roleName").value.trim(),studioCount:count,studioModel:modelOf(provider,optimizing)||cap.providers?.[provider]?.model||""}};
 }
 const mb=b=>(b/1048576).toFixed(2)+" MB";
 
@@ -178,7 +229,7 @@ function findPreset(){
             line(v.prompt.slice(0,85),a);
         }
     }
-    cat.onchange=q.oninput=render;render();q.focus();
+    cat.onchange=q.oncompositionend=render;q.oninput=e=>{if(!e.isComposing&&!typingChinese(q))render()};render();q.focus();
 }
 function variables(v){
     if(!v)throw Error("请先套用预设。");
@@ -192,14 +243,47 @@ function variables(v){
             if(map.has(k))continue;const l=el(items,"label",k);
             map.set(k,k==="密度"?slider(l,"%",50):k==="虚化"?choice(l,["轻微","中等","强烈","无"]):k==="颜色"?input(l,k,"#55bbff","color"):input(l,k));
         }
+        const stored=data.params?.[v.name];
+        if(stored&&t.value===data.variables?.[v.name])[...map.values()].forEach((control,i)=>{if(stored[i]!==undefined)control.value=stored[i]});
         items.oninput=()=>out.textContent=t.value.replace(/\{\{([^{}]+)\}\}/g,(_,k)=>map.get(k).value);items.oninput();
     }
     t.oninput=render;render();
-    button(box,"保存模板并回填",()=>{data.variables={...data.variables,[v.name]:t.value};save();fill(out.textContent);appliedPreset=v.name;saveDraft();close()},"primary");
+    button(box,"保存模板并回填",()=>{data.variables={...data.variables,[v.name]:t.value};data.params={...data.params,[v.name]:[...items.querySelectorAll("input,select")].map(e=>e.value)};save();fill(out.textContent);appliedPreset=v.name;saveDraft();close()},"primary");
 }
-function applyOptimization(before,after){
+function renamePreset(oldName,name){
+    if(!oldName||name===oldName)return;
+    for(const key of ["favorites","recent"])if(data[key])data[key]=data[key].map(n=>n===oldName?name:n);
+    for(const key of ["variables","examples","params"]){
+        if(!data[key]||!Object.prototype.hasOwnProperty.call(data[key],oldName))continue;
+        data[key]={...data[key],[name]:data[key][oldName]};delete data[key][oldName];
+    }
+    save();
+}
+function presetExtras(){
+    return {variables:data.variables||{},favorites:data.favorites||[],params:data.params||{}};
+}
+function mergeExtras(extras,valid){
+    if(!extras)return;
+    const favorites=new Set(data.favorites||[]);
+    if(Array.isArray(extras.favorites))for(const name of extras.favorites)if(valid.has(name))favorites.add(name);
+    data.favorites=[...favorites];
+    for(const k of ["variables","params"]){
+        const clean=Object.entries(extras[k]||{}).filter(([name,v])=>valid.has(name)&&
+            (k==="variables"?typeof v==="string"&&v.length<=20000:Array.isArray(v)&&v.length<=100&&v.every(x=>typeof x==="string"&&x.length<=20000)));
+        data[k]={...Object.fromEntries(clean),...data[k]};
+    }
+    save();
+}
+function snapshot(doc,sessionId){
+    const fields={};
+    for(const id of ["roleName","halfComposite","linkSkill","promptSkill","depth","copies","avoid","locked"]){
+        const e=$(id);fields[id]=e.type==="checkbox"?e.checked:e.value;
+    }
+    return {documentId:doc?.id,sessionId,fields,preset:appliedPreset,params:data.params?.[appliedPreset],template:data.variables?.[appliedPreset]};
+}
+function applyOptimization(before,after,context){
     const missing=$("locked").value.split(/[；;\n]/).map(x=>x.trim()).filter(x=>x&&!after.includes(x));
-    data.diff={before,after,missing,time:Date.now()};data.history=[data.diff,...(data.history||[])].slice(0,20);save();
+    data.diff={before,after,missing,context,time:Date.now()};data.history=[data.diff,...(data.history||[])].slice(0,20);save();
     return !missing.length||confirm("遗漏锁定要求「"+missing.join("、")+"」，仍回填？");
 }
 function diff(index=0){
@@ -210,7 +294,38 @@ function diff(index=0){
         const p=line("",a);for(const s of v.split(/([，。；,;\n])/))el(p,other.includes(s)?"span":"mark",s);
     }
     if(d.missing.length)line("遗漏要求 · "+d.missing.join("、"));
-    button(box,"撤销并恢复原词",()=>{fill(d.before);close()});
+    button(box,"回填优化结果",async()=>{
+        if(d.context?.documentId){
+            const now=await getContext();
+            if(now.doc?.id!==d.context.documentId||now.sessionId!==d.context.sessionId)throw Error("请先切回原文档。");
+        }
+        returnPrompt(d.after);
+    });
+    if(d.context)line("文档 "+(d.context.documentId||"无")+" · "+(d.context.preset||"自定义")+" · "+(d.context.fields.roleName||"无角色"));
+    button(box,"撤销并恢复原词",async()=>{
+        const ctx=d.context;
+        if(ctx?.documentId){
+            const {doc,sessionId}=await getContext();
+            if(doc?.id!==ctx.documentId||sessionId!==ctx.sessionId)throw Error("请切回写词时的文档，未改动当前内容。");
+        }
+        if(ctx){
+            for(const [id,value] of Object.entries(ctx.fields)){
+                const e=$(id);if(!e)continue;
+                if(e.type==="checkbox")e.checked=!!value;
+                else if(!e.options||[...e.options].some(o=>o.value===value))e.value=value;
+            }
+            renderRoleMode();
+        }
+        fill(d.before);
+        if(ctx?.preset&&allPresets().some(v=>v.name===ctx.preset)){
+            appliedPreset=ctx.preset;
+            if(ctx.params)data.params={...data.params,[ctx.preset]:ctx.params};
+            if(ctx.template&&ctx.template!==data.variables?.[ctx.preset]&&confirm("模板在优化后发生变化，是否也恢复模板？"))
+                data.variables={...data.variables,[ctx.preset]:ctx.template};
+            save();saveDraft();
+        }
+        close();
+    });
 }
 async function enqueue(job,task,batch){
     const n=task.studioCount;if(task.kind==="optimize"||(!batch&&n===1))return false;
@@ -229,13 +344,25 @@ async function enqueue(job,task,batch){
 }
 async function manyDocs(){
     const {doc}=await getContext();open("逐文档提交");
+    const batchText=el(box,"textarea",$("prompt").value,"chat-input");
+    batchText.placeholder="本批次提示词，可单独修改";
+    button(box,"回填提示词",()=>refillPrompt(batchText.value));
     const docs=(await host("studioDocs",[])).split("|").filter(Boolean).map(s=>{const [id,n]=s.split(",");return {id:+id,c:check(box,decodeURIComponent(n))}});
     button(box,"核对请求总量",async()=>{
         const list=docs.filter(x=>x.c.checked);if(!list.length)throw Error("请选择文档");
+        const batchPrompt=batchText.value;
+        if(batchPrompt.trim()&&!$("sourcePrompt").checked){
+            if(!confirm("当前来源未勾选提示词，是否启用本批次的提示词？"))return;
+            $("sourcePrompt").checked=true;updateSourceControls();
+        }
         const n=list.length*+$("count").value;
-        if(!confirm(list.length+" 份文档，共出图 "+n+" 次"+(!$("upscaleField").hidden&&$("upscaleTarget").value?"，另放大 "+n+" 次":"")+"。逐一核对后提交？"))return;
+        const price=Number($("resolution").selectedOptions[0]?.textContent.match(/US\$([\d.]+)/)?.[1]||0);
+        const estimate=price?"基础输出约 US$"+(n*price).toFixed(4)+"，输入与放大另计":"费用未知";
+        if(+$("budget").value>0&&(!price||price*n>+$("budget").value||(!$("upscaleField").hidden&&$("upscaleTarget").value))
+            &&!confirm("整批可能超过预算。"+estimate+"，仍继续核对？"))return;
+        if(!confirm(list.length+" 份文档，共出图 "+n+" 次"+(!$("upscaleField").hidden&&$("upscaleTarget").value?"，另放大 "+n+" 次":"")+"。"+estimate+"。逐一核对后提交？"))return;
         close();
-        try{for(const {id} of list){await host("studioActivate",[id]);const b={doc:id};await runTask(false,"",b);if(!b.accepted)break}}
+        try{for(const {id} of list){await host("studioActivate",[id]);const b={doc:id,prompt:batchPrompt};await runTask(false,"",b);if(!b.accepted)break}}
         finally{if(doc)await host("studioActivate",[doc.id])}
         await board();
     });
@@ -266,7 +393,12 @@ async function board(library=false){
                 const a=el(list,"article");el(a,"strong",title);line(displayTaskName(job.name),a);
                 const placing=disk.existsSync(file(job,"placing.json"));
                 line(h?["已置入 #"+h.layerId,h.colorStatus,h.warning].filter(Boolean).join(" · "):placing?"置入回执待核对":s?.message||"排队中",a);
+                if(t.series)line("所属任务 "+displayTaskName(t.series)+(h?.roundId?" · 版本组 #"+h.roundId:""),a);
+                if(t.manifest?.length)line("提交素材 "+t.manifest.map(v=>v.width+"×"+v.height+(v.screenshot?" 截图":"")).join(" / "),a);
                 const rr=row(a);
+                const savedText=t.userPrompt??t.prompt;
+                if(savedText&&!t.internalRepair&&!t.probe&&t.kind!=="optimize")
+                    button(rr,"回填提示词",()=>returnPrompt(savedText));
                 if(done){
                     if(library){
                         const im=el(a,"img");im.loading="lazy";im.src=url(img);im.draggable=true;
@@ -281,12 +413,12 @@ async function board(library=false){
                     }
                 }else if(["error","cancelled"].includes(s?.stage)){
                     if((await readJson(job,"remote.json"))?.id)button(rr,"按平台任务号取回",()=>write(job,"recover-remote","1"));
-                    else line("平台状态不明，再次提交可能重复计费。",a);
-                    if(!t.probe&&!t.internalRepair&&t.kind!=="optimize")button(rr,"重新提交",async()=>{
+                    else line(s.phase==="preflight"?"提交前已停止，未请求生成。":"平台状态不明，再次提交可能重复计费。",a);
+                    if(!t.workflowStep&&!t.probe&&!t.internalRepair&&t.kind!=="optimize")button(rr,"重新提交",async()=>{
                         if(!confirm("将再次发送原提示词、参考图及原放大设置至 "+t.provider+"，可能重复计费，继续？"))return;
                         const j=await (await getFolder()).createFolder(newTaskId());
                         for(const x of await job.getEntries())if(x.isFile&&/^(reference|selection|placement-original|attachment-\d+)\.(png|jpe?g|bmp)$/.test(x.name))disk.copyFileSync(x.nativePath,file(j,x.name));
-                        writeCacheJson(j,"task.json",{...t,id:j.name,autoPlace:false});await write(j,"ready","1");await render();
+                        writeCacheJson(j,"task.json",{...t,sourceTask:t.id,series:t.series||t.id,id:j.name,autoPlace:false});await write(j,"ready","1");await render();
                     });
                 }else if(s?.stage!=="done")button(rr,"取消",()=>write(job,"cancel","1"));
             }
@@ -295,7 +427,7 @@ async function board(library=false){
     }
     if(library){const drop=line("拖动缩略图到这里，加入参考图");drop.style.padding="18px";drop.style.border="1px dashed #78a4e5";
         drop.ondragover=e=>e.preventDefault();drop.ondrop=guarded(async e=>{e.preventDefault();const id=e.dataTransfer.getData("application/x-ps-result");if(taskIdPattern.test(id)){addRef(file(await getFolder(),id+"/result.png"));note("已加入参考图")}})}
-    q.oninput=guarded(render);await render();
+    q.oncompositionend=guarded(render);q.oninput=guarded(e=>{if(!typingChinese(q)&&!e.isComposing)return render()});await render();
     if(!library){const timer=setInterval(()=>{if(!dlg.open||!list.isConnected)clearInterval(timer);else if(!list.contains(document.activeElement))guarded(render)()},3000)}
 }
 function picks(entries){
@@ -305,21 +437,47 @@ function picks(entries){
         const im=el(a,"img");im.src=url(file(e.job,"result.png"));im.onclick=guarded(()=>compare(e));
         checks.push([check(a,e.placement?"已置入":"选中"),e]);
     }
+    let placing=false;
     button(box,"将勾选项置入同组",async()=>{
-        const ids=[];let docId=0,name="";
-        for(const [c,e] of checks)if(c.checked){
-            const p=await place(e.job,{...e.task,documentId:docId||e.task.documentId},e.result,false,e.task.placementOptions);
-            retainPlacement(e.job,p);ids.push(p.layerId);docId=p.documentId;name=name||p.name;
+        if(placing)return;
+        placing=true;
+        try{
+        const selected=checks.filter(([c])=>c.checked).map(([,e])=>e);
+        if(!selected.length)throw Error("请先勾选成图");
+        const base=selected[0].task,{sessionId}=await getContext();
+        if(selected.some(({task:t})=>t.batchId!==base.batchId||t.documentId!==base.documentId||t.photoshopSession!==base.photoshopSession)||
+           (base.documentId&&base.photoshopSession&&base.photoshopSession!==sessionId))throw Error("选片目标文档不一致或 PS 已重启，成图保留在待置入。");
+        const ids=[],saved=[];
+        let docId=base.documentId||0,name="",groupId=0;
+        for(const e of selected){
+            const prior=await readJson(e.job,"placed.json");
+            if(!prior)continue;
+            if(prior.session!==sessionId||docId&&prior.documentId!==docId)throw Error("已有回执目标不一致，请单独回看核对。");
+            docId=prior.documentId;
+            if(await host("studioReceipt",[docId,prior.layerId,sessionId])==="1"){
+                saved.push([e,prior]);ids.push(prior.layerId);groupId=groupId||prior.groupId;name=name||prior.name;
+            }
         }
-        if(ids.length>1)await host("studioGroup",[docId,ids,name]);note("已置入 "+ids.length+" 张");
+        for(const e of selected){
+            if(saved.some(([item])=>item===e))continue;
+            const p=await place(e.job,{...e.task,documentId:docId,photoshopSession:sessionId},e.result,false,e.task.placementOptions);
+            retainPlacement(e.job,p);saved.push([e,p]);ids.push(p.layerId);docId=p.documentId;name=name||p.name;
+        }
+        if(ids.length>1){
+            groupId=Number(await host("studioGroup",[docId,ids,name,sessionId,groupId||0]));
+            if(!groupId)throw Error("分组回执无效，图层已保留");
+            for(const [e,p] of saved)writeCacheJson(e.job,"placed.json",{...p,groupId,placedAt:p.placedAt||Date.now()});
+        }
+        note("已置入 "+ids.length+" 张");
+        }finally{placing=false}
     },"primary");
 }
 async function cache(){
     const root=await getFolder(),s=await readJson(root,"image-cache-status.json");
-    open("成图缓存");line("受保护 "+mb(s?.protectedBytes||0)+" · 锁定、待置入或查看中的任务可能导致超限。回收站仍占磁盘。");
+    open("成图缓存");line("受保护 "+mb(s?.protectedBytes||0)+" · 锁定、待置入或查看中的任务可能导致超限。回收站 "+mb(s?.trashBytes||0)+"。");
     for(const x of s?.inventory||[]){
         if(!taskIdPattern.test(x.id))continue;
-        const j=new Entry(file(root,x.id)),a=el(box,"article"),r=row(a);line(displayTaskName(x.id)+" · "+mb(x.bytes)+(s.candidates?.includes(x.id)?" · 清理候选":""),a);
+        const j=new Entry(file(root,x.id)),a=el(box,"article"),r=row(a);line(displayTaskName(x.id)+" · "+mb(x.bytes)+" · 素材 "+mb(x.sourceBytes||0)+" · 预览 "+mb(x.previewBytes||0)+(s.candidates?.includes(x.id)?" · 清理候选":""),a);
         if(!disk.lstatSync(j.nativePath,{throwIfNoEntry:false})?.isDirectory())continue;
         button(r,x.locked?"解锁":"锁定",async()=>{if(x.locked)disk.unlinkSync(file(j,"keep-cache"));else await write(j,"keep-cache","1");note("已更改。等待助手重新统计。")});
         if(!x.held)button(r,"移入回收站",async()=>{if(confirm("回收此任务及成图？"))await write(j,"evict-image-cache","1")});
@@ -331,14 +489,27 @@ async function cache(){
 }
 
 
-async function request(t,setup,progress=note){
+async function request(t,setup,progress=note,prepublish){
     const b=await checkBridge(t.provider==="codex");if(!b.studio)throw Error("请启动新版桥接助手");
+    if(t.independentChat&&!b.independentChat)throw Error("请先更新桥接助手，避免使用错误的对话模型。");
     const root=await getFolder(),j=await root.createFolder(newTaskId());
     t={model:"default",kind:"optimize",attachments:[],conversation:true,...t,id:j.name};
     if(setup)await setup(j,t);
-    writeCacheJson(j,"task.json",t);await write(j,"ready","1");
+    if(!t.manifest){
+        t.manifest=[];
+        const names=[...(t.kind==="layer"||t.kind==="selection"||t.kind==="edit"||t.analysisSource?["reference.png"]:[]),...t.attachments];
+        for(const name of names){
+            const src=file(j,name),originalBytes=disk.statSync(src).size;
+            const screenshot=originalBytes>referenceScreenshotThreshold;
+            if(screenshot)disk.writeFileSync(src,await referenceScreenshot(src));
+            t.manifest.push(asset(j,{file:name,kind:t.kind},await loadLocalImage(src),{originalBytes,screenshot}));
+        }
+    }
+    writeCacheJson(j,"task.json",t);
+    if(prepublish)await prepublish(j,t);
+    await write(j,"ready","1");
     for(let n=0;n<1200;n++){
-        const s=await readJson(j,"status.json");progress(s?.message||"等待接收");
+        const s=await readJson(j,"status.json");progress((t.manifest?.some(v=>v.screenshot)?referenceScreenshotNotice+" · ":"")+(s?.message||"等待接收"));
         if(["error","cancelled"].includes(s?.stage))throw Error(s.message);
         if(s?.stage==="done"){if(t.kind==="optimize")await write(j,"cleanup","1");return {task:t,job:j,result:s}}
         await sleep(900);
@@ -352,34 +523,105 @@ function imageParams(){
         codexModel:provider==="codex"?m:"",openaiModel:provider==="openai"?m:"",openaiQuality:provider==="openai"?$("additionalQuality").value:"",
         size:$("size").value,quality:$("quality").value,background:$("background").value,conversation:false};
 }
-const chats=new Map();
+function refillPrompt(text){
+    if(!text?.trim())throw Error("没有可回填的提示词");
+    if($("prompt").readOnly||typingChinese($("prompt")))throw Error("请先结束当前输入或优化。");
+    if($("prompt").value.trim()&&$("prompt").value!==text&&!confirm("用这段内容替换当前提示词？"))return false;
+    fill(text);
+    $("sourcePrompt").checked=true;updateSourceControls();saveDraft();
+    return true;
+}
+function returnPrompt(text){
+    if(!refillPrompt(text))return false;
+    close();selectTab("generate");revealField("prompt");
+    requestAnimationFrame(()=>$("prompt").focus());
+    return true;
+}
+// A new dialog owns one conversation. No document-wide transcript or previous task is loaded.
 async function chat(){
-    const {doc,sessionId}=await getContext();if(!doc)throw Error("请打开文档");
-    const key=sessionId+"-"+doc.id;if(!chats.has(key))chats.set(key,[]);
-    const turns=chats.get(key);open("文档 #"+doc.id+" · 修图对话");
-    for(const t of turns)line(t);
-    const q=el(box,"textarea"),r=row(),sel=check(r,"带选区"),last=check(r,"带上轮图");
-    const recent=(await placementEntries(await getFolder())).find(x=>x.task.documentId===doc.id&&x.task.photoshopSession===sessionId);
-    last.disabled=!recent;
-    const provider=$("optimizeProvider").value;
-    button(box,"发送至 "+provider,async()=>{
-        if(!q.value.trim())throw Error("请先输入问题");
-        const ask="我 · "+q.value;
-        if(!confirm("发送本会话最近 6 轮与所选图片至 "+provider+"，消耗一次调用，费用未知。继续？"))return;
-        const {result}=await request({provider,prompt:[...turns.slice(-12),ask].join("\n")},async(j,t)=>{
-            if(sel.checked){await capture(j,doc,"selection");t.analysisSource="selection"}
-            if(last.checked)t.attachments=(await stageReferences(j,[file(recent.job,"result.png")])).names;
-        });
-        turns.push(ask,"助手 · "+result.optimizedPrompt);
-        if(dlg.open&&box.contains(q)&&(await getContext()).doc?.id===doc.id)await chat();
-    },"primary");
-    const actions=row();
-    if(turns.length){
-        const text=turns[turns.length-1].slice(5);
-        button(actions,"回填回答",()=>{close();fill(text)});
-        button(actions,"用回答生成",async()=>{if((await getContext()).doc?.id!==doc.id)throw Error("请切回原文档");close();fill(text);$("sourcePrompt").checked=true;updateSourceControls();await runTask(false)});
+    open("对话优化提示词");
+    const token=el(box,"div","","tools");
+    const services=choice(token,[...$("optimizeProvider").options].map(v=>[v.value,v.textContent]),$("optimizeProvider").value);
+    services.setAttribute("aria-label","对话服务");
+    const models=choice(token,[]);
+    models.setAttribute("aria-label","语言模型");
+    const summary=line("只使用本次对话和主动添加的素材。关闭后重新打开会新建任务。");
+    const history=el(box,"div","","stack"),q=el(box,"textarea",null,"chat-input");
+    q.placeholder="输入画面要求，或从提示词栏载入后继续修改";
+    q.setAttribute("aria-label","本轮修改要求");
+    const options=row(),sel=check(options,"附当前选区"),layer=check(options,"附当前图层");
+    const last=check(options,"附最近成图");
+    const actions=row(),turns=[];
+    const ctx=await getContext();
+    if(!box.contains(token))return;
+    const doc=ctx.doc;
+    sel.disabled=layer.disabled=last.disabled=!doc;
+    const sameDocument=async()=>{
+        const now=await getContext();
+        if(now.sessionId!==ctx.sessionId||now.doc?.id!==doc?.id)throw Error("请切回本次对话的文档，或新建对话。");
+    };
+    const sync=()=>{
+        const id=services.value,cap=resolutionCapabilities;
+        const choices=id==="codex"?(cap.codex?.models||[]).map(v=>[v.id,v.name||v.id]):
+            (cap.languageModels?.[id]||[]).map(v=>[v,v]);
+        models.replaceChildren(new Option(id==="geminiApp"?"Gemini App 当前模型":"默认语言模型",""));
+        for(const [model,label] of choices)models.add(new Option(label,model));
+        models.disabled=!choices.length;
+        models.title=choices.length?"本次对话使用的模型":"在 API 设置中检测模型并保存，随后重新打开对话。";
+        const saved=data.chatChoice?.[id];
+        if(choices.some(v=>v[0]===saved))models.value=saved;
+    };
+    services.onchange=sync;sync();
+    function showTurn(who,text){
+        const item=el(history,"article",null,"chat-turn");
+        el(item,"strong",who);el(item,"p",text);
+        return item;
     }
-    button(actions,"清空此会话",()=>{turns.length=0;return chat()});
+    button(actions,"载入提示词",()=>{q.value=$("prompt").value;q.focus()});
+    const send=button(actions,"发送",async()=>{
+        if(typingChinese(q))return;
+        const edit=q.value.trim();
+        if(!edit)throw Error("请先输入修改要求");
+        await sameDocument();
+        const provider=services.value,model=models.value,label=services.selectedOptions[0].textContent+" · "+models.selectedOptions[0].textContent;
+        const useLayer=layer.checked,useSel=sel.checked,useLast=last.checked;
+        let recent;
+        if(useLast){
+            recent=(await placementEntries(await getFolder())).find(x=>x.task.documentId===doc.id&&x.task.photoshopSession===ctx.sessionId);
+            if(!recent)throw Error("此文档没有可附加的成图。");
+        }
+        const attachments=[useSel&&"选区",useLayer&&"图层",useLast&&"最近成图"].filter(Boolean);
+        if(!confirm("发送至 "+label+"，含本次对话最近 "+Math.min(turns.length,6)+" 轮"+(attachments.length?"及"+attachments.join("、"):"，仅文字")+"。可能产生一次费用，继续？"))return;
+        data.chatChoice={...data.chatChoice,[provider]:model};save();
+        const transcript=[...turns.slice(-6).flatMap(t=>["用户："+t.edit,"提示词："+t.text]),"用户："+edit].join("\n");
+        const update=msg=>{if(box.contains(token))note(msg)};
+        const controls=[services,models,sel,layer,last],disabled=controls.map(c=>c.disabled);
+        controls.forEach(c=>c.disabled=true);
+        let result;
+        try{
+            ({result}=await request({provider,prompt:transcript,independentChat:true,languageModel:model,codexModel:provider==="codex"?model:""},async(j,t)=>{
+                await sameDocument();
+                if(useSel||useLayer){
+                    t.analysisSource=useSel?"selection":"layer";
+                    await capture(j,doc,t.analysisSource);
+                }
+                if(useLayer&&useSel){await capture(j,doc,"layer","attachment-1.png");t.attachments.push("attachment-1.png")}
+                if(useLast)t.attachments.push(...(await stageReferences(j,[file(recent.job,"result.png")],t.attachments.length)).names);
+            },update));
+        }finally{controls.forEach((c,i)=>c.disabled=disabled[i])}
+        if(!dlg.open||!box.contains(token))return;
+        const text=result.optimizedPrompt?.trim();
+        if(!text)throw Error("没有收到可回填的提示词。");
+        turns.push({edit,text});showTurn("第 "+turns.length+" 轮 · 修改要求",edit);
+        const item=showTurn(label,text),tools=row(item);
+        button(tools,"回填提示词",async()=>{await sameDocument();returnPrompt(text)});
+        button(tools,"回填并生成",async()=>{await sameDocument();if(returnPrompt(text))await runTask(false)});
+        if(q.value.trim()===edit&&!typingChinese(q))q.value="";
+        summary.textContent="当前任务 · "+turns.length+" 轮。可继续追问，或回填任意一轮。";
+        update("");q.focus();q.scrollIntoView({block:"nearest"});
+    },"primary");
+    button(actions,"新建对话",()=>{if(!send.disabled)return chat()});
+    q.focus();
 }
 async function diagnose(){
     open("服务检测 · 按项目独立验证");
@@ -447,16 +689,27 @@ async function match(){
     const [d,t,n,...items]=(await host("matchOptions",[])).split("|");
     open("图层调整 · "+decodeURIComponent(n));line("选择参考图层");
     const ref=choice(box,items.map(i=>{const [id,name]=i.split(",");return [id,decodeURIComponent(name)]}));
-    const mode=choice(box,[["color","匹配颜色"],["align","中心对齐"],["content","PS 内容对齐"],["mesh","网格变形 · 本地"]]);
+    const mode=choice(box,[["color","匹配颜色"],["light","轻校色 · RGB 曲线"],["strong","强校色 · RGB 曲线"],["hybrid","局部校色 · 细节补偿"],["lut","LUT 精修 · 导入 .cube"],["align","中心对齐"],["content","PS 内容对齐"],["mesh","网格变形 · 本地"],["register","网格对齐并校色"]],data.matchMode||"color");
+    if(!mode.value)mode.value="color";
+    line("优先选择下方可见参考层，也可手动指定。");
     const controls=el(box,"div"),a=slider(controls,"亮度",matchSettings().lightness,200),b=slider(controls,"颜色强度",matchSettings().colorRange,200),c=slider(controls,"渐隐",matchSettings().fade);
     const read=()=>({lightness:+a.value,colorRange:+b.value,fade:+c.value});
     const mesh=el(box,"div"),lock=check(mesh,"用当前选区锁定脸部");
-    const toggle=()=>{controls.hidden=mode.value!=="color";mesh.hidden=mode.value!=="mesh"};mode.onchange=toggle;toggle();
+    const local=el(box,"div"),strength=slider(local,"校色强度",data.colorStrength??85),details=slider(local,"原图细节补偿",data.detailAmount??0);
+    const toggle=()=>{
+        controls.hidden=mode.value!=="color";mesh.hidden=!["mesh","register","hybrid"].includes(mode.value);
+        local.hidden=!["light","strong","lut","hybrid","register"].includes(mode.value);
+        details.parentElement.hidden=!["hybrid","register"].includes(mode.value);
+        ref.disabled=mode.value==="lut";
+    };mode.onchange=toggle;toggle();
     const token=Date.now()+"",r=row();let active=false,pending=Promise.resolve(),timer;
     const cancel=async()=>{clearTimeout(timer);await pending;if(active){active=false;await host("finishMatch",[token,false])}};
     dlg.addEventListener("close",guarded(cancel),{once:true});
     controls.oninput=()=>{if(active){clearTimeout(timer);timer=setTimeout(()=>{pending=pending.then(()=>host("updateMatch",[token,read()])).catch(fail)},130)}};
     const start=button(r,"预览",async()=>{
+        Object.assign(data,{matchMode:mode.value,colorStrength:+strength.value,detailAmount:+details.value});save();
+        if(strength.value==="0"&&!local.hidden&&!["register","hybrid"].includes(mode.value))throw Error("请先设置校色强度。");
+        if(!local.hidden)return localCorrection(+d,+t,+ref.value,mode.value,mode.selectedOptions[0].textContent,+strength.value/100,+details.value/100,!mesh.hidden&&lock.checked);
         if(mode.value==="mesh")return meshPreview(+d,+t,+ref.value,lock.checked);
         const status=await host("previewMatch",[+d,+t,+ref.value,mode.value,token,read()]);
         active=true;if(!dlg.open||!r.isConnected)return cancel();
@@ -467,6 +720,51 @@ async function match(){
         if(mode.value==="color"){await host("updateMatch",[token,read()]);Object.assign(draft,{matchLightness:+a.value,matchIntensity:+b.value,matchFade:+c.value});saveDraft()}
         await host("finishMatch",[token,true]);active=false;close();show(mode.selectedOptions[0].textContent+" · 已生成图层副本");
     },"primary");apply.hidden=true;button(r,"取消",close);
+}
+async function localCorrection(d,t,ref,mode,title,strength,detail,lock){
+    let lut;
+    if(mode==="lut"){
+        const source=await fs.getFileForOpening({types:["cube"]});if(!source)return;
+        if(disk.statSync(source.nativePath).size>20*1048576)throw Error("LUT 文件超过 20 MB。");
+        lut=disk.readFileSync(source.nativePath,"utf8");
+    }
+    const [a,b,l]=await scratch(async j=>[await sample(j,d,t,"target.png"),
+        lut?null:await sample(j,d,ref,"reference.png"),lock?await sample(j,d,t,"lock.png","lock"):null]);
+    if(!dlg.open)return;
+    const w=a.naturalWidth,h=a.naturalHeight;
+    if(w*h>25000000)throw Error("局部校色预览限 2500 万像素以内。");
+    if(b&&(b.naturalWidth!==w||b.naturalHeight!==h))throw Error("画布尺寸已变化，请重新预览。");
+    const src=bodyPixels(a).data,base=b&&bodyPixels(b).data;
+    let plan,out,summary="";
+    if(mode==="light"||mode==="strong"){
+        plan=P.channelPlan(src,base,strength*(mode==="light" ? .45 : 1));
+        out=P.curves(src,plan.channels);
+        summary="稳定样本 "+plan.coverage+"% · 确认后生成可编辑 RGB 剪贴曲线。";
+    }else if(mode==="lut"){
+        out=P.cube(lut,src,strength);
+    }else{
+        let aligned=src,mask=l&&bodyPixels(l).data;
+        if(mode==="register"){
+            const m=P.mesh(src,base,w,h,mask,10);
+            aligned=m.out;summary="10 × 10 网格 · "+m.count+" 个位移点。";
+        }
+        out=P.hybrid(aligned,base,w,h,strength,detail);
+        if(mask)for(let k=0;k<out.length;k+=4)for(let c=0;c<3;c++)out[k+c]+=(src[k+c]-out[k+c])*mask[k]/255;
+    }
+    if(!dlg.open)return;
+    open(title);
+    const c=canvas(w,h,box),ctx=c.getContext("2d"),preview=new ImageData(out,w,h);
+    const render=()=>ctx.putImageData(preview,0,0);render();
+    c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);ctx.putImageData(new ImageData(src,w,h),0,0)};
+    c.onpointerup=c.onpointercancel=c.onlostpointercapture=render;
+    line(summary+"按住预览查看原图。"+(plan?"预览为近似值，最终以 Photoshop 曲线效果为准。":"确认后保留原图层，另建像素副本。"));
+    const actions=row();
+    button(actions,"返回调整",match);
+    button(actions,"确认生成副本",async()=>{
+        if(plan)await host("studioCurves",[d,t,ref,plan,$("protectSkin").checked]);
+        else await scratch(async j=>{render();await png(c,file(j,"result.png"));await host("studioGrid",[d,t,j.nativePath,title])});
+        close();show(title+" · 完成");
+    },"primary");
 }
 async function zones(){
     const {doc}=await getContext();if(!doc)throw Error("请先打开文档");
@@ -539,18 +837,27 @@ async function compare(e){
     const {job,task}=e,original=await loadLocalImage(file(job,"placement-original.png")),im=await loadLocalImage(file(job,"result.png"));
     open("联动对比 · 按住看原图");
     const w=im.naturalWidth,h=im.naturalHeight,z=slider(box,"倍率 %",100,300,10),split=slider(box,"分割线",50);
-    const pane=el(box,"div");pane.style.cssText="overflow:auto;max-height:55vh";
-    const c=canvas(w,h,pane),ctx=c.getContext("2d");c.style.maxWidth="none";
+    line("原画面 "+original.naturalWidth+"×"+original.naturalHeight+" · 成图 "+w+"×"+h+
+        (original.naturalWidth<task.documentWidth?" · 原画面为缩略版":""));
+    const pane=el(box,"div");pane.style.cssText="overflow:auto;height:48vh;position:relative";
+    const space=el(pane,"div"),c=canvas(1,1,space),ctx=c.getContext("2d");
+    c.style.cssText="position:sticky;top:0;left:0;max-width:none;max-height:none;display:block";
     const b=task.bounds,mx=original.naturalWidth/task.documentWidth,my=original.naturalHeight/task.documentHeight;
-    const draw=(hold=false)=>{
-        c.style.width=w*z.value/100+"px";ctx.clearRect(0,0,w,h);ctx.drawImage(im,0,0,w,h);
-        ctx.save();ctx.beginPath();ctx.rect(0,0,hold?w:w*split.value/100,h);ctx.clip();
-        if(task.kind==="edit"&&b)ctx.drawImage(original,b.left*mx,b.top*my,(b.right-b.left)*mx,(b.bottom-b.top)*my,0,0,w,h);
-        else ctx.drawImage(original,0,0,w,h);
-        ctx.restore();if(!hold){ctx.fillStyle="#4186fb";ctx.fillRect(w*split.value/100,0,2,h)}
+    let hold=false;
+    const draw=()=>{
+        const W=Math.ceil(w*z.value/100),H=Math.ceil(h*z.value/100);
+        space.style.width=W+"px";space.style.height=H+"px";
+        c.width=Math.min(W,pane.clientWidth||800);c.height=Math.min(H,pane.clientHeight||600);
+        c.style.width=c.width+"px";c.style.height=c.height+"px";
+        const cut=hold?c.width:c.width*split.value/100;
+        ctx.save();ctx.translate(-pane.scrollLeft,-pane.scrollTop);ctx.drawImage(im,0,0,W,H);
+        ctx.beginPath();ctx.rect(pane.scrollLeft,pane.scrollTop,cut,c.height);ctx.clip();
+        if(task.kind==="edit"&&b)ctx.drawImage(original,b.left*mx,b.top*my,(b.right-b.left)*mx,(b.bottom-b.top)*my,0,0,W,H);
+        else ctx.drawImage(original,0,0,W,H);
+        ctx.restore();if(!hold){ctx.fillStyle="#4186fb";ctx.fillRect(cut,0,2,c.height)}
     };
-    draw();z.oninput=split.oninput=()=>draw();
-    c.onpointerdown=ev=>{c.setPointerCapture(ev.pointerId);draw(true)};c.onpointerup=c.onpointercancel=()=>draw();
+    draw();z.oninput=split.oninput=pane.onscroll=draw;
+    c.onpointerdown=ev=>{c.setPointerCapture(ev.pointerId);hold=true;draw()};c.onpointerup=c.onpointercancel=()=>{hold=false;draw()};
     button(box,"置入当前版本",async()=>{close();if($("placementPreview").open)$("confirmPlacement").click();else await previewPlacement([e])},"primary");
 }
 async function inspect(e){
@@ -599,8 +906,37 @@ function elements(c,a,get,set,point){
     const mode=choice(r,["拖框","点选保留","涂抹排除","切开","合并两块"]);
     const {aw:w,ah:h}=a;if(!a.mask)a.mask=new Uint8Array(w*h).fill(1);
     let pending=0,start=null;
+    // Keep user identity separate from transient connected-component labels.
+    let nextId=1;
+    const recalc=()=>{
+        const boxes=get(), previous=a.ids;
+        const kept=new Map(boxes.filter(b=>b.id).map(b=>[b.id,b]));
+        if(previous)for(let i=0;i<a.mask.length;i++){
+            if(previous[i]&&!kept.has(previous[i]))a.mask[i]=0;
+            nextId=Math.max(nextId,previous[i]+1);
+        }
+        const res=PSBridgeElements.components(a.mask,w,h),byId=new Map(),out=boxes.filter(b=>!b.id);
+        for(const region of res.regions){
+            let owner;
+            for(let y=region.y1;y<region.y2&&!owner;y++)for(let x=region.x1;x<region.x2;x++){
+                const i=y*w+x;
+                if(res.ids[i]===region.id&&previous?.[i]){owner=previous[i];break}
+            }
+            const old=kept.get(owner);
+            let item=byId.get(owner);
+            if(!item||!old?.merged){
+                const id=old&&!item?owner:nextId++;
+                item={...region,id,name:old?old.name+(item?" · 分片":""):PSBridgeElements.describe(region,w,h)+" "+(out.length+1),merged:old?.merged};
+                if(old)byId.set(owner,item);
+                out.push(item);
+            }else for(const k of ["x1","y1","x2","y2"])item[k]=(k.endsWith("1")?Math.min:Math.max)(item[k],region[k]);
+            region.target=item.id;
+        }
+        const remap=new Map(res.regions.map(r=>[r.id,r.target]));
+        for(let i=0;i<res.ids.length;i++)res.ids[i]=remap.get(res.ids[i])||0;
+        a.ids=res.ids;pending=0;set(out);
+    };
     const handlers=[c.onpointerdown,c.onpointermove,c.onpointerup];
-    const recalc=()=>{const res=PSBridgeElements.components(a.mask,w,h);a.ids=res.ids;set(res.regions.map((b,i)=>({...b,name:PSBridgeElements.describe(b,w,h)+" "+(i+1)})))};
     const erase=({x,y})=>{const radius=mode.value==="切开"?1:7;for(let i=Math.max(0,x-radius);i<=Math.min(w-1,x+radius);i++)for(let j=Math.max(0,y-radius);j<=Math.min(h-1,y+radius);j++)a.mask[i+j*w]=0};
     const drag=e=>{const p=point(e),n=Math.max(1,Math.ceil(Math.hypot(p.x-start.x,p.y-start.y)));for(let i=1;i<=n;i++)erase({x:Math.round(start.x+(p.x-start.x)*i/n),y:Math.round(start.y+(p.y-start.y)*i/n)});start=p};
     c.onpointerdown=e=>{
@@ -612,6 +948,7 @@ function elements(c,a,get,set,point){
         if(!pending){pending=id;$("elementStatus").textContent="请点选第二块";return}
         const boxes=get(),one=boxes.find(b=>b.id===pending),two=boxes.find(b=>b.id===id);pending=0;
         if(!one||!two||one===two)return;
+        one.merged=true;
         for(let k=0;k<a.ids.length;k++)if(a.ids[k]===id)a.ids[k]=one.id;
         for(const k of ["x1","y1","x2","y2"])one[k]=(k.endsWith("1")?Math.min:Math.max)(one[k],two[k]);set(boxes.filter(b=>b!==two));
     };
@@ -621,42 +958,109 @@ function elements(c,a,get,set,point){
 }
 
 
+// Persist the job ID before publishing ready. An interrupted step must never silently resubmit.
+const activeSteps=new Set();
+async function workflowStep(root,key,t,progress){
+    if(activeSteps.has(key))throw Error("该步骤已经在执行，未重复提交。");
+    activeSteps.add(key);
+    try{return await runStep(root,key,t,progress)}finally{activeSteps.delete(key)}
+}
+async function runStep(root,key,t,progress){
+    const dir=file(root,"workflow-steps");
+    disk.mkdirSync(dir,{recursive:true});
+    if(!disk.lstatSync(dir).isDirectory())throw Error("步骤记录目录异常");
+    const index=new Entry(dir),name=key+".json",target=file(index,name),retry=disk.existsSync(target);
+    if(disk.existsSync(target)){
+        const record=await readJson(index,name);
+        if(!taskIdPattern.test(record?.id))throw Error("步骤记录不可读，已停止重发。");
+        const job=new Entry(file(root,record.id));
+        if(!disk.lstatSync(job.nativePath,{throwIfNoEntry:false})?.isDirectory())throw Error("请从回收站恢复该步骤的任务。");
+        const task=await readJson(job,"task.json"),result=await readJson(job,"status.json");
+        if(task?.workflowStep!==key||task.id!==record.id)throw Error("步骤回执不匹配，未重发。");
+        if(result?.stage==="done"&&disk.existsSync(file(job,"result.png"))){
+            const hash=fileDigest(file(job,"result.png"));
+            if(record.hash&&record.hash!==hash)throw Error("缓存成图已变化，已暂停。");
+            progress("已复用上次成图");
+            return {job,task:{...task,documentId:t.documentId,photoshopSession:t.photoshopSession},result};
+        }
+        const remote=await readJson(job,"remote.json");
+        if(remote?.id)throw Error("已有平台回执，请先在任务看板按号取回，再继续批处理。");
+        if((!result&&disk.existsSync(file(job,"ready")))||result&&!["cancelled","error"].includes(result.stage))
+            throw Error("已有处理中或待核对的步骤，请检查任务看板。");
+        if(!confirm("此步骤未完成，平台可能已扣费。请核实账单，确认另发一次新请求？"))throw Error("已停止，未重发。");
+    }
+    const e=await request({...t,workflowStep:key},async(j,task)=>{
+        await host("capturePlacementOriginal",[j.nativePath,t.documentId]);
+        await host("studioInput",[j.nativePath,t.documentId]);
+        const f=file(j,"reference.png"),source=await loadLocalImage(f),originalBytes=disk.statSync(f).size;
+        const screenshot=originalBytes>referenceScreenshotThreshold;
+        if(screenshot){disk.writeFileSync(f,await referenceScreenshot(f));progress(referenceScreenshotNotice)}
+        const img=screenshot?await loadLocalImage(f):source;
+        task.manifest=[asset(j,{file:"reference.png",kind:"合并画面"},img,
+            {originalBytes,originalWidth:source.naturalWidth,originalHeight:source.naturalHeight,screenshot})];
+        const error=P.limit(t.provider,1,task.manifest[0].bytes,false);
+        if(error)throw Error(error);
+    },progress,async j=>{
+        await write(j,"workflow-hold","1");
+        if(!retry)disk.writeFileSync(target,JSON.stringify({id:j.name}),{flag:"wx"});
+        else writeCacheJson(index,name,{id:j.name});
+    });
+    writeCacheJson(index,name,{id:e.job.name,hash:fileDigest(file(e.job,"result.png"))});
+    return e;
+}
 function workflow(){
     open("文件夹批处理 · 分层 PSD");
     line("选择步骤并上移排序。去杂和精修各调用一次当前出图服务，校色使用本地 PS。先处理首张，确认后继续，同名输出跳过。");
     const steps=el(box,"div"),options=imageParams();
     for(const [name,cmd] of [["去杂","清理背景杂物，保留人物和构图"],["调色",""],["精修","人像自然精修，保留五官、纹理与构图"]]){
-        const r=row(steps);check(r,name,true);r.dataset.cmd=cmd;button(r,"上移",()=>r.previousElementSibling?.before(r));
+        const step=el(steps,"article",null,"batch-step"),r=row(step);
+        check(r,name,true);step.dataset.cmd=cmd;
+        button(r,"上移",()=>step.previousElementSibling?.before(step));
+        if(cmd){
+            const area=el(step,"textarea",cmd);
+            area.setAttribute("aria-label",name+"提示词");
+            button(r,"载入主提示词",()=>{area.value=$("prompt").value;area.focus()});
+            button(r,"回填提示词",()=>refillPrompt(area.value));
+        }
     }
     let stop=false;
     button(box,"选择源文件夹与独立输出目录",async()=>{
         if(running)throw Error("已有任务正在准备");
         const src=await fs.getFolder();if(!src)return;const dest=await fs.getFolder();if(!dest)return;
         if(disk.realpathSync(src.nativePath).toLowerCase()===disk.realpathSync(dest.nativePath).toLowerCase())throw Error("输出目录不能与源目录相同");
-        const plan=Array.from(steps.children).filter(r=>r.querySelector("input").checked).map(r=>r.dataset.cmd);
+        const plan=Array.from(steps.children).filter(r=>r.querySelector("input").checked).map(r=>{
+            if(!r.dataset.cmd)return "";
+            const cmd=r.querySelector("textarea").value.trim();if(!cmd)throw Error("请填写所选步骤的提示词");
+            return cmd;
+        });
         const inputs=(await src.getEntries()).filter(x=>x.isFile&&/\.(png|jpg|jpeg|psd|tiff?)$/i.test(x.name)&&!disk.existsSync(file(dest,x.name+".psd"))).sort((a,b)=>a.name.localeCompare(b.name));
         if(!plan.length||!inputs.length)throw Error("未选择步骤或没有待处理文件。");
         if(plan.some(Boolean)&&["jimeng","jimengWeb"].includes(options.provider))throw Error("请选择支持本地图生图的渠道。");
         const calls=plan.filter(Boolean).length;
-        if(!confirm("先处理 "+inputs[0].name+"，发送合并画面至 "+options.provider+" 共 "+calls+" 次，费用未知。输出到 "+dest.nativePath+"。继续？"))return;
+        const root=await getFolder();
+        if(!confirm("先处理 "+inputs[0].name+"，发送合并画面至 "+options.provider+" 最多 "+calls+" 次，超过 10 MB 将截图提交，费用未知。输出到 "+dest.nativePath+"。继续？"))return;
         const old=(await getContext()).doc;stop=false;
         try{
             for(const [idx,f] of inputs.entries()){
                 if(stop||!steps.isConnected||!dlg.open)break;
                 if(idx===1&&!confirm("首张已保存，请检查样片。继续 "+(inputs.length-1)+" 张，共 "+(inputs.length-1)*calls+" 次生成？"))break;
+                let key=digest(JSON.stringify([disk.realpathSync(f.nativePath),fileDigest(f.nativePath)]));
+                const held=[];
                 const id=+(await host("studioFile",["open",f.nativePath,0]));
                 try{
                     const {doc,sessionId}=await getContext();if(doc.id!==id)throw Error("文档已切换");
                     for(const cmd of plan){
                         if(stop||!dlg.open||!steps.isConnected)return;
+                        key=digest(JSON.stringify([key,cmd,cmd?options:null]));
                         if(!cmd){await host("studioTone",[id]);continue}
                         const t={...options,prompt:cmd,kind:"layer",documentId:id,documentWidth:doc.width,documentHeight:doc.height,photoshopSession:sessionId,confirmPlacement:true,autoPlace:false,presetName:"批处理"};
-                        const e=await request(t,async j=>{await host("capturePlacementOriginal",[j.nativePath,id]);disk.copyFileSync(file(j,"placement-original.png"),file(j,"reference.png"))},
-                            msg=>note((idx+1)+"/"+inputs.length+" · "+f.name+" · "+msg));
+                        const e=await workflowStep(root,key,t,msg=>note((idx+1)+"/"+inputs.length+" · "+f.name+" · "+msg));
+                        held.push(e.job);key=digest(key+fileDigest(file(e.job,"result.png")));
                         if(stop||!dlg.open||!steps.isConnected)return;
                         const p=await place(e.job,e.task,e.result,false,{align:false,mask:""});retainPlacement(e.job,p);
                     }
                     await host("studioFile",["save",file(dest,f.name+".psd"),id]);
+                    for(const job of held)if(disk.existsSync(file(job,"workflow-hold")))disk.unlinkSync(file(job,"workflow-hold"));
                 }finally{await host("studioFile",["close","",id])}
             }
             note(stop?"已停止":"已结束，下次将跳过已保存文件。");
@@ -667,6 +1071,6 @@ const handlers={matchTool:match,zones,matteTool:matte,variables:()=>variables(al
     board:()=>board(),board2:()=>board(),manyDocs,library:()=>board(true),cacheTools:cache,diagnose,verifyPS,layouts,workflow,
     compare:()=>compare(current),inspect:()=>inspect(current)};
 for(const [id,f] of Object.entries(handlers))$(id).onclick=guarded(f);
-window.PSStudio={prepare,region,enqueue,applyOptimization,referenceRow,preset,elements,preview:e=>current=e};
+window.PSStudio={renamePreset,presetExtras,mergeExtras,snapshot,prepare,region,enqueue,applyOptimization,referenceRow,preset,elements,preview:e=>current=e};
 renderReferences();
 })();

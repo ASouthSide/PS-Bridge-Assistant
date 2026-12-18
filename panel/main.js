@@ -18,6 +18,13 @@ function hideHostResizeGripper() {
     if (runtime.platform !== "win32") return;
     const extension = decodeURIComponent(window.__adobe_cep__.getSystemPath("extension"))
         .replace(/^file:\/+/i,"").replace(/^\/(?=[a-z]:)/i,"");
+    const native = path.join(extension,"PS-Bridge-Panel.exe");
+    if (disk.existsSync(native)) {
+        const child = node.require("child_process").spawn(native,[String(runtime.pid)],{windowsHide:true,stdio:"ignore"});
+        child.on("error",error=>console.warn(error.message));
+        child.unref();
+        return;
+    }
     const script = path.join(extension,"Hide-ResizeGripper.ps1");
     if (!disk.existsSync(script)) return;
     const executable = path.join(runtime.env.SystemRoot || "C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
@@ -83,7 +90,7 @@ function photoshopCall(method, values) {
         'f.encoding="UTF-8";if(!f.open("r"))throw Error("无法读取 "+name);' +
         'var src;try{src=f.read();}finally{f.close();}eval(src);}' +
         'var g=$.global, name=' + JSON.stringify(method) + ';' +
-        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || g.PSGPT.selectionRevision!==12)load("photoshop.jsx");' +
+        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || g.PSGPT.selectionRevision!==13)load("photoshop.jsx");' +
         'return g.PSGPT[name](' + values.join(",") + ');' +
         '}catch(e){return "ERR|"+e.message+(e.line?"（JSX "+e.line+"）":"");}}())';
 }
@@ -118,26 +125,47 @@ function layerInfo(task, id) {
 function placementOptions(repaired = false, tone = null) {
     return { match: true, align: $("autoAlignBackground").checked,
         mask: $("autoPlacementMask").checked ? $("placementMaskMode").value : "", repaired, tone,
-        editable: !!$("editableTone")?.checked, skin: !!$("protectSkin")?.checked, colorSettings: matchSettings() };
+        editable: tone?.kind==="channels" || !!$("editableTone")?.checked, skin: !!$("protectSkin")?.checked, colorSettings: matchSettings() };
 }
 async function place(job, task, result, repaired = false, savedOptions = null) {
     const bounds = task.bounds;
+    const context=await getContext();
+    if(task.documentId&&task.photoshopSession&&context.sessionId!==task.photoshopSession)
+        throw Error("发起时的 Photoshop 文档已经关闭。");
+    const session=context.sessionId;
     let tone = null;
     if(task.documentId) try{
         const analysis=await readPlacementAnalysis({job,task,result},repaired);
         tone=analysis.tone;
-    }catch(_){ /* The Photoshop background layer can still guide Match Color. */ }
+    }catch(_){tone={kind:"skip",reason:"无法验证原图基准"};}
     const options = savedOptions ? {...placementOptions(),...savedOptions,match:true,repaired,tone} : placementOptions(repaired,tone);
+    if(tone?.kind==="channels")options.editable=true;
+    options.session=session;
+    options.series=task.series||"";
     if (window.PSStudio) writeCacheJson(job,"placing.json",{options,started:Date.now()});
     const response = await host("placeRetained", [job.nativePath, task.documentId || 0, task.documentWidth || 0, task.documentHeight || 0,
         task.kind, bounds ? [bounds.left, bounds.top, bounds.right, bounds.bottom].join(",") : "",
         result.width, result.height, ...layerInfo(task, task.id), options]);
-    const [documentId,layerId,name,warning,colorStatus,colorPreview] = response.split("|");
+    const [documentId,layerId,name,warning,colorStatus,colorPreview,parentId,roundId] = response.split("|");
     if(!Number(documentId) || !Number(layerId))throw Error("未能确认图层编号，请核对 Photoshop 后重试。");
-    return {documentId:Number(documentId),layerId:Number(layerId),name:decodeURIComponent(name),warning,options,colorStatus,colorPreview:colorPreview==="1"};
+    return {documentId:Number(documentId),layerId:Number(layerId),name:decodeURIComponent(name),warning,options,colorStatus,colorPreview:colorPreview==="1",session,parentId:+parentId||0,roundId:+roundId||0};
 }
 const $ = id => document.getElementById(id);
 const fields = ["prompt", "kind", "model", "size", "quality", "background"];
+// Keep CEP IME candidates local to the focused editor until Windows commits the string.
+const composingFields=new WeakSet();
+function typingChinese(field){return !!field&&composingFields.has(field)}
+document.addEventListener("compositionstart",e=>composingFields.add(e.target),true);
+document.addEventListener("compositionend",e=>{
+    composingFields.delete(e.target);
+    if(e.target.id==="prompt"&&(appliedPreset||activePresetCard))clearAppliedPreset();
+    if(draftFields.includes(e.target.id))queueMicrotask(saveDraft);
+},true);
+document.addEventListener("focusout",e=>composingFields.delete(e.target),true);
+document.addEventListener("keydown",e=>{
+    if((e.isComposing||e.keyCode===229||typingChinese(e.target))&&e.target.matches?.("textarea,input,[contenteditable]"))
+        e.stopPropagation();
+},true);
 const sourceBits = { sourcePrompt:1, sourceLayer:2, sourceSelection:4, sourceLocal:8 };
 const legacySources = {text:1, promptImages:9, imagesOnly:8, layer:3, layerOnly:2, selection:13, edit:13};
 const combinedSources = [...Array.from({length:16}, (_, i) => "mix-" + i),
@@ -268,7 +296,7 @@ function clearAppliedPreset() {
     renderPresetCards();
 }
 $("prompt").addEventListener("input", () => {
-    if (appliedPreset || activePresetCard) clearAppliedPreset();
+    if ((appliedPreset || activePresetCard)&&(typeof typingChinese!=="function"||!typingChinese($("prompt")))) clearAppliedPreset();
 });
 const folderKey = "ps-gpt-folder-v1";
 const soundTypes = ["mp3", "wav", "ogg"];
@@ -279,6 +307,17 @@ const preferences = (() => {
     const file = path.join(soundDirectory, "panel-settings.json");
     const cache = Object.create(null);
     const valid = key => /^ps-gpt-/.test(key);
+    // CEP persists per-extension storage even after uninstall. Only remove our own keys.
+    const reset = path.join(soundDirectory,"reset-panel-once");
+    if (disk.existsSync(reset)) {
+        try {
+            for (let i=localStorage.length-1; i>=0; i--) {
+                const key = localStorage.key(i);
+                if (valid(key)) localStorage.removeItem(key);
+            }
+            disk.unlinkSync(reset);
+        } catch (_) { console.warn("本机偏好尚未完成重置。"); }
+    }
     let dirty = false, timer, writable = true;
     try {
         if (disk.existsSync(file)) {
@@ -395,7 +434,7 @@ function restoreDraft() {
         if (typeof draft[id] === "boolean" && input.type === "checkbox") input.checked = draft[id];
         if (typeof draft[id] === "string" && (!input.options || Array.from(input.options).some(o => o.value === draft[id]))) input.value = draft[id];
         if (input.type === "range") input.nextElementSibling.value = input.value;
-        input.addEventListener("input", saveDraft);
+        input.addEventListener("input",e=>{if(!e.isComposing&&!typingChinese(input))saveDraft()});
         input.addEventListener("change", saveDraft);
     }
     $("halfComposite").addEventListener("change", renderRoleMode);
@@ -1397,6 +1436,7 @@ function updateExchangePath() {
     if ($("folderPath").textContent !== label) $("folderPath").textContent = label;
     const current = saved && exchangeSubdir ? path.join(saved, exchangeSubdir) : label;
     if ($("exchangePath").textContent !== current) $("exchangePath").textContent = current;
+    $("exchangePath").title=current;
     $("exchangeCopy").disabled = !saved;
     $("exchangeOpen").disabled = $("exchangeResults").disabled = !folder;
     $("exchangeUp").disabled = $("exchangeRoot").disabled = !exchangeSubdir;
@@ -1417,7 +1457,7 @@ async function copyPath(value) {
 let thumbStamp = "", placingArchive = false;
 async function refreshThumbs(root, relative, request, force) {
     const grid = $("exchangeThumbs");
-    if (relative && relative !== "results") { grid.replaceChildren(); thumbStamp = ""; return; }
+
     try {
         const dir = checkedExchangePath(root, "results");
         const stamp = dir + "|" + (await disk.promises.stat(dir)).mtimeMs + "|" + relative;
@@ -1425,6 +1465,8 @@ async function refreshThumbs(root, relative, request, force) {
         const files = (await disk.promises.readdir(dir,{withFileTypes:true}))
             .filter(f => f.isFile() && /\.png$/i.test(f.name)).sort(newestTaskFirst);
         if (request !== exchangeRequest) return;
+        $("exchangeCount").textContent=files.length+" 张成图";
+        $("exchangeTrail").textContent=files.length?"":"生成的图片将在这里显示。";
         thumbStamp = stamp;
         grid.replaceChildren();
         let offset = 0;
@@ -1451,7 +1493,7 @@ async function refreshThumbs(root, relative, request, force) {
         };
         more.onclick();
     } catch (_) {
-        if (request === exchangeRequest) { thumbStamp = ""; grid.replaceChildren(); }
+        if (request === exchangeRequest) { thumbStamp = ""; grid.replaceChildren(); $("exchangeCount").textContent=""; $("exchangeTrail").textContent="暂无可预览的成图。"; }
     }
 }
 $("exchangeView").addEventListener("cancel", event => { if (placingArchive) event.preventDefault(); });
@@ -1520,15 +1562,14 @@ async function viewExchangeFile(relative) {
                     meta.textContent = "正在置入…";
                     let warning;
                     if (job) {
-                        const {doc}=await getContext();
-                        if (task.kind==="edit" && doc?.id!==task.documentId) throw Error("请先切回原局部重绘文档。");
                         const saved=await readJson(job,"placed.json");
-                        const target={...task,documentId:doc?.id || 0};
+                        const target=task;
                         const placed=await place(job,target,{width:image.naturalWidth,height:image.naturalHeight},false,saved?.options || task.placementOptions);
                         warning=retainPlacement(job,placed);
                     } else {
-                        const receipt=await host("placeArchive",[file,image.naturalWidth,image.naturalHeight,"",0,0,0,
-                            "text","",...layerInfo(recipe,id),recipe?.placementOptions || placementOptions()]);
+                        if(recipe?.kind==="edit")throw Error("原任务选区已清理，请从待置入恢复原任务。");
+                        const receipt=await host("placeArchive",[file,image.naturalWidth,image.naturalHeight,"",recipe?.documentId||0,recipe?.documentWidth||0,recipe?.documentHeight||0,
+                            "text","",...layerInfo(recipe,id),{...(recipe?.placementOptions||placementOptions()),session:recipe?.photoshopSession,series:recipe?.series}]);
                         warning=receipt.split("|").slice(3,5).filter(Boolean).join(" · ");
                     }
                     $("exchangeView").close();
@@ -1554,69 +1595,24 @@ async function viewExchangeFile(relative) {
     if (!$("exchangeView").open) $("exchangeView").showModal();
     if (ext === ".log") text.scrollTop = text.scrollHeight;
 }
-function exchangeRow(entry) {
-    const dir = entry.isDirectory();
-    const row = document.createElement("button");
-    row.type = "button";
-    row.innerHTML = dir
-        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6a2 2 0 0 1 2-2h6l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></svg>'
-        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8M8 17h6"/></svg>';
-    const label = document.createElement("span"), meta = document.createElement("small");
-    label.textContent = row.title = displayTaskName(entry.name);
-    meta.textContent = dir ? "›" : path.extname(entry.name).slice(1,7).toUpperCase();
-    row.append(label,meta);
-    const relative = path.join(exchangeSubdir,entry.name);
-    row.addEventListener("click", async () => {
-        try {
-            if (dir) await refreshExchange(relative,true);
-            else await viewExchangeFile(relative);
-        } catch (_) { show("文件暂时无法读取，请刷新交接目录。"); }
-    });
-    return row;
-}
-async function refreshExchange(relative = exchangeSubdir, force = false) {
-    if (!force && (document.hidden || $("connection").hidden || $("exchangeCard").classList.contains("folded"))) return;
-    const request = ++exchangeRequest;
-    const list = $("exchangeList");
-    try {
-        const root = await getFolder();
-        const target = checkedExchangePath(root.nativePath, relative);
-        const stat = await disk.promises.stat(target);
-        await refreshThumbs(root.nativePath,relative,request,force);
-        const stamp = target + "|" + stat.mtimeMs;
-        if (request !== exchangeRequest || (!force && stamp === exchangeStamp)) return;
-        const entries = (await disk.promises.readdir(target, {withFileTypes:true})).filter(entry => entry.isDirectory() || entry.isFile());
-        if (request !== exchangeRequest) return;
-        entries.sort((a,b) => Number(b.isDirectory()) - Number(a.isDirectory()) || newestTaskFirst(a,b));
-        const same = relative === exchangeSubdir;
-        exchangeSubdir = relative;
-        preferences.setItem("ps-gpt-browse-subdir",relative);
-        exchangeStamp = stamp;
+async function refreshExchange(relative=exchangeSubdir,force=false){
+    if(!force&&(document.hidden||$("connection").hidden||$("exchangeCard").classList.contains("folded")))return;
+    const request=++exchangeRequest;
+    try{
+        const root=await getFolder();
+        checkedExchangePath(root.nativePath,relative);
+        if(request!==exchangeRequest)return;
+        if(relative!==exchangeSubdir)preferences.setItem("ps-gpt-browse-subdir",relative);
+        exchangeSubdir=relative;
         updateExchangePath();
-        $("exchangeCount").textContent = entries.length + " 项";
-        $("exchangeTrail").textContent = entries.length ? "点击文件预览，点击文件夹进入" : "当前目录为空。";
-        const scroll = same ? list.scrollTop : 0;
-        list.replaceChildren();
-        let end = 0;
-        const more = document.createElement("button");
-        more.textContent = "加载更多";
-        const append = () => {
-            more.remove();
-            for (const item of entries.slice(end,end+60)) list.appendChild(exchangeRow(item));
-            end += 60;
-            if (end < entries.length) list.appendChild(more);
-        };
-        more.onclick = append;
-        append();
-        list.scrollTop = scroll;
-    } catch (_) {
-        if (request !== exchangeRequest) return;
-        if (relative !== exchangeSubdir && relative) { show(relative === "results" ? "还没有成图目录。" : "该文件夹暂不可用。"); return; }
-        exchangeStamp = thumbStamp = "";
+        await refreshThumbs(root.nativePath,relative,request,force);
+    }catch(_){
+        if(request!==exchangeRequest)return;
+        if(relative&&relative!==exchangeSubdir){show("该目录暂不可用。");return}
+        thumbStamp="";
         $("exchangeThumbs").replaceChildren();
-        list.replaceChildren();
-        $("exchangeCount").textContent = "";
-        $("exchangeTrail").textContent = preferences.getItem(folderKey) ? "目录暂不可用，已保留原路径。" : "请先选择助手使用的交接目录。";
+        $("exchangeCount").textContent="";
+        $("exchangeTrail").textContent=preferences.getItem(folderKey)?"目录暂不可用，已保留原路径。":"请先选择交接目录。";
         updateExchangePath();
     }
 }
@@ -1821,6 +1817,9 @@ function savePreset() {
     const valid = editorValue();
     if (previous?.name !== valid.name && allPresets().some(p => p.name === valid.name))
         throw Error("已有同名预设，请换一个名称。");
+    valid.uid=previous?.uid||newTaskId();
+    valid.base=previous?.base;
+    window.PSStudio?.renamePreset(previous?.name,valid.name);
     if (previous && previous.name !== valid.name) hideBuiltin(previous.name);
     const index = presets.findIndex(p => p.name === previous?.name);
     if (index < 0) presets.push(valid);
@@ -1856,6 +1855,7 @@ bind("remove", async () => {
     dialog.showModal();
     await new Promise(resolve => dialog.addEventListener("close", resolve, {once:true}));
     if (dialog.returnValue !== "remove") return;
+    if(item.uid)preferences.setItem("ps-gpt-deleted-uids",JSON.stringify([...new Set([...readPreference("ps-gpt-deleted-uids",[]),item.uid])]));
     hideBuiltin(item.name);
     presets = presets.filter(p => p.name !== item.name);
     if (appliedPreset === item.name) appliedPreset = activePresetCard = "";
@@ -1875,20 +1875,52 @@ bind("import", async () => {
     if (packet.version !== 1 || !Array.isArray(packet.presets) || packet.presets.length > 200) throw Error("不支持的预设文件。");
     const incoming = Array.isArray(packet.categories) ? packet.categories.filter(isCategory) : [];
     const merged = [...new Set([...categoryNames, ...incoming])];
-    const imported = packet.presets.map(item => validate(item, merged));
+    const imported = packet.presets.map(item => {
+        const value=validate(item,merged);
+        if(typeof item.uid==="string"&&taskIdPattern.test(item.uid))value.uid=item.uid;
+        return value;
+    });
+    const uids=imported.map(v=>v.uid).filter(Boolean);
+    if(new Set(imported.map(v=>v.name)).size!==imported.length||new Set(uids).size!==uids.length)throw Error("导入文件存在同名或重复编号的预设，请先检查。");
+    const extras=window.PSStudio?.presetExtras();
+    disk.mkdirSync(soundDirectory,{recursive:true});
+    writeCacheJson({nativePath:soundDirectory},"presets-before-import.json",{version:1,presets,categories:presetCategories,hiddenPresets:[...hiddenPresets],extras});
+    let kept=0;
     for (const name of merged) if (!categoryNames.includes(name)) {
         categoryNames.push(name);
         presetCategories.push(name);
     }
     if (Array.isArray(packet.hiddenPresets)) packet.hiddenPresets.forEach(hideBuiltin);
-    for (const value of imported) presets = presets.filter(item => item.name !== value.name).concat(value);
+    const deleted=new Set(readPreference("ps-gpt-deleted-uids",[]));
+    for(const value of imported){
+        if(deleted.has(value.uid)){kept++;continue}
+        const current=presets.find(v=>v.name===value.name||value.uid&&v.uid===value.uid);
+        if(current){
+            // Only fast-forward a previously imported, unchanged record.
+            if(!current.base||!value.uid||current.uid!==value.uid||current.base!==presetDigest(current)||
+                presets.some(v=>v!==current&&v.name===value.name)){kept++;continue}
+            window.PSStudio?.renamePreset(current.name,value.name);
+            presets=presets.filter(v=>v!==current);
+        }
+        value.uid=value.uid||newTaskId();
+        value.base=presetDigest(value);
+        presets.push(value);
+    }
+    window.PSStudio?.mergeExtras(packet.extras,new Set(allPresets().map(v=>v.name)));
     syncCategories();
     editPreset(null);
-    show("已导入 " + imported.length + " 个预设。同名预设已覆盖。");
+    show("已导入 "+(imported.length-kept)+" 个预设，保留本机修改 "+kept+" 个。已保存导入前备份。");
 });
+function presetDigest(v){
+    return node.require("crypto").createHash("sha256").update(JSON.stringify([v.name,v.category,!!v.promptOnly,...fields.map(k=>v[k]||"")])).digest("hex");
+}
 bind("export", async () => {
     const file = await fs.getFileForSaving("ps bridge-presets.json", { types: ["json"] });
-    if (file) await file.write(JSON.stringify({ version: 1, presets, categories:presetCategories, hiddenPresets:[...hiddenPresets] }, null, 2));
+    if(file){
+        for(const p of presets)if(!p.uid)p.uid=newTaskId();
+        persist($("preset").value);
+        await file.write(JSON.stringify({version:1,presets,categories:presetCategories,hiddenPresets:[...hiddenPresets],extras:window.PSStudio?.presetExtras()},null,2));
+    }
 });
 function matchingPresetName(text) {
     const prompt = text.trim();
@@ -1931,6 +1963,11 @@ async function runArtifactRepair(job, task, notify, scope=null) {
         if(scope)await write(repair,names[0],await (await canvasPng(scope.crop)).arrayBuffer(),true);
         const prompt = "Repair only localized compositing defects in the supplied image: visible seams, ghosting, edge halos and stray fragments. Preserve framing, subject, colors, transparency, and all unaffected pixels. Return the entire corrected image with the original aspect ratio. Preserve the original if no defects are visible.";
         const request = {...task,id,kind:"text",prompt,attachments:names,bounds:null,jimengUrls:[],
+            manifest:await Promise.all(names.map(async file=>{
+                const src=path.join(repair.nativePath,file),image=await loadLocalImage(src);
+                return {file,kind:"修复",width:image.naturalWidth,height:image.naturalHeight,bytes:disk.statSync(src).size,
+                    sha256:node.require("crypto").createHash("sha256").update(disk.readFileSync(src)).digest("hex")};
+            })),
             roleAction:"",analysisSource:"",skill:"",linkedSkill:false,confirmPlacement:false,autoPlace:false,
             upscaleTarget:"",upscale4k:false,internalRepair:true};
         await write(repair,"task.json",JSON.stringify(request));
@@ -1972,14 +2009,17 @@ async function buildRepairMask(job, repairedFile, scope=null) {
         canvas.width=w;canvas.height=h;
         return canvas;
     };
-    const out=make(), candidate=make(), mask=make();
+    const out=make(), candidate=make(), mask=make();candidate.height=Math.min(128,h);
     const a=out.getContext("2d"),b=candidate.getContext("2d"),m=mask.getContext("2d");
     a.drawImage(original,0,0);
-    if(scope)b.drawImage(repaired,scope.x,scope.y,scope.crop.width,scope.crop.height);else b.drawImage(repaired,0,0,w,h);
+
     let changed=0;
     for(let y=0;y<h;y+=128){
         const rows=Math.min(128,h-y);
-        const base=a.getImageData(0,y,w,rows),next=b.getImageData(0,y,w,rows),matte=m.createImageData(w,rows);
+        b.clearRect(0,0,w,rows);
+        if(scope)b.drawImage(repaired,scope.x,scope.y-y,scope.crop.width,scope.crop.height);
+        else b.drawImage(repaired,0,-y,w,h);
+        const base=a.getImageData(0,y,w,rows),next=b.getImageData(0,0,w,rows),matte=m.createImageData(w,rows);
         for(let i=0;i<base.data.length;i+=4){
             let delta=0;
             for(let j=0;j<4;j++) delta=Math.max(delta,Math.abs(base.data[i+j]-next.data[i+j]));
@@ -2032,10 +2072,22 @@ async function readPlacementAnalysis(entry,repaired=false) {
     }
     ctx.drawImage(original,sx,sy,sw,sh,0,0,aw,ah);
     const before=ctx.getImageData(0,0,aw,ah).data;
-    const consistent=Math.abs((sw/sh)/(w/h)-1)<.035;
-    const tone=PSBridgeElements.tonePlan(before,after);
-    const {mask,fraction}=consistent?PSBridgeElements.difference(before,after):{mask:null,fraction:1};
-    return {result,w,h,aw,ah,mask,fraction,tone,repaired,before,after};
+    const consistent=Math.abs((sw/sh)/(w/h)-1)<=.03;
+    let selection=null,protect=null;
+    if(task.kind==="edit"&&disk.existsSync(path.join(job.nativePath,"selection.png"))){
+        selection=await loadLocalImage(path.join(job.nativePath,"selection.png"));
+        ctx.drawImage(selection,0,0,aw,ah);
+        const d=ctx.getImageData(0,0,aw,ah).data;
+        protect=Uint8Array.from({length:aw*ah},(_,i)=>d[4*i]);
+    }
+    let tone=consistent?PSBridgeElements.tonePlan(before,after,protect):{kind:"skip",reason:"参考图比例不一致"};
+    if(consistent&&!repaired&&task.frame?.bar){
+        const state=await readJson(job,"status.json");
+        if(state?.chartChannels)tone={kind:"channels",channels:state.chartChannels};
+    }
+    const {mask,fraction,low}=consistent?PSBridgeElements.difference(before,after,aw):{mask:null,fraction:1};
+    if(mask&&protect)for(let i=0;i<mask.length;i++)if(!protect[i])mask[i]=0;
+    return {result,w,h,aw,ah,mask,fraction,tone,repaired,before,after,selection,original,sx,sy,sw,sh,low};
 }
 function canvasPng(canvas) {
     return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error("无法建立 Photoshop 图层缓存。")),"image/png"));
@@ -2051,30 +2103,62 @@ async function placeElementRegions(entry, analysis, regions) {
             canvas.width=width;canvas.height=height;
             const ctx=canvas.getContext("2d");
             ctx.drawImage(result,x,y,width,height,0,0,width,height);
-            const pixels=ctx.getImageData(0,0,width,height);
+            // Bound readback memory even for an 8K region. Coordinates stay in the original frame.
+            const softMask=!!mask&&placementOptions().mask==="auto";
+            const matte=document.createElement("canvas");
+            matte.width=width;matte.height=height;
+            const m=matte.getContext("2d"),tile=document.createElement("canvas");
+            tile.width=tile.height=512;
+            const t=tile.getContext("2d",{willReadFrequently:true});
             let left=width,top=height,right=0,bottom=0;
-            for(let v=0;v<height;v++)for(let u=0;u<width;u++){
-                const index=Math.min(ah-1,Math.floor((y+v)*ah/h))*aw+Math.min(aw-1,Math.floor((x+u)*aw/w));
-                const alpha=(v*width+u)*4+3;
-                if(mask && !(box.id ? ids[index]===box.id : mask[index])) pixels.data[alpha]=0;
-                if(pixels.data[alpha]) {
-                    left=Math.min(left,u);top=Math.min(top,v);
-                    right=Math.max(right,u+1);bottom=Math.max(bottom,v+1);
+            for(let row=0;row<height;row+=512){
+                if($("elementDialog")&&!$("elementDialog").open)throw Error("已取消分层。");
+                for(let col=0;col<width;col+=512){
+                    const tw=Math.min(512,width-col),th=Math.min(512,height-row);
+                    const pixels=ctx.getImageData(col,row,tw,th),alpha=m.createImageData(tw,th);
+                    const sample=(im,sx,sy,sw,sh)=>{
+                        t.clearRect(0,0,tw,th);
+                        t.drawImage(im,sx,sy,sw,sh,-x-col,-y-row,w,h);
+                        return t.getImageData(0,0,tw,th).data;
+                    };
+                    const ref=analysis.low&&analysis.original&&sample(analysis.original,analysis.sx,analysis.sy,analysis.sw,analysis.sh);
+                    const sel=analysis.selection&&sample(analysis.selection,0,0,analysis.selection.naturalWidth,analysis.selection.naturalHeight);
+                    for(let j=0;j<th;j++)for(let i=0;i<tw;i++){
+                        const u=col+i,v=row+j,k=4*(j*tw+i);
+                        const index=Math.floor((y+v)*ah/h)*aw+Math.floor((x+u)*aw/w);
+                        let a=(!mask||(box.id?ids[index]===box.id:mask[index]))?(sel?sel[k]:255):0;
+                        if(a&&ref){
+                            const delta=Math.max(...[0,1,2,3].map(c=>Math.abs(pixels.data[k+c]-ref[k+c])));
+                            const start=analysis.low*.5;
+                            a=Math.round(a*Math.min(1,Math.max(0,(delta-start)/(32-start))));
+                        }
+                        alpha.data[k]=alpha.data[k+1]=alpha.data[k+2]=a;alpha.data[k+3]=255;
+                        if(!softMask)pixels.data[k+3]=Math.round(pixels.data[k+3]*a/255);
+                        if(a&&pixels.data[k+3]){
+                            left=Math.min(left,u);top=Math.min(top,v);right=Math.max(right,u+1);bottom=Math.max(bottom,v+1);
+                        }
+                    }
+                    if(!softMask)ctx.putImageData(pixels,col,row);
+                    else m.putImageData(alpha,col,row);
                 }
+                await sleep(0);
             }
-            if(right<=left || bottom<=top)continue;
-            canvas.width=right-left;
-            canvas.height=bottom-top;
-            ctx.putImageData(pixels,-left,-top);
+            if(right<=left||bottom<=top)continue;
             const file="element-"+(parts.length+1)+".png";
-            const location=path.join(job.nativePath,file);
-            const blob=await canvasPng(canvas);
-            disk.writeFileSync(location,new Uint8Array(await blob.arrayBuffer()),{flag:"wx"});
-            files.push(location);
-            parts.push({file,x:x+left,y:y+top,w:canvas.width,h:canvas.height,name:box.name.trim()||PSBridgeElements.describe(box,aw,ah)});
+            const storeCrop=async(src,name)=>{
+                const cut=document.createElement("canvas");cut.width=right-left;cut.height=bottom-top;
+                cut.getContext("2d").drawImage(src,-left,-top);
+                const location=path.join(job.nativePath,name),blob=await canvasPng(cut);
+                disk.writeFileSync(location,new Uint8Array(await blob.arrayBuffer()),{flag:"wx"});
+                files.push(location);cut.width=0;src.width=0;
+            };
+            await storeCrop(canvas,file);
+            if(softMask)await storeCrop(matte,file.replace(".png","-mask.png"));
+            parts.push({file,softMask,x:x+left,y:y+top,w:right-left,h:bottom-top,name:box.name.trim()||PSBridgeElements.describe(box,aw,ah)});
         }
         if(!parts.length) throw Error("选择范围内没有可置入的新增像素。");
         const options=placementOptions(analysis.repaired,analysis.tone);
+        options.session=entry.placement?.session||entry.placement?.options?.session||task.photoshopSession;
         if(task.kind==="edit")options.patch={bounds:task.bounds,width:task.documentWidth,height:task.documentHeight};
         const previous=entry.placement;
         const replacePlacement=previous ? {documentId:previous.documentId,layerId:previous.layerId,name:previous.name} : null;
@@ -2419,7 +2503,9 @@ function previewPlacement(entries, action = "") {
                 if (!useCurrent && task.documentId && task.photoshopSession && task.photoshopSession!==current.sessionId)
                     throw Error("发起时的 Photoshop 文档已经关闭。");
                 if (useCurrent && task.kind==="edit" && !current.doc) throw Error("请先打开要置入局部蒙版的 Photoshop 文档。");
-                const target = useCurrent ? {...task,documentId:current.doc?.id || 0} : task;
+                if(useCurrent&&task.documentId&&(current.doc?.id!==task.documentId||task.photoshopSession&&current.sessionId!==task.photoshopSession)
+                    &&!window.confirm("原文档与当前文档不一致。确认改放到当前文档？"))return;
+                const target = useCurrent ? {...task,documentId:current.doc?.id || 0,photoshopSession:current.sessionId} : task;
                 const inserted = await place(job,target,result,repaired,placement?.options || task.placementOptions);
                 lastPlacementWarning = retainPlacement(job,inserted);
                 outcome = "inserted";
@@ -2470,6 +2556,7 @@ function placementOwner() {
     return owner;
 }
 async function autoPlaceResult(job,task,result) {
+    if(result.late||disk.existsSync(path.join(job.nativePath,"cancel")))return;
     disk.writeFileSync(path.join(job.nativePath,"auto-placement-attempted"),"",{flag:"wx"});
     setProgress("place");
     show("成图已就绪，正在自动置入 Photoshop…");
@@ -2686,7 +2773,7 @@ async function generateTask(optimizing, action, source, batch=null) {
     }
     const materials = sourceMaterials(source);
     const referenceFiles = !action && materials.local ? references.slice() : [];
-    const typed = $("prompt").value;
+    const typed = batch?.prompt ?? $("prompt").value;
     // Snapshot the name with the text, before bridge checks or PS capture can yield.
     const presetName = !materials.prompt || optimizing ? "" : appliedPreset || matchingPresetName(typed);
     const requirements = typed.trim();
@@ -2732,6 +2819,8 @@ async function generateTask(optimizing, action, source, batch=null) {
         : materials.layer ? "layer"
         : linked || action === "skill" ? "selection" : "";
     const analysisSource = optimizing ? capturePrimary : "";
+    const historyContext=studio&&optimizing?await getContext().catch(()=>({})):null;
+    const snapshot=historyContext&&studio.snapshot(doc||historyContext.doc,sessionId||historyContext.sessionId);
     const { doc,sessionId } = optimizing && !capturePrimary ? { doc: null } : await getContext();
     if (characterWriting && !doc) throw Error("请先在 Photoshop 打开图片并选择图层。");
     if(batch && batch.doc!==doc?.id)throw Error("文档已切换，未提交。");
@@ -2775,7 +2864,7 @@ async function generateTask(optimizing, action, source, batch=null) {
         }
         if (running.cancelled) { setProgress("cancelled"); show("已取消。"); return; }
         const task = {
-            ...extra.metadata,composition:extra.composition,
+            ...extra.metadata,composition:extra.composition,userPrompt:!optimizing&&materials.prompt?typed:undefined,
             presetName, jimengUrls,
             providerName,
             id, kind, model, provider, prompt, bounds, attachments, documentId: doc && doc.id, confirmPlacement: !optimizing,
@@ -2839,7 +2928,17 @@ async function generateTask(optimizing, action, source, batch=null) {
                         show(state.optimizedPrompt);
                         return;
                     }
-                    if(studio && !studio.applyOptimization(typed,state.optimizedPrompt)){show("保留原词，可查看对比。");return;}
+                    if(snapshot?.documentId){
+                        const active=await getContext();
+                        if(active.doc?.id!==snapshot.documentId||active.sessionId!==snapshot.sessionId){
+                            studio.applyOptimization(typed,state.optimizedPrompt,snapshot);
+                            show("写词期间文档已切换，结果已保存到优化历史，未覆盖当前提示词。");return;
+                        }
+                    }
+                    if(studio && !studio.applyOptimization(typed,state.optimizedPrompt,snapshot)){show("保留原词，可查看对比。");return;}
+                    if(studio&&(typingChinese($("prompt"))||$("prompt").value!==typed)){
+                        show("已保留输入中的内容，新结果可在对比记录中回填。");return;
+                    }
                     $("prompt").value = state.optimizedPrompt;
                     saveDraft();
                     selectTab("generate");
@@ -2879,14 +2978,14 @@ async function generateTask(optimizing, action, source, batch=null) {
 const taskButtons = ["run", "optimizePrompt", "halfComposite", "linkSkill", "identifyRole", "rolePrompt", "applySkill", "promptSkill", "uploadSkill", "newSkill", "editSkill", "deleteSkill", "restoreSkills"];
 async function runTask(optimizing, action = "", batch=null) {
     if (running || recoveringPlacement || $("run").disabled) return;
+    if(typingChinese(document.activeElement))return;
     const source = $("kind").value || "text";
     if (!optimizing) {
         try { unlockSound().catch(() => {}); } catch (_) {}
     }
     for (const id of taskButtons) $(id).disabled = true;
-    $("roleName").readOnly = true;
+    $("roleName").readOnly = action==="identify";
     if (optimizing) {
-        $("prompt").readOnly = true;
         syncPromptActions();
         $("loadPrompt").disabled = $("preset").disabled = true;
     }
@@ -3048,7 +3147,7 @@ registerControls("presetFields","保存预设 · 字段",[$("name").parentElemen
 const rowNames = {
     loadPrompt:"提示词工具", optimizePrompt:"提示词", roleName:"角色识别", rolePrompt:"角色提示词", promptSkill:"选区技能", newSkill:"技能管理",
     openPlacementMask:"图层调整", addReferences:"本地参考图", exportLayers:"图层导出",
-    save:"预设管理", import:"预设文件", folder:"桥接状态", exchangeChoose:"交接目录", exchangeUp:"目录导航",
+    save:"预设管理", import:"预设文件", folder:"桥接状态", exchangeOpen:"交接目录", exchangeChoose:"目录选项", exchangeUp:"目录导航",
     geminiApiLimits:"Gemini API", chooseSound:"完成提示音", chooseSoundFailure:"失败提示音",run:"底部操作",
     exchangeFileCopy:"成图预览",saveSkill:"技能编辑",confirmPlacement:"待置入预览"
 };
@@ -3325,6 +3424,7 @@ function installAppleUX() {
         promptEl.addEventListener("input", updateCounter);
         $("clearPrompt")?.addEventListener("click", () => requestAnimationFrame(updateCounter));
         promptEl.addEventListener("keydown", e => {
+            if(e.isComposing||e.keyCode===229||typingChinese(promptEl))return;
             if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !$("run").disabled && !document.querySelector("dialog[open]")) {
                 e.preventDefault();
                 $("run").click();

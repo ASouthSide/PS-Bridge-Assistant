@@ -281,7 +281,7 @@ try {
     Upload-References $files
     $composer = Wait-Gemini { Find-Control '^为 Gemini 输入提示$|^Ask Gemini$|^Enter a prompt' 'Edit' } 15 '未找到 Gemini 输入框。'
     $preparedPrompt = Join-Path $Job 'app-prompt.txt'
-    $prompt = if ($optimizing -and ($task.analysisSource -or $task.roleAction)) {
+    $prompt = if ($optimizing -and ($task.analysisSource -or $task.roleAction -or $task.conversation)) {
         Get-Content -LiteralPath $preparedPrompt -Raw -Encoding UTF8
     } elseif ($optimizing) {
         "请优化下面的图像生成或编辑提示词。结合已上传的参考图，保留原意和限制，只返回可直接使用的提示词。`n`n" + $task.prompt

@@ -802,39 +802,26 @@ button[aria-pressed="true"]:not(.preset-categories button) {
   color: var(--success);
 }
 
-#exchangeCard { gap: 9px; }
-#exchangeCard .row { gap: 6px; }
-#exchangeCard .row button { flex: 1; white-space: nowrap; font-size: 12px; padding: 5px 6px; min-height: 30px; }
-#exchangeList {
-  max-height: 210px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid var(--line);
-  padding: 3px;
-}
-#exchangeList:empty { display: none; }
-#exchangeList button {
-  width: 100%;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  padding: 6px 9px;
-  text-align: left;
-  font-size: 12px;
-  min-height: 32px;
-  border-radius: 8px;
-}
-#exchangeList button:hover { background: var(--tint); color: var(--accent); box-shadow: none; }
-#exchangeList button span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#exchangeList small { color: var(--muted); }
-#exchangeList svg { color: var(--accent); }
-#exchangeTrail, #exchangeCount { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-#exchangeThumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 8px; }
-#exchangeThumbs button { padding: 4px; overflow: hidden; border-radius: 12px; }
-#exchangeThumbs img { width: 100%; height: 112px; object-fit: contain; background: var(--inset); border-radius: 8px; }
-#exchangeThumbs .more { grid-column: 1 / -1; }
+#exchangeCard { gap:10px; }
+#exchangeCard .row, .exchange-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px; }
+#exchangeCard .row button,.exchange-grid button { min-width:0; min-height:32px; font-size:12px; padding:6px 3px; white-space:normal; line-height:1.4; }
+#exchangeCard .exchange-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+#exchangePath {margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left;unicode-bidi:plaintext}
+#exchangeCard details {border-top:1px solid var(--line);padding-top:8px}
+#exchangeCard summary {font-size:12px;color:var(--muted);cursor:pointer}
+#exchangeCard details > div {margin-top:7px}
+#exchangeTrail, #exchangeCount {font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#exchangeTrail:empty,#exchangeThumbs:empty {display:none}
+#exchangeThumbs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#exchangeThumbs button {display:block;min-width:0;padding:4px;overflow:hidden;border-radius:12px}
+#exchangeThumbs img {display:block;width:100%;height:clamp(104px,30vw,177px);object-fit:contain;background:var(--inset);border-radius:8px}
+#exchangeThumbs .more {grid-column:1/-1}
+@media (min-width:550px){#exchangeThumbs {grid-template-columns:repeat(3,minmax(0,1fr))}}
+#studioBody .chat-turn {margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+#studioBody .chat-turn strong {display:block;margin-bottom:5px;color:var(--accent)}
+#studioBody .batch-step {display:grid;gap:7px}
+#studioBody .batch-step textarea,#studioBody .chat-input {min-height:84px}
+textarea,input[type="text"] {user-select:text;-webkit-user-select:text}
 #exchangePlace { width: 100%; }
 
 #serviceUsage { display: grid; gap: 8px; max-height: 46vh; overflow: auto; overscroll-behavior: contain; }
@@ -1110,6 +1097,12 @@ details[open] > :not(summary) { animation: apple-fade-in 210ms var(--ease-apple)
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
   .progress-sweep::after { animation: none !important; transform: translateX(90%); }
 }
+/* Keep the host frame untouched. Round every panel-owned surface. */
+body { border-radius: 14px; }
+dialog, dialog[open] {border-radius: 20px; overflow: auto;}
+footer {border-radius:18px;}
+dialog :is(input:not([type=checkbox]):not([type=range]),select,textarea,button) {border-radius: 12px;}
+dialog :is(canvas,img,pre) {border-radius: 10px;}
 </style>
 </head>
 <body>
@@ -1168,6 +1161,10 @@ details[open] > :not(summary) { animation: apple-fade-in 210ms var(--ease-apple)
 <label class="mode-switch"><input type="checkbox" id="editableTone">可编辑剪贴校色</label><label class="mode-switch"><input type="checkbox" id="protectSkin">校色时保护肤色</label>
         <div class="stack" id="layerPlacementSettings">
           <strong>成图置入设置</strong>
+          <label for="inputFit">图层参考 · 导入对齐</label>
+          <select id="inputFit"><option value="none">原比例 · 不扩边</option><option value="standard">标准对齐 · 就近比例</option><option value="square">方形对齐 · 1∶1</option></select>
+          <label class="mode-switch"><input id="stampChart" type="checkbox" role="switch">附加灰阶色卡校准</label>
+          <p class="help">仅用于当前图层出图。灰边和色卡随参考图提交，回传时裁掉。选区和局部重绘保留原尺寸。</p>
           <p class="help">置入时用 Photoshop 根据原图校色。AI 穿帮修复需在成图预览中确认。</p>
           <div class="grid">
             <label class="mode-switch"><input id="psAnalysis" type="checkbox" role="switch" checked>PS 分析</label>
@@ -1263,11 +1260,14 @@ details[open] > :not(summary) { animation: apple-fade-in 210ms var(--ease-apple)
     <div class="card stack" id="exchangeCard">
       <div class="bar"><h2>交接目录</h2><span id="exchangeCount"></span><button class="link" id="exchangeRefresh">刷新</button></div>
       <p class="help path" id="exchangePath" dir="ltr">尚未选择交接目录。</p>
-      <div class="row"><button id="exchangeChoose">选择目录</button><button id="exchangeOpen">打开目录</button><button id="exchangeCopy">复制路径</button></div>
-      <div class="row"><button id="exchangeUp">上一级</button><button id="exchangeRoot">根目录</button><button id="exchangeResults" class="accent">查看成图</button></div>
-      <div class="tools"><button id="library">项目图库</button><button id="board2">任务看板</button><button id="diagnose">服务检测与诊断</button><button id="verifyPS">置入自检</button><button id="layouts">工作区与动作</button></div><div id="exchangeThumbs" aria-label="成图缩略图"></div>
+      <div class="row"><button id="exchangeOpen">打开目录</button><button id="library">项目图库</button><button id="board2">任务看板</button></div>
+      <div id="exchangeThumbs" aria-label="成图缩略图"></div>
       <p id="exchangeTrail" role="status"></p>
-      <div id="exchangeList" aria-label="交接目录内容"></div>
+      <details id="exchangeOptions"><summary>目录与工具</summary>
+        <div class="exchange-grid"><button id="exchangeChoose">选择目录</button><button id="exchangeCopy">复制路径</button></div>
+        <div class="row"><button id="exchangeUp">上一级</button><button id="exchangeRoot">根目录</button><button id="exchangeResults" class="accent">成图目录</button></div>
+        <div class="row"><button id="verifyPS">置入自检</button><button id="diagnose">服务诊断</button><button id="layouts">工作区与动作</button></div>
+      </details>
     </div>
     <div class="card stack">
       <h2>成图缓存</h2>

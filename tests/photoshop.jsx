@@ -36,6 +36,13 @@ function(B,folder){
         test("color copy",function(){var n=doc.layers.length;match("color",true);if(doc.layers.length!==n+1)throw Error("missing copy");});
         test("center",function(){return match("align",false);});
         test("content",function(){return match("content",false);});
+        test("RGB correction",function(){
+            var n=doc.layers.length;
+            var curve=[[0,0],[80,86],[165,176],[255,255]];
+            var msg=ok(B.studioCurves(doc.id,target.id,base.id,{kind:"channels",channels:[curve,curve,curve]},false));
+            if(doc.layers.length!==n+1||msg.indexOf("RGB")<0)throw Error("missing RGB group");
+            return msg;
+        });
         test("zones",function(){
             doc.activeLayer=target;
             var names=["face","hair","background"],i;
@@ -87,10 +94,44 @@ function(B,folder){
             doc.activeLayer=l;l.translate(px(5),px(0));if(other.bounds[0].as("px")!==start)throw Error("linked");
             return "independent";
         });
+        test("R03 stale session",function(){
+            var before=doc.layers.length;
+            var result=B.placeArchive(folder+"/result.png",120,80,folder,doc.id,300,200,"text","","stale","demo","local",{session:"stale-test"});
+            if(result.indexOf("ERR|")!==0||doc.layers.length!==before)throw Error("stale session not blocked");
+        });
+        test("R04 recover group",function(){
+            var session=ok(B.context()).split("|")[4];
+            if(ok(B.studioReceipt(doc.id,ids[0],session))!=="1")throw Error("receipt missing");
+            var g=+ok(B.studioGroup(doc.id,ids,"test group",session));
+            if(!g||+ok(B.studioGroup(doc.id,ids,"test group",session,g))!==g)throw Error("duplicated group");
+        });
+        test("R08 soft mask",function(){
+            if(!(new File(folder+"/selection.png")).copy(folder+"/element-1-mask.png"))throw Error("mask copy");
+            var res=ok(B.placeElements(folder,doc.id,300,200,[{file:"element-1.png",name:"soft",x:50,y:55,w:100,h:85,softMask:true}],"soft-test","test","local",{tone:{kind:"balanced"},mask:"auto"}));
+            ok(B.studioSample(doc.id,doc.activeLayer.id,folder,"mask.png","mask"));
+            return "editable";
+        });
+        test("R15 versions",function(){
+            function round(id,series){
+                return ok(B.placeRetained(folder,doc.id,300,200,"text","",120,80,id,"demo","local",{series:series,tone:{kind:"balanced"}})).split("|");
+            }
+            var a=round("rt-1",""),b=round("rt-2","rt-1"),c=round("rt-3","rt-1");
+            if(!Number(b[6])||b[6]!==c[6]||b[7]===c[7])throw Error("incorrect series "+b+" "+c);
+            if(ok(B.studioReceipt(doc.id,+a[1],$.global.PSGPTSession))!=="1")throw Error("first lost");
+        });
         test("archive",function(){
             var result=ok(B.placeArchive(folder+"/result.png",120,80,folder,doc.id,300,200,"text","","file","preset","local",{mask:"black",match:true,tone:{kind:"balanced"}}));
             if(!Number(result.split("|")[1]))throw Error("no receipt");
             return "black mask";
+        });
+        test("R06 exact input",function(){
+            var scratch=app.documents.add(px(6000),px(4000),72,"PS Bridge synthetic",NewDocumentMode.RGB,DocumentFill.WHITE),probe=null;
+            try{
+                ok(B.studioInput(folder,scratch.id));
+                probe=app.open(new File(folder+"/reference.png"));
+                if(probe.width.as("px")!==6000||probe.height.as("px")!==4000)throw Error("downsampled");
+            }finally{if(probe)probe.close(SaveOptions.DONOTSAVECHANGES);scratch.close(SaveOptions.DONOTSAVECHANGES);}
+            return "6000 x 4000";
         });
         test("batch",function(){
             var id=Number(ok(B.studioFile("open",folder+"/target.png",0)));opened=app.activeDocument;

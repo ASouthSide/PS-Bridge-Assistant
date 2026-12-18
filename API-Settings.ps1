@@ -486,6 +486,11 @@
                 $field.Items.Clear()
                 $models = if ($state.provider -eq 'runninghub' -and $field -eq $chat) { $reply.chatModels } else { $reply.models }
                 if ($models) { $field.Items.AddRange([object[]]@($models)) }
+                if ($field -eq $chat -and $models) {
+                    $entry=$config[$state.provider]
+                    if (!$entry) { $entry=[pscustomobject]@{}; $config[$state.provider]=$entry }
+                    $entry | Add-Member NoteProperty chatModels @($models | Where-Object { $_ -is [string] -and $_.Length -le 160 } | Select-Object -First 250) -Force
+                }
                 $field.Text = $current
             }
             $hint.Text = if ($reply.publicList) { "GRS 公开列表共 $(@($reply.models).Count) 个模型，未验证密钥。请选择模型后保存。" }

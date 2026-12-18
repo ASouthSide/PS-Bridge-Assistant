@@ -1,0 +1,265 @@
+﻿using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows.Forms;
+using System.Threading;
+using System.Text;
+using System.Web.Script.Serialization;
+using Microsoft.Win32;
+
+internal sealed class Deployment {
+    internal const string Version="1.0.0.4", Name="PS 桥接助手", Id="local.ps.gpt.bridge.cep", Record="psgpt-install-state.json";
+    internal const string App="PS-Bridge.exe", RemoveExe="Uninstall.exe", Inventory="installed-files.txt";
+    internal readonly string Home, Panel, Local, Profile, Entry, Adobe;
+    readonly string[] links;
+    readonly string documents;
+    readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=64*1024*1024};
+    static readonly string[] panelFiles={"CSXS\\manifest.xml","main.js","index.html","photoshop.jsx","content-align.jsx","elements.js","pixels.js","studio.js","panel-small.png","panel-icon.png","PS-Bridge-Panel.exe"};
+    static readonly string[] localSettings={"api.json","layout-order.json","home.json","appearance.txt","codex-windows.json"};
+    static readonly string[] userSettings={"panel-settings.json","exchange.txt","completion-sound","failure-sound","presets-before-import.json"};
+    static string Special(Environment.SpecialFolder folder){return Environment.GetFolderPath(folder);}
+    static string P(string dir,string name){return Path.Combine(dir,name);}
+    internal Deployment(string test=null){
+        string local=test==null?Special(Environment.SpecialFolder.LocalApplicationData):P(test,"local");
+        string roaming=test==null?Special(Environment.SpecialFolder.ApplicationData):P(test,"roaming");
+        documents=test==null?Special(Environment.SpecialFolder.MyDocuments):P(test,"docs");
+        Home=P(local,@"Programs\PS-Bridge-Assistant");
+        Panel=P(roaming,@"Adobe\CEP\extensions\"+Id);
+        Local=P(local,"PS-GPT-Bridge");Profile=P(roaming,"PS-GPT-Bridge");
+        string reg=test==null?@"Software\":@"Software\PSBridgeTests\"+Path.GetFileName(test)+@"\";
+        Entry=reg+@"Microsoft\Windows\CurrentVersion\Uninstall\PS-Bridge-Assistant";
+        Adobe=reg+@"Adobe\CSXS.";
+        links=new[]{test==null?Special(Environment.SpecialFolder.DesktopDirectory):P(test,"desktop"),
+                    test==null?Special(Environment.SpecialFolder.Programs):P(test,"start")};
+    }
+    static string Link(string dir){return P(dir,"启动 PS 桥接助手.lnk");}
+    static void Safe(string path){
+        string current=Path.GetFullPath(path);
+        while(!string.IsNullOrEmpty(current) && current!=Path.GetPathRoot(current)){
+            try{
+                if((File.GetAttributes(current)&FileAttributes.ReparsePoint)!=0)
+                    throw new IOException("不能通过链接操作 "+path+" ("+current+")");
+            }catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+            current=Path.GetDirectoryName(current);
+        }
+    }
+    static void Empty(string folder){
+        if(Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())Directory.Delete(folder);
+    }
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window,int attr,ref int value,int size);
+    internal static void Style(Form win){
+        win.HandleCreated+=delegate{
+            int rounded=2;
+            try{if(DwmSetWindowAttribute(win.Handle,33,ref rounded,4)==0)return;}catch(DllNotFoundException){}
+            using(var boundary=new System.Drawing.Drawing2D.GraphicsPath()){
+                int w=win.Width,h=win.Height;
+                boundary.AddArc(0,0,22,22,180,90);boundary.AddArc(w-22,0,22,22,270,90);
+                boundary.AddArc(w-22,h-22,22,22,0,90);boundary.AddArc(0,h-22,22,22,90,90);
+                boundary.CloseFigure();win.Region=new System.Drawing.Region(boundary);
+            }
+        };
+    }
+    internal static void CheckRunning(){
+        Mutex instance;
+        if(Mutex.TryOpenExisting(@"Local\PSBridge.Desktop.Running",out instance)){
+            instance.Dispose();throw new IOException("请从托盘退出 PS 桥接助手，再继续。");
+        }
+    }
+    string Exchange(){
+        string file=P(Profile,"exchange.txt"),panel=P(Profile,"panel-settings.json");
+        string root=File.Exists(file)?File.ReadAllText(file).Trim():P(documents,"PS Bridge Exchange");
+        if(File.Exists(panel)){
+            var data=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(panel));
+            object last;
+            if(data!=null && data.TryGetValue("ps-gpt-folder-v1",out last) && !string.IsNullOrWhiteSpace(last as string))root=(string)last;
+        }
+        if(!Path.IsPathRooted(root)||root==Path.GetPathRoot(root))throw new IOException("交接目录无效。");
+        return Path.GetFullPath(root);
+    }
+    internal class Mode {
+        public bool hadValue{get;set;}
+        public string kind{get;set;}
+        public object value{get;set;}
+        public string extensionId{get;set;}
+        public Mode cep11{get;set;}
+    }
+    Mode Current(int version) {
+        using(var key=Registry.CurrentUser.OpenSubKey(Adobe+version)){
+            const string prop="PlayerDebugMode";
+            if(key==null || key.GetValue(prop)==null)return new Mode();
+            return new Mode{hadValue=true,kind=key.GetValueKind(prop).ToString(),value=key.GetValue(prop,null,RegistryValueOptions.DoNotExpandEnvironmentNames)};
+        }
+    }
+    void Restore(int version, Mode mode){
+        if(mode==null)return;
+        using(var key=Registry.CurrentUser.OpenSubKey(Adobe+version,true)){
+            if(key==null || Convert.ToString(key.GetValue("PlayerDebugMode"))!="1")return;
+            if(!mode.hadValue)key.DeleteValue("PlayerDebugMode",false);
+            else key.SetValue("PlayerDebugMode",mode.value,(RegistryValueKind)Enum.Parse(typeof(RegistryValueKind),mode.kind));
+        }
+    }
+    Mode Original(){
+        string record=P(Panel,Record);
+        Safe(record);
+        if(!File.Exists(record)){
+            if(Directory.Exists(Panel)&&Directory.EnumerateFileSystemEntries(Panel).Any())
+                throw new IOException("发现未登记的同名面板，已保留原文件。");
+            var fresh=Current(12);fresh.extensionId=Id;fresh.cep11=Current(11);return fresh;
+        }
+        var saved=json.Deserialize<Mode>(File.ReadAllText(record));
+        if(saved==null||saved.extensionId!=Id)throw new IOException("面板安装记录不匹配。");
+        if(saved.cep11==null)saved.cep11=Current(11);
+        return saved;
+    }
+    // Only accept known payload paths relative to this application's own directory.
+    static string Owned(string home,string relative){
+        if(string.IsNullOrEmpty(relative) || Path.IsPathRooted(relative) || relative.Contains(":") || relative.Contains("..") ||
+           relative.Contains("/") || relative.IndexOfAny(Path.GetInvalidPathChars())>=0)throw new IOException("安装记录中的路径无效。");
+        string full=Path.GetFullPath(P(home,relative));
+        if(!full.StartsWith(home+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("安装记录越界。");
+        Safe(full);return full;
+    }
+    string[] Previous(){
+        string inv=Owned(Home,Inventory);
+        if(!File.Exists(inv)){
+            if(Directory.Exists(Home)&&Directory.EnumerateFileSystemEntries(Home).Any())throw new IOException("安装目录中存在未登记文件，无法覆盖。");
+            return new string[0];
+        }
+        string[] files=File.ReadAllLines(inv);
+        if(!files.Contains(App)||!files.Contains(RemoveExe))throw new IOException("安装清单无效。");
+        foreach(string f in files)Owned(Home,f);
+        return files;
+    }
+    static dynamic Shortcut(string file){
+        dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+        return shell.CreateShortcut(file);
+    }
+    void Register(long size){
+        using(var key=Registry.CurrentUser.CreateSubKey(Entry)){
+            key.SetValue("DisplayName",Name);
+            key.SetValue("Publisher","南城pp");
+            key.SetValue("DisplayVersion",Version);
+            key.SetValue("DisplayIcon",P(Home,App)+",0");
+            key.SetValue("InstallLocation",Home);
+            key.SetValue("InstallDate",DateTime.Now.ToString("yyyyMMdd"));
+            key.SetValue("EstimatedSize",(int)(size/1024));
+            key.SetValue("URLInfoAbout","https://github.com/ASouthSide/PS-Bridge-Assistant");
+            key.SetValue("NoModify",1);key.SetValue("NoRepair",1);
+            key.SetValue("UninstallString","\""+P(Home,RemoveExe)+"\"");
+        }
+    }
+    static void Copy(string src,string dst){
+        Safe(dst);Directory.CreateDirectory(Path.GetDirectoryName(dst));File.Copy(src,dst,true);
+    }
+    internal void Install(string stage){
+        var saved=Original();
+        string root=Exchange();
+        var previous=Previous();
+        var files=Directory.GetFiles(stage,"*",SearchOption.AllDirectories).Select(x=>x.Substring(stage.Length+1)).ToArray();
+        if(!files.Contains(App)||!files.Contains(RemoveExe))throw new IOException("程序文件不完整。");
+        foreach(var f in files)if(File.Exists(Owned(Home,f))&&!previous.Contains(f))throw new IOException("不能覆盖其他文件 "+f);
+        string backup=stage+".rollback";
+        Safe(backup);
+        Directory.CreateDirectory(backup);
+        var undo=new Stack<Action>();
+        Action<string> protect=dest=>{
+            Safe(dest);
+            if(File.Exists(dest)){
+                string copy=P(backup,Guid.NewGuid().ToString("N"));
+                File.Copy(dest,copy);
+                undo.Push(()=>Copy(copy,dest));
+            }else undo.Push(()=>File.Delete(dest));
+        };
+        var mode11=Current(11);var mode12=Current(12);
+        try{
+            Directory.CreateDirectory(root);
+            Directory.CreateDirectory(Profile);
+            foreach(string f in files){
+                var to=Owned(Home,f);protect(to);Copy(P(stage,f),to);
+            }
+            foreach(string f in previous.Except(files)){
+                string old=Owned(Home,f);protect(old);File.Delete(old);
+            }
+            string list=Owned(Home,Inventory);
+            protect(list);File.WriteAllLines(list,files);
+            foreach(string f in panelFiles){
+                string to=Owned(Panel,f);protect(to);Copy(P(stage,@"panel\"+f),to);
+            }
+            var legacy=Owned(Panel,"Hide-ResizeGripper.ps1");
+            if(File.Exists(legacy)){protect(legacy);File.Delete(legacy);}
+            string record=Owned(Panel,Record);protect(record);
+            File.WriteAllText(record,json.Serialize(saved),Encoding.UTF8);
+            string exchange=P(Profile,"exchange.txt");protect(exchange);File.WriteAllText(exchange,root);
+            foreach(var dir in links){
+                Directory.CreateDirectory(dir);
+                var path=Link(dir);protect(path);
+                dynamic link=Shortcut(path);
+                link.TargetPath=P(Home,App);link.Arguments="";link.WorkingDirectory=Home;
+                link.Description="打开 PS 桥接助手";link.IconLocation=P(Home,App)+",0";link.Save();
+            }
+            foreach(var v in new[]{11,12})using(var key=Registry.CurrentUser.CreateSubKey(Adobe+v)){
+                key.SetValue("PlayerDebugMode","1",RegistryValueKind.String);
+            }
+            Register(files.Sum(f=>new FileInfo(P(stage,f)).Length));
+        }catch{
+            Restore(11,mode11);Restore(12,mode12);
+            while(undo.Count>0)undo.Pop()();
+            throw;
+        }
+        ClearStage(backup);
+    }
+    internal static void ClearStage(string dir){
+        if(!Directory.Exists(dir))return;
+        Safe(dir);
+        foreach(var file in Directory.GetFiles(dir)){Safe(file);File.Delete(file);}
+        foreach(var child in Directory.GetDirectories(dir))ClearStage(child);
+        Empty(dir);
+    }
+    internal void Uninstall(bool keep){
+        var files=Previous();
+        if(files.Length==0)throw new IOException("没有找到本应用的安装记录。");
+        string record=Owned(Panel,Record);
+        Mode saved=File.Exists(record)?Original():null;
+        var targets=files.Select(f=>Owned(Home,f)).ToList();
+        if(saved!=null)targets.AddRange(panelFiles.Select(f=>Owned(Panel,f)));
+        if(!keep){
+            targets.AddRange(localSettings.Select(f=>Owned(Local,f)));
+            targets.AddRange(userSettings.Select(f=>Owned(Profile,f)));
+            Safe(P(Profile,"reset-panel-once"));
+        }
+        foreach(string file in targets){
+            if(File.Exists(file) && !file.Equals(Application.ExecutablePath,StringComparison.OrdinalIgnoreCase))
+                using(var probe=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.None)){}
+        }
+        foreach(var dir in links){
+            var path=Link(dir);Safe(path);
+            if(File.Exists(path) && String.Equals((string)Shortcut(path).TargetPath,P(Home,App),StringComparison.OrdinalIgnoreCase))File.Delete(path);
+        }
+        if(!keep){
+            Directory.CreateDirectory(Profile);
+            File.WriteAllText(P(Profile,"reset-panel-once"),"1");
+        }
+        foreach(var file in targets){
+            if(file.Equals(P(Home,RemoveExe),StringComparison.OrdinalIgnoreCase))continue;
+            File.Delete(file);
+        }
+        if(saved!=null){
+            Restore(11,saved.cep11);Restore(12,saved);
+            File.Delete(record);Empty(P(Panel,"CSXS"));Empty(Panel);
+        }
+        var self=P(Home,RemoveExe);
+        if(self.Equals(Application.ExecutablePath,StringComparison.OrdinalIgnoreCase)){
+            // The running image cannot be unlinked on Windows. Move it out of the installation.
+            string tmp=P(Path.GetTempPath(),"PSBridge-"+Guid.NewGuid().ToString("N")+".tmp");
+            File.Move(self,tmp);
+        }else File.Delete(self);
+        File.Delete(P(Home,Inventory));
+        foreach(string file in files){
+            string dir=Path.GetDirectoryName(P(Home,file));
+            while(dir!=Home && dir.Length>Home.Length){Empty(dir);dir=Path.GetDirectoryName(dir);}
+        }
+        Empty(Home);
+        Registry.CurrentUser.DeleteSubKey(Entry,false);
+    }
+}

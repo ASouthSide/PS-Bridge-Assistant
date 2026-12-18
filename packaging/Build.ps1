@@ -26,8 +26,11 @@ function Copy-ReleaseFile($name,$dest){
     if((Get-Item -LiteralPath $from -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw $name}
     [IO.File]::Copy($from,$file)
 }
-foreach($f in $appFiles){Copy-ReleaseFile $f $payload;Copy-ReleaseFile $f $repo}
-foreach($f in '.gitignore','packaging/Build.ps1','packaging/Install.ps1','packaging/Setup.cs','packaging/Launcher.cs','packaging/Icons.cs','tests/usage.js','tests/studio.cjs','tests/studio-ui.cjs','tests/vault.ps1','tests/photoshop.ps1','tests/photoshop.jsx','tests/image-cache.cjs','tests/panel-dialogs.cjs','tests/sources.cjs','tests/upscale-runninghub.cjs','Bridge.ps1'){Copy-ReleaseFile $f $repo}
+foreach($f in $appFiles){
+    if($f -notmatch '\.(vbs|cs|ps1)$' -or $f -eq 'Gemini-App.ps1'){Copy-ReleaseFile $f $payload}
+    Copy-ReleaseFile $f $repo
+}
+foreach($f in '.gitignore','packaging/Build.ps1','packaging/Install.ps1','packaging/Setup.cs','packaging/Launcher.cs','packaging/Deployment.cs','packaging/Uninstall.cs','packaging/Panel.cs','tests/Deployment.cs','tests/correction.cjs','tests/accuracy.cjs','tests/Appearance.cs','packaging/Icons.cs','tests/usage.js','tests/optimization.cjs','tests/launcher.ps1','tests/studio.cjs','tests/studio-ui.cjs','tests/vault.ps1','tests/photoshop.ps1','tests/photoshop.jsx','tests/image-cache.cjs','tests/panel-dialogs.cjs','tests/sources.cjs','tests/upscale-runninghub.cjs','Bridge.ps1'){Copy-ReleaseFile $f $repo}
 $vendor=Join-Path $src 'vendor/playwright-core'
 $srcPrefix=$src.TrimEnd('\','/')+'\'
 foreach($file in (Get-ChildItem $vendor -File -Recurse -Force)){
@@ -42,13 +45,46 @@ foreach($file in (Get-ChildItem $repo -File -Recurse -Force)){
         if($body -match '(?i)(?:[a-z]:[/\\]+(?:users|offload)[/\\]|gh[pousr]_[A-Za-z0-9]{28,}|github_pat_[A-Za-z0-9_]{35,}|sk-[a-zA-Z0-9_-]{24,}|AIza[\w-]{34,}|AQ\.[\w-]{25,}|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----|https?://[^/\s"<>]+:[^/\s"<>]+@)'){throw "Review required: $($file.Name)"}
     }
 }
-Copy-Item (Join-Path $PSScriptRoot 'Install.ps1') $payload
+
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $icon=Join-Path $payload 'bridge.ico'
 $launcher=Join-Path $payload 'PS-Bridge.exe'
 $common=@('/nologo','/target:winexe','/platform:x64','/optimize+','/r:System.Drawing.dll','/r:System.Windows.Forms.dll',"/win32icon:$icon")
-& $csc @common "/out:$launcher" (Join-Path $PSScriptRoot 'Launcher.cs')
-if($LASTEXITCODE){throw 'Launcher failed'}
+$common+=@('/r:System.Web.Extensions.dll','/r:Microsoft.CSharp.dll')
+$automation=(Get-ChildItem -Path "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\System.Management.Automation\*\System.Management.Automation.dll" | Select-Object -First 1).FullName
+if(!$automation){throw 'Windows automation library not found'}
+$utf8=[Text.UTF8Encoding]::new($true)
+function Read-Source([string]$name){[IO.File]::ReadAllText((Join-Path $src $name)).Replace("`r`n","`n")}
+# Reuse the existing form controls as an in-process view. Only embed the native startup branch.
+$view=Read-Source 'Bridge-GUI.ps1'
+foreach($module in 'API-Settings','Find-Codex','Bridge-Gallery','Bridge-Exchange','Home-Settings','Support','Desktop-Order','Vault'){
+    $source=Read-Source "$module.ps1"
+    if($module -eq 'Vault'){$source=$source.Substring($source.IndexOf('function Protect-BridgeConfig'),$source.IndexOf('if($ReadForWorker)')-$source.IndexOf('function Protect-BridgeConfig'))}
+    $view=$view.Replace(". (Join-Path `$PSScriptRoot '$module.ps1')",$source)
+}
+$view=$view.Replace('$PSScriptRoot','$BridgeHome')
+$first=$view.IndexOf("if (!('BridgeGlass'")
+$view=$view.Remove($first,$view.IndexOf('$root = (Resolve-Path',$first)-$first)
+$view=$view.Substring(0,$view.IndexOf('} elseif($script:restartBridge){'))+'}'
+$start=$view.IndexOf('        } else {'+"`n"+'        $exe = Join-Path $PSHOME')
+if($start -lt 0){throw 'Unexpected launcher'}
+$view=$view.Remove($start,$view.IndexOf('        Update-BridgeStatus',$start)-$start).Insert($start,"        }`n")
+$view=$view.Replace("`$launcher = Join-Path `$BridgeHome 'Start-Background.ps1'","")
+if($view -match 'powershell\.exe|\.ps1'){throw 'External desktop script reference'}
+$viewPath=Join-Path $work 'winforms.txt'
+[IO.File]::WriteAllText($viewPath,$view,$utf8)
+& $csc @common /r:System.Security.dll "/r:$automation" "/resource:$viewPath,winforms" "/out:$launcher" (Join-Path $PSScriptRoot 'Launcher.cs') (Join-Path $src 'Glass.cs')
+if($LASTEXITCODE){throw 'Desktop build failed'}
+$grip=Read-Source 'panel/Hide-ResizeGripper.ps1'
+$grip=$grip.Substring($grip.IndexOf('using System;'))
+$grip=$grip.Substring(0,$grip.IndexOf("'@"))
+$gripSource=Join-Path $work 'Gripper.cs'
+[IO.File]::WriteAllText($gripSource,$grip,$utf8)
+& $csc @common /r:System.Management.dll "/out:$payload\panel\PS-Bridge-Panel.exe" (Join-Path $PSScriptRoot 'Panel.cs') $gripSource
+if($LASTEXITCODE){throw 'Panel build failed'}
+$deploy=Join-Path $PSScriptRoot 'Deployment.cs'
+& $csc @common "/out:$payload\Uninstall.exe" (Join-Path $PSScriptRoot 'Uninstall.cs') $deploy
+if($LASTEXITCODE){throw 'Uninstaller build failed'}
 $package=Join-Path $work 'payload.zip'
 $zip=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Create)
 try{
@@ -59,7 +95,7 @@ try{
     }
 }finally{$zip.Dispose()}
 $setup=Join-Path $out 'PS-Bridge-Assistant-1.0.0.4-win-x64.exe'
-& $csc @common /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/resource:$package,payload" "/out:$setup" (Join-Path $PSScriptRoot 'Setup.cs')
+& $csc @common /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/resource:$package,payload" "/out:$setup" (Join-Path $PSScriptRoot 'Setup.cs') $deploy
 if($LASTEXITCODE){throw 'Setup failed'}
 $test=Start-Process -FilePath $setup -ArgumentList '--verify' -Wait -WindowStyle Hidden -PassThru
 if($test.ExitCode){throw 'Payload validation failed'}
