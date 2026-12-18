@@ -81,7 +81,7 @@ async function settings() {
         if (parsed.dpapiV1 && vaultCache?.sealed === parsed.dpapiV1) return vaultCache.config;
         const execFile = require("node:util").promisify(require("node:child_process").execFile);
         const executable = path.join(process.env.SystemRoot,"System32","WindowsPowerShell","v1.0","powershell.exe");
-        const app = path.join(__dirname,"PS-Bridge.exe");
+        const app = path.join(__dirname,"PS Bridge.exe");
         const installed = require("node:fs").existsSync(app);
         const {stdout} = await execFile(installed ? app : executable,installed ? ["--worker-vault"] : ["-NoProfile","-NonInteractive","-WindowStyle","Hidden",
             "-ExecutionPolicy","RemoteSigned","-File",path.join(__dirname,"Vault.ps1"),"-ReadForWorker"],

@@ -57,7 +57,7 @@ $folderButton.Add_Click({
 })
 function New-BridgeDialog($caption,$width,$height) {
     $window = New-Object Windows.Forms.Form
-    $window.Text = "PS 桥接助手 · $caption"
+    $window.Text = "PS Bridge · $caption"
     $window.ClientSize = [Drawing.Size]::new($width,$height)
     $window.StartPosition = 'CenterParent'
     $window.FormBorderStyle = 'FixedDialog'
@@ -343,7 +343,7 @@ function Show-RepeatDialog($entry) {
     $send.Add_Click({
         try {
             if ($serviceBox.SelectedIndex -lt 0) { $warning.Text = '请先选择出图供应商。'; return }
-            if (!(Test-BridgeLock)) { $warning.Text = '请先在运行概览启动桥接助手。'; return }
+            if (!(Test-BridgeLock)) { $warning.Text = '请先在运行概览启动 PS Bridge。'; return }
             Submit-RepeatTask $entry $recipe (@($services.Keys)[$serviceBox.SelectedIndex]) $editor.Text (@($modes.Keys)[$modeBox.SelectedIndex])
             $win.DialogResult = 'OK'
         } catch { $warning.Text = $_.Exception.Message }

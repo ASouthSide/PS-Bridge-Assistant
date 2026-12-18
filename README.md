@@ -1,16 +1,24 @@
-# PS 桥接助手
+# PS Bridge
 
-![PS 桥接助手](panel/panel-icon.png)
+[下载 1.0.0.5beta 安装包 · Windows x64](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.5beta/PS-Bridge-1.0.0.5beta-win-x64.exe) · [版本说明与 SHA256 校验](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.5beta)
+
+本次测试版修复了首次启动时旧缓存清空草稿的问题。面板会在本机保存草稿与恢复副本，主动清空仍会生效。安装前请退出托盘程序并关闭 Photoshop。
+
+新安装默认放在 `D:\Program Files\PS Bridge`，交接目录默认为其中的 `Exchange`。没有 D 盘时默认放在当前用户的本地程序目录。安装时可浏览选择其他可写位置，升级默认沿用原位置。请只选择自己信任的专用目录。
+
+两端自动使用同一个交接目录。可在桌面「交接目录 → 更改目录」或插件「连接 → 更改目录」切换。桌面应用会自动重连，旧目录的图片和任务不会迁移。卸载时可保留偏好与 API 设置，交接目录始终保留。
+
+![PS Bridge](panel/panel-icon.png)
 
 由南城pp制作的 Windows 桌面助手与 Photoshop CEP 插件。支持多渠道出图、提示词回填、选区重绘、自动校色和置入、成图回看及独立图层拆分。
 
 ## 宣传片
 
-[![点击观看 PS 桥接助手宣传片](docs/promo-cover.jpg)](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.1/PS-Bridge-Promo.mp4)
+[![点击观看 PS Bridge 宣传片](docs/promo-cover.jpg)](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.1/PS-Bridge-Promo.mp4)
 
 33 秒，1080p。快速了解安装引导、Photoshop 连接、成图预览和自定义排序。[观看配乐版](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.1/PS-Bridge-Promo.mp4) · [下载无声版](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.1/PS-Bridge-Promo-Silent.mp4)
 
-## 1.0.0.4 桌面应用版
+## 历史版本 · 1.0.0.4 桌面应用版
 
 [下载 Windows x64 安装包](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.4-desktop/PS-Bridge-Assistant-1.0.0.4-win-x64.exe) · [发布说明与校验文件](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.4-desktop) · [使用指南](操作指南.md)
 
@@ -46,7 +54,7 @@
 
 ## 1.0.0.1 更新
 
-桌面与开始菜单快捷方式的悬停说明统一为「打开 PS 桥接助手」。
+桌面与开始菜单快捷方式的悬停说明统一为「打开 PS Bridge」。
 
 ## 1.0.0.0 更新
 
@@ -56,7 +64,7 @@
 
 1. 在 [Releases](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/latest) 下载 Windows x64 安装程序与 SHA256 校验文件，核对哈希。程序未进行商业代码签名。
 2. 保存 Photoshop 文档，关闭旧版助手或在重新登录 Windows 后运行安装程序。安装会为当前用户添加桌面和开始菜单快捷方式、独立 Node.js 运行时及 CEP 插件，并将 CSXS.11 和 CSXS.12 的 PlayerDebugMode 设为 1。该设置允许加载同一运行时的其他未签名扩展，请只使用可信扩展。
-3. 启动助手，可跳过教程，也可在侧边栏重新查看。重启 Photoshop，在「窗口 → 扩展功能（旧版）」打开面板，核对两端交接目录。新安装默认使用文档目录下的 PS Bridge Exchange。
+3. 启动助手，可跳过教程，也可在侧边栏重新查看。重启 Photoshop，在「窗口 → 扩展功能（旧版）」打开面板，两端自动连接。
 4. 在「API 设置」配置供应商。在插件选择素材及出图服务，确认上传内容后生成并自动置入。可从「待置入」回看成图。外部服务可能计费。
 
 ## 兼容范围
@@ -73,9 +81,9 @@
 
 在 Windows x64 使用 PowerShell 7 运行 `./packaging/Build.ps1`，首次构建会下载并验证 Node.js 发行包。依赖的 Playwright Core 和 Node.js 的许可分别随 vendor 和安装包 runtime 目录保留。详见 [操作指南](操作指南.md)。
 
-退出托盘助手和 Photoshop 后，进入「Windows 设置 → 应用 → 已安装的应用 → PS 桥接助手 → 卸载」。默认勾选「保留本机设置」。取消勾选需再次确认。交接目录、作品、任务记录、本地用量历史和浏览器登录资料都会保留。旧版安装器遗留的独立程序目录不自动删除。
+退出托盘助手和 Photoshop 后，进入「Windows 设置 → 应用 → 已安装的应用 → PS Bridge → 卸载」。默认勾选「保留本机设置」。取消勾选需再次确认。交接目录、作品、任务记录、本地用量历史和浏览器登录资料都会保留。旧版安装器遗留的独立程序目录不自动删除。
 
-桌面快捷方式指向常驻的 PS-Bridge.exe。安装、卸载、主窗口及后台启动不启动 powershell.exe。部分 WinForms 界面逻辑在应用进程内使用 Windows 自动化库。旧版脚本保留在源码中。部分 Gemini 操作仍会用到 Windows PowerShell。
+桌面快捷方式指向常驻的 PS Bridge.exe。安装、卸载、主窗口及后台启动不启动 powershell.exe。部分 WinForms 界面逻辑在应用进程内使用 Windows 自动化库。旧版脚本保留在源码中。部分 Gemini 操作仍会用到 Windows PowerShell。
 
 ## 反馈
 

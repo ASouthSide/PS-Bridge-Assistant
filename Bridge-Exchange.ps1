@@ -58,7 +58,24 @@ $upDir = Add-Button '上一级' 550 18 90 $exchangePage
 $reloadDir = Add-Button '刷新' 650 18 80 $exchangePage
 $systemDir = Add-Button '在资源管理器打开' 740 18 162 $exchangePage
 foreach ($button in $upDir,$reloadDir,$systemDir) { $button.Anchor = 'Top,Right' }
-$dirPath = Add-Label $root 24 61 878 32 $exchangePage
+$changeDirectory = Add-Button '更改目录' 775 62 127 $exchangePage
+$changeDirectory.Anchor = 'Top,Right'
+$changeDirectory.Visible = [bool]$BridgeWindow
+$changeDirectory.Add_Click({
+    if ($script:trayAction) { return }
+    $chooser = New-Object Windows.Forms.FolderBrowserDialog
+    try {
+        $chooser.Description = '选择桌面和 Photoshop 共用的交接目录。原目录中的任务和图片不会移动。'
+        $chooser.SelectedPath = $root
+        if ($chooser.ShowDialog($form) -ne 'OK') { return }
+        if ([BridgeDirectory]::Same($chooser.SelectedPath,$root)) { return }
+        [BridgeDirectory]::Choose($chooser.SelectedPath)
+        Start-TrayAction 'Restart'
+    } catch {
+        [void][Windows.Forms.MessageBox]::Show($form,$_.Exception.GetBaseException().Message,'更改交接目录失败')
+    } finally { $chooser.Dispose() }
+})
+$dirPath = Add-Label $root 24 61 740 32 $exchangePage
 $dirPath.Anchor = 'Top,Left,Right'
 $dirPath.AutoEllipsis = $true
 $dirPath.ForeColor = $theme.Muted

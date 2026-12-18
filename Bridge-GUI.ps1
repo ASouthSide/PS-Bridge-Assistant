@@ -25,6 +25,7 @@ if (!$Check) {
     } finally {
         $hasher.Dispose()
     }
+    if ($BridgeWindow -and !$BridgeTest) { $rootHash = "Desktop" }
     $created = $false
     $showWindowEvent = [Threading.EventWaitHandle]::new(
         $false, [Threading.EventResetMode]::AutoReset, "Local\PSGPTBridge-$rootHash", [ref]$created
@@ -74,7 +75,7 @@ $theme = @{
     Error = Get-Color '#D70015'
 }
 $form = if ($BridgeWindow) { $BridgeWindow } else { New-Object Windows.Forms.Form }
-$form.Text = 'PS 桥接助手'
+$form.Text = 'PS Bridge'
 $form.Icon = [Drawing.Icon]::new((Join-Path $PSScriptRoot 'bridge.ico'),32,32)
 $form.StartPosition = 'CenterScreen'
 $form.AutoScaleMode = 'Dpi'
@@ -168,7 +169,7 @@ $logo.Add_Paint({
     $eventArgs.Graphics.DrawIcon($brandIcon, $sender.ClientRectangle)
 })
 $navigation.Controls.Add($logo)
-$brand = Add-Label 'PS 桥接助手' 48 16 137 36 $navigation
+$brand = Add-Label 'PS Bridge' 48 16 137 36 $navigation
 $brand.Font = $headingFont
 $overview = Add-Button '运行概览' 8 74 171 $navigation
 Set-NavigationItem $overview 0xE80F -Selected
@@ -425,7 +426,7 @@ function Update-PanelStatus {
         if ($panel) {
             $message = "Photoshop 插件已连接（Photoshop $($panel.photoshopVersion)）。"
         } else {
-            $message = 'Photoshop 已运行，等待插件面板连接。请确认面板已打开且使用同一交接目录。'
+            $message = 'Photoshop 已运行，等待插件面板连接。请打开 PS Bridge 面板。'
         }
     }
     if ($message -ne $script:panelStatus) {
@@ -715,13 +716,13 @@ function Show-BridgeWindow {
 function Start-TrayAction([string]$action) {
     if ($script:trayAction) { return }
     if ([Windows.Forms.Application]::OpenForms.Count -gt 1) {
-        $tray.ShowBalloonTip(3500,'PS 桥接助手','请先完成并关闭当前设置或预览窗口。',[Windows.Forms.ToolTipIcon]::Info)
+        $tray.ShowBalloonTip(3500,'PS Bridge','请先完成并关闭当前设置或预览窗口。',[Windows.Forms.ToolTipIcon]::Info)
         return
     }
     $script:trayAction = @{name=$action;started=[DateTimeOffset]::UtcNow;requested=''}
     $script:restartInTray = !$form.Visible
     $restartItem.Enabled = $exitItem.Enabled = $false
-    $tray.Text = if ($action -eq 'Restart') { 'PS 桥接助手 · 正在重启' } else { 'PS 桥接助手 · 正在退出' }
+    $tray.Text = if ($action -eq 'Restart') { 'PS Bridge · 正在重启' } else { 'PS Bridge · 正在退出' }
     Update-TrayAction
 }
 
@@ -745,7 +746,7 @@ function Update-TrayAction {
             if ($newEnough -and ($now-$stamp).TotalSeconds -lt 15 -and $action.requested -ne $state.instanceId) {
                 [IO.File]::WriteAllText((Join-Path $root ('bridge-stop-'+$state.instanceId)),'')
                 $action.requested = $state.instanceId
-                $tray.ShowBalloonTip(3500,'PS 桥接助手','后台会先完成当前任务，再关闭。',[Windows.Forms.ToolTipIcon]::Info)
+                $tray.ShowBalloonTip(3500,'PS Bridge','后台会先完成当前任务，再关闭。',[Windows.Forms.ToolTipIcon]::Info)
             }
         }
         if (($now-$action.started).TotalSeconds -gt 25 -and !$action.requested) {
@@ -754,7 +755,7 @@ function Update-TrayAction {
     } catch {
         $script:trayAction = $null
         $restartItem.Enabled = $exitItem.Enabled = $true
-        $tray.Text = 'PS 桥接助手'
+        $tray.Text = 'PS Bridge'
         $tray.ShowBalloonTip(4500,'无法完成桥接操作',$_.Exception.Message,[Windows.Forms.ToolTipIcon]::Warning)
     }
 }
@@ -767,6 +768,10 @@ $timer.Add_Tick({
     if ($script:trayAction) {
         Update-TrayAction
         if ($script:trayAction) { return }
+    }
+    if ($BridgeWindow -and !$BridgeTest -and [Windows.Forms.Application]::OpenForms.Count -eq 1 -and [BridgeDirectory]::Changed($root)) {
+        Start-TrayAction 'Restart'
+        return
     }
     if ($BridgeTest -and !$script:trayAction) {
         $script:smokeTicks++
@@ -791,10 +796,10 @@ try {
     Refresh-BridgeWindow
     $trayMenu = New-Object Windows.Forms.ContextMenuStrip
     $trayMenu.Font = $form.Font
-    $showItem = $trayMenu.Items.Add('打开桥接助手')
+    $showItem = $trayMenu.Items.Add('打开 PS Bridge')
     $directoryItem = $trayMenu.Items.Add('打开交接目录')
     $feedbackItem = $trayMenu.Items.Add('问题反馈')
-    $restartItem = $trayMenu.Items.Add('重启桥接助手')
+    $restartItem = $trayMenu.Items.Add('重启 PS Bridge')
     $exitItem = $trayMenu.Items.Add('退出')
     $showItem.Add_Click({ Show-BridgeWindow })
     $directoryItem.Add_Click({ Start-Process -FilePath 'explorer.exe' -ArgumentList ('"'+$root+'"') })
@@ -814,7 +819,7 @@ try {
     }
     $tray = New-Object Windows.Forms.NotifyIcon
     $tray.Icon = $form.Icon
-    $tray.Text = 'PS 桥接助手'
+    $tray.Text = 'PS Bridge'
     $tray.ContextMenuStrip = $trayMenu
     $tray.Add_DoubleClick({ Show-BridgeWindow })
     $form.Add_FormClosing({

@@ -38,14 +38,15 @@ async function main() {
         await page.evaluate(promptActions=>{
             const $=id=>document.getElementById(id);
             const bind=(id,handler)=>$(id).addEventListener("click",handler);
+            const typingChinese=()=>false;
             const draftFields=["prompt","roleName"],draft={},references=["reference.png"];
             const activePresetCategory="场景",draftKey="draft";
             let appliedPreset="背景去杂",activePresetCard="preset-1";
             const renderPresetCards=()=>{};
             const show=message=>{throw Error(message);};
-            const preferences={setItem:(_,value)=>{window.savedPromptDraft=JSON.parse(value);},
+            const preferences={getItem:()=>JSON.stringify(window.savedPromptDraft||{}),setItem:(_,value)=>{window.savedPromptDraft=JSON.parse(value);},
                 flush:()=>{window.promptDraftFlushed=true;}};
-            eval(promptActions+'; $("prompt").addEventListener("input",saveDraft);');
+            eval(promptActions+'; draftReady=true; for(const id of draftFields)$(id).addEventListener("input",saveDraft);');
         },promptActions);
         assert.equal(await page.locator("#clearPrompt").isEnabled(),false);
         await page.locator("#roleName").fill("原有角色");

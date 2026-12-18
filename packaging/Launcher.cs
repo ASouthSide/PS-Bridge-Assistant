@@ -10,12 +10,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyTitle("PS 桥接助手")]
-[assembly: AssemblyProduct("PS 桥接助手")]
+[assembly: AssemblyTitle("PS Bridge")]
+[assembly: AssemblyProduct("PS Bridge")]
 [assembly: AssemblyCompany("南城pp")]
-[assembly: AssemblyVersion("1.0.0.4")]
-[assembly: AssemblyFileVersion("1.0.0.4")]
-[assembly: AssemblyInformationalVersion("1.0.0.4")]
+[assembly: AssemblyVersion("1.0.0.5")]
+[assembly: AssemblyFileVersion("1.0.0.5")]
+[assembly: AssemblyInformationalVersion("1.0.0.5beta")]
 
 public sealed class BridgeApplication : Form {
     static readonly string Home=AppDomain.CurrentDomain.BaseDirectory;
@@ -97,15 +97,25 @@ public sealed class BridgeApplication : Form {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         try{
-            string prefs=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),@"PS-GPT-Bridge\exchange.txt");
+            string prefs=BridgeDirectory.Shared;
             if(test){
                 root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"PSBridge-Check-"+Guid.NewGuid().ToString("N"))).FullName;
                 foreach(var env in new[]{"LOCALAPPDATA","APPDATA","CODEX_HOME"})Environment.SetEnvironmentVariable(env,root);
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-            }else root=File.ReadAllText(prefs).Trim();
-            if(!Path.IsPathRooted(root)||root.IndexOf('"')>=0||!Directory.Exists(root)||Path.GetPathRoot(root)==root)
-                throw new IOException("交接目录不可用，请连接磁盘或重新安装。");
-            root=Path.GetFullPath(root).TrimEnd('\\');
+            }else {
+                try {
+                    root=BridgeDirectory.Read(prefs);
+                    BridgeDirectory.Check(root,Home);
+                }catch(Exception error){
+                    if(MessageBox.Show("无法使用已保存的交接目录。请检查磁盘或权限。\r\n"+error.Message+"\r\n是否更改目录？取消将保留原设置。",
+                        "PS Bridge",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return 2;
+                    using(var picker=new FolderBrowserDialog{Description="选择 PS Bridge 共用的交接目录"}){
+                        if(picker.ShowDialog()!=DialogResult.OK)return 2;
+                        BridgeDirectory.Choose(picker.SelectedPath);
+                        root=BridgeDirectory.Read(prefs);
+                    }
+                }
+            }
             Directory.SetCurrentDirectory(Home);
             Environment.SetEnvironmentVariable("PATH",Path.Combine(Home,"runtime")+";"+Environment.GetEnvironmentVariable("PATH"));
             using(var instance=new Mutex(false,@"Local\PSBridge.Desktop.Running"))
@@ -139,7 +149,7 @@ public sealed class BridgeApplication : Form {
             return 0;
         } catch(Exception e) {
             if(test){Console.Error.WriteLine(e.ToString());return 3;}
-            MessageBox.Show(e.Message,"PS 桥接助手",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;
+            MessageBox.Show(e.Message,"PS Bridge",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;
         } finally{ ReleaseWorker(); }
     }
 }

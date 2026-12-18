@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PS 桥接助手</title>
+<title>PS Bridge</title>
 <style>
 :root {
   color-scheme: light;
@@ -1255,7 +1255,7 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
       <div class="bar"><h2>桥接状态</h2><button class="link" id="sortPanel">自定义排序</button></div>
       <p class="help connection-state" id="connectionState" data-state="waiting" role="status">正在检测…</p>
       <p class="help path" id="folderPath">尚未选择交接目录。</p>
-      <div class="row"><button id="folder">选择目录</button><button id="browseExchange">交接目录</button><button class="primary" id="check">检测连接</button></div>
+      <div class="row"><button id="folder">更改目录</button><button id="browseExchange">交接目录</button><button class="primary" id="check">检测连接</button></div>
     </div>
     <div class="card stack" id="exchangeCard">
       <div class="bar"><h2>交接目录</h2><span id="exchangeCount"></span><button class="link" id="exchangeRefresh">刷新</button></div>
@@ -1264,7 +1264,7 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
       <div id="exchangeThumbs" aria-label="成图缩略图"></div>
       <p id="exchangeTrail" role="status"></p>
       <details id="exchangeOptions"><summary>目录与工具</summary>
-        <div class="exchange-grid"><button id="exchangeChoose">选择目录</button><button id="exchangeCopy">复制路径</button></div>
+        <div class="exchange-grid"><button id="exchangeChoose">更改目录</button><button id="exchangeCopy">复制路径</button></div>
         <div class="row"><button id="exchangeUp">上一级</button><button id="exchangeRoot">根目录</button><button id="exchangeResults" class="accent">成图目录</button></div>
         <div class="row"><button id="verifyPS">置入自检</button><button id="diagnose">服务诊断</button><button id="layouts">工作区与动作</button></div>
       </details>
@@ -1286,12 +1286,12 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
         <div><p class="help">本月预估费用</p><strong id="geminiCost">—</strong></div>
         <div><p class="help">本月预算剩余</p><strong id="geminiRemaining">—</strong></div>
       </div>
-      <p class="help" id="geminiQuota" role="status">等待桥接助手同步…</p>
+      <p class="help" id="geminiQuota" role="status">等待 PS Bridge 同步…</p>
       <div class="row"><button id="geminiApiLimits">限额 ↗</button><button id="geminiBilling">余额 ↗</button><button id="geminiSpend">账单 ↗</button></div>
     </div>
     <div class="card stack">
       <div class="bar"><h2>反馈与帮助</h2><img src="panel-icon.png" width="28" height="28" alt=""></div>
-      <p class="help">PS 桥接助手 1.0.0.4 · 制作人 南城pp</p>
+      <p class="help">PS Bridge 1.0.0.5beta · 制作人 南城pp</p>
       <div class="row"><button id="surveyLink" class="accent">反馈问卷 ↗</button><button id="copyGroup">复制 QQ 群号 894822156</button></div>
       <div class="row"><button id="mailLink">2170224306@qq.com ↗</button><button id="projectLink">GitHub ↗</button></div>
     </div>
@@ -1430,7 +1430,7 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
 </dialog>
 <dialog id="studioDialog"><div class="bar"><h2 id="studioTitle"></h2><button id="studioClose">关闭</button></div><div id="studioBody"></div><p id="studioNote" role="status"></p></dialog>
 <script src="elements.js?v=2"></script>
-<script src="main.js?v=1.0.0.4"></script><script src="pixels.js"></script><script src="studio.js"></script>
+<script src="main.js?v=1.0.0.5beta"></script><script src="pixels.js"></script><script src="studio.js"></script>
 </body>
 </html>
 

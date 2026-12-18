@@ -1,12 +1,15 @@
 ﻿using System;
+
 using System.IO;
 using System.Windows.Forms;
 using System.Drawing;
 using System.Threading;
-[assembly:System.Reflection.AssemblyTitle("卸载 PS 桥接助手")]
+[assembly:System.Reflection.AssemblyProduct("PS Bridge")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.0.0.5beta")]
+[assembly:System.Reflection.AssemblyTitle("卸载 PS Bridge")]
 [assembly:System.Reflection.AssemblyCompany("南城pp")]
-[assembly:System.Reflection.AssemblyVersion("1.0.0.4")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.0.4")]
+[assembly:System.Reflection.AssemblyVersion("1.0.0.5")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.0.5")]
 
 sealed class Uninstall : Form {
     readonly CheckBox keep=new CheckBox{Text="保留本机设置（建议）",Checked=true};
@@ -17,12 +20,12 @@ sealed class Uninstall : Form {
     public Uninstall(Deployment deployment){
         Deployment.Style(this);
         app=deployment;
-        Text="卸载 PS 桥接助手";Font=new Font("Microsoft YaHei",10);
+        Text="卸载 PS Bridge";Font=new Font("Microsoft YaHei",10);
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         AutoScaleMode=AutoScaleMode.Dpi;StartPosition=FormStartPosition.CenterScreen;
         ClientSize=new Size(526,339);FormBorderStyle=FormBorderStyle.FixedDialog;MinimizeBox=MaximizeBox=false;
         BackColor=Color.FromArgb(245,246,250);ForeColor=Color.FromArgb(29,29,31);
-        Label title=new Label{Text="卸载 PS 桥接助手？",Font=new Font("Microsoft YaHei",16,FontStyle.Bold)};
+        Label title=new Label{Text="卸载 PS Bridge？",Font=new Font("Microsoft YaHei",16,FontStyle.Bold)};
         Label message=new Label{Text="将移除桌面助手、Photoshop 面板和快捷方式。\r\n交接目录、成图、PSD 和任务记录都会保留。"};
         title.SetBounds(26,24,470,42);message.SetBounds(28,76,470,60);
         keep.SetBounds(30,143,458,34);hint.SetBounds(29,184,465,70);
@@ -54,6 +57,19 @@ sealed class Uninstall : Form {
         }
     }
     [STAThread] static void Main(){
+        // Moving a running executable to TEMP is not possible across volumes.
+        // Run the same uninstaller from TEMP in that case, before showing any UI.
+        string current=Application.ExecutablePath;
+        if(!String.Equals(Path.GetPathRoot(current),Path.GetPathRoot(Path.GetTempPath()),StringComparison.OrdinalIgnoreCase)){
+            try{
+                var temp=Path.Combine(Path.GetTempPath(),"PSBridge-Uninstall-"+Guid.NewGuid().ToString("N")+".exe");
+                File.Copy(current,temp,false);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(temp){
+                    UseShellExecute=false,WorkingDirectory=Path.GetTempPath()
+                });
+            }catch(Exception error){MessageBox.Show(error.Message,"PS Bridge");}
+            return;
+        }
         Application.EnableVisualStyles();
         using(var mutex=new Mutex(false,@"Local\PSBridge.Setup")){
             try{if(!mutex.WaitOne(0))return;}catch(AbandonedMutexException){}

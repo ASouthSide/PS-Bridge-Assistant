@@ -23,7 +23,7 @@
     $bases = @{jimeng='https://visual.volcengineapi.com'; jimengWeb='https://jimeng.jianying.com'; aji='https://ai.ajiai.top/v1'; runninghub='https://www.runninghub.cn'; openai='https://api.openai.com/v1'; deepseek='https://api.deepseek.com'; gemini='https://generativelanguage.googleapis.com/v1beta/openai'}
     $defaults = @{openai='gpt-4.1-mini'; deepseek='deepseek-flash'; gemini='gemini-4-hydrogen'}
     $dialog = New-Object Windows.Forms.Form
-    $dialog.Text = 'PS 桥接助手 · API 设置'
+    $dialog.Text = 'PS Bridge · API 设置'
     $dialog.ClientSize = [Drawing.Size]::new(720, 620)
     $dialog.StartPosition = 'CenterParent'
     $dialog.FormBorderStyle = 'FixedDialog'

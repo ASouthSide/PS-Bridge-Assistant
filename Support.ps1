@@ -10,7 +10,7 @@ function Request-QuotaRefresh {
 }
 function Show-BridgeHelp {
     $win=New-BridgeDialog '反馈与帮助' 488 366
-    $heading=Add-Label 'PS 桥接助手  1.0.0.4' 24 12 430 42 $win
+    $heading=Add-Label 'PS Bridge  1.0.0.5beta' 24 12 430 42 $win
     $heading.Font=$displayFont
     [void](Add-Label '制作人  南城pp' 24 56 420 30 $win)
     $survey=Add-Button '填写反馈问卷 ↗' 24 102 209 $win -Primary
@@ -19,7 +19,7 @@ function Show-BridgeHelp {
     $qq.Add_Click({[Windows.Forms.Clipboard]::SetText('894822156');$qq.Text='群号已复制'})
     $mail=Add-Button '邮件反馈   2170224306@qq.com ↗' 24 155 438 $win
     $mail.Add_Click({Start-Process -FilePath 'mailto:2170224306@qq.com'})
-    $project=Add-Button 'GitHub · ASouthSide / PS-Bridge-Assistant ↗' 24 208 438 $win
+    $project=Add-Button 'GitHub · PS Bridge ↗' 24 208 438 $win
     $project.Add_Click({Start-Process -FilePath $projectUrl})
     $tips=Add-Label '反馈时请隐藏密钥、个人路径和图片中的隐私信息。' 24 252 438 40 $win
     $tips.ForeColor=$theme.Muted
@@ -33,8 +33,8 @@ function Show-BridgeHelp {
 function Show-BridgeGuide {
     $win=New-BridgeDialog '使用教程' 540 354
     $steps=@(
-        @('打开 Photoshop 面板','如果刚安装，请保存工作并重启 Photoshop。打开「窗口 → 扩展功能（旧版）→ PS 桥接助手」。菜单名称会随 PS 版本变化。'),
-        @('确认交接目录',"进入插件「连接」页，确认状态显示已连接。插件和助手应使用同一目录。当前助手目录为`r`n$root"),
+        @('打开 Photoshop 面板','如果刚安装，请保存工作并重启 Photoshop。打开「窗口 → 扩展功能（旧版）→ PS Bridge」。菜单名称会随 PS 版本变化。'),
+        @('自动连接',"进入插件「连接」页，确认状态显示已连接。两端自动共用交接目录，可在任一端更改。当前目录为`r`n$root"),
         @('选择服务','在桌面助手「API 设置」中选供应商并保存密钥及模型。使用即梦网页端时先点「登录即梦」。使用客户端时需安装并登录对应客户端。'),
         @('准备提示词和素材','在「参考图」页选择来源。修图可选「使用提示词和图层参考」。回到「生成」，填写要求或套用预设。首次测试建议选用不含隐私的素材。'),
         @('生成、置入和回看','点击「生成并置入」，确认模型费用与上传内容。成图会自动置入原文档，可从「待置入」回看、定位原图层或重新置入。'),

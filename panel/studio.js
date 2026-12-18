@@ -119,7 +119,7 @@ async function prepare({job,images,referenceFiles,attachments,provider,bridge,op
     const count=optimizing?1:+$("count").value, cap=bridge.imageCapabilities||{};
     if(![1,2,4].includes(count))throw Error("请选择 1、2 或 4 张。");
     const firstCheck=P.limit(provider,images.length,0,optimizing);if(firstCheck)throw Error(firstCheck);
-    if(!bridge.studio&&(count>1||batch||characterWriting&&composition()))throw Error("请先更新并重启桥接助手。");
+    if(!bridge.studio&&(count>1||batch||characterWriting&&composition()))throw Error("请先更新并重启 PS Bridge。");
     const directions=[],facts=[],manifest=[];let bytes=0,frame;
     const fit=$("inputFit").value,chart=$("stampChart").checked;
     if(!optimizing&&kind==="layer"&&(fit!=="none"||chart)&&!bridge.frameV1)throw Error("扩边和色卡需要新版桌面助手，请先更新并重启。");
@@ -490,8 +490,8 @@ async function cache(){
 
 
 async function request(t,setup,progress=note,prepublish){
-    const b=await checkBridge(t.provider==="codex");if(!b.studio)throw Error("请启动新版桥接助手");
-    if(t.independentChat&&!b.independentChat)throw Error("请先更新桥接助手，避免使用错误的对话模型。");
+    const b=await checkBridge(t.provider==="codex");if(!b.studio)throw Error("请启动新版 PS Bridge ");
+    if(t.independentChat&&!b.independentChat)throw Error("请先更新 PS Bridge，避免使用错误的对话模型。");
     const root=await getFolder(),j=await root.createFolder(newTaskId());
     t={model:"default",kind:"optimize",attachments:[],conversation:true,...t,id:j.name};
     if(setup)await setup(j,t);

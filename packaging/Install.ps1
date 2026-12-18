@@ -4,9 +4,9 @@ if($TestOnly){throw 'Use Setup.exe --verify for package validation.'}
 $profileDir=Join-Path $env:APPDATA 'PS-GPT-Bridge'
 $settings=Join-Path $profileDir 'panel-settings.json'
 $shared=Join-Path $profileDir 'exchange.txt'
-$root=Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PS Bridge Exchange'
+$root=Join-Path $PSScriptRoot 'Exchange'
 if(Test-Path -LiteralPath $shared){$root=[IO.File]::ReadAllText($shared).Trim()}
-if(Test-Path -LiteralPath $settings){
+elseif(Test-Path -LiteralPath $settings){
     $old=([IO.File]::ReadAllText($settings)|ConvertFrom-Json).'ps-gpt-folder-v1'
     if($old){$root=$old}
 }
@@ -18,12 +18,12 @@ if(![IO.Path]::IsPathRooted($root) -or $root -eq [IO.Path]::GetPathRoot($root)){
 $w=New-Object -ComObject WScript.Shell
 $desk=[Environment]::GetFolderPath('DesktopDirectory')
 foreach($folder in @($desk,[Environment]::GetFolderPath('Programs'))){
-    $file=Join-Path $folder '启动 PS 桥接助手.lnk'
+    $file=Join-Path $folder 'PS Bridge.lnk'
     $shortcut=$w.CreateShortcut($file)
-    $shortcut.TargetPath=Join-Path $PSScriptRoot 'PS-Bridge.exe'
+    $shortcut.TargetPath=Join-Path $PSScriptRoot 'PS Bridge.exe'
     $shortcut.WorkingDirectory=$PSScriptRoot
     $shortcut.Arguments=''
     $shortcut.IconLocation=(Join-Path $PSScriptRoot 'bridge.ico')+',0'
-    $shortcut.Description='打开 PS 桥接助手'
+    $shortcut.Description='打开 PS Bridge'
     $shortcut.Save()
 }

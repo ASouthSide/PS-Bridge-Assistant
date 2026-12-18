@@ -18,7 +18,7 @@ function hideHostResizeGripper() {
     if (runtime.platform !== "win32") return;
     const extension = decodeURIComponent(window.__adobe_cep__.getSystemPath("extension"))
         .replace(/^file:\/+/i,"").replace(/^\/(?=[a-z]:)/i,"");
-    const native = path.join(extension,"PS-Bridge-Panel.exe");
+    const native = path.join(extension,"PS Bridge Panel.exe");
     if (disk.existsSync(native)) {
         const child = node.require("child_process").spawn(native,[String(runtime.pid)],{windowsHide:true,stdio:"ignore"});
         child.on("error",error=>console.warn(error.message));
@@ -159,7 +159,7 @@ document.addEventListener("compositionstart",e=>composingFields.add(e.target),tr
 document.addEventListener("compositionend",e=>{
     composingFields.delete(e.target);
     if(e.target.id==="prompt"&&(appliedPreset||activePresetCard))clearAppliedPreset();
-    if(draftFields.includes(e.target.id))queueMicrotask(saveDraft);
+    if(draftFields.includes(e.target.id))queueMicrotask(()=>saveDraft(e));
 },true);
 document.addEventListener("focusout",e=>composingFields.delete(e.target),true);
 document.addEventListener("keydown",e=>{
@@ -302,73 +302,145 @@ const folderKey = "ps-gpt-folder-v1";
 const soundTypes = ["mp3", "wav", "ogg"];
 const appData = node.require("process").env.APPDATA || path.join(node.require("os").homedir(), "AppData", "Roaming");
 const soundDirectory = path.join(appData, "PS-GPT-Bridge");
-// Restore only this panel's preferences. Credentials and job data live elsewhere.
+// The disk profile is shared across CEP versions. A renderer cache may be older
+// than that profile, so only replay edits with a matching pre-edit value.
 const preferences = (() => {
     const file = path.join(soundDirectory, "panel-settings.json");
-    const cache = Object.create(null);
+    const mirror = path.join(soundDirectory, "panel-settings.backup.json");
+    const reset = path.join(soundDirectory, "reset-panel-once");
+    const journal = "ps-bridge-pending-v1";
     const valid = key => /^ps-gpt-/.test(key);
-    // CEP persists per-extension storage even after uninstall. Only remove our own keys.
-    const reset = path.join(soundDirectory,"reset-panel-once");
-    if (disk.existsSync(reset)) {
+    const changes = Object.create(null);
+    let timer, retry=0, onMerge;
+    function read(name) {
+        if (!disk.existsSync(name)) return null;
         try {
-            for (let i=localStorage.length-1; i>=0; i--) {
-                const key = localStorage.key(i);
-                if (valid(key)) localStorage.removeItem(key);
+            const obj=JSON.parse(disk.readFileSync(name,"utf8").replace(/^\uFEFF/,""));
+            if (!obj || typeof obj!=="object" || Array.isArray(obj)) return null;
+            const profile=Object.create(null);
+            for (const [key,value] of Object.entries(obj)) {
+                if (valid(key) && typeof value==="string") profile[key]=value;
             }
-            disk.unlinkSync(reset);
-        } catch (_) { console.warn("本机偏好尚未完成重置。"); }
+            if (profile["ps-gpt-panel-draft-v2"]!==undefined) {
+                const draft=JSON.parse(profile["ps-gpt-panel-draft-v2"]);
+                if(!draft||typeof draft!=="object"||Array.isArray(draft))return null;
+            }
+            return profile;
+        } catch (_) { return null; }
     }
-    let dirty = false, timer, writable = true;
+    function write(name,text) {
+        const temp=name+"."+Date.now()+"-"+Math.random().toString(36).slice(2)+".tmp";
+        try {
+            disk.mkdirSync(soundDirectory,{recursive:true});
+            disk.writeFileSync(temp,text,"utf8");
+            disk.renameSync(temp,name);
+        } catch (err) {
+            try { if (disk.existsSync(temp)) disk.unlinkSync(temp); } catch (_) {}
+            throw err;
+        }
+    }
+    const initial=read(file), backup=read(mirror);
+    const cache=initial || backup || Object.create(null);
+    const resetting=disk.existsSync(reset);
+    let recover=!initial && !!backup;
+    function syncKey(key,value) {
+        if (value==null) localStorage.removeItem(key);
+        else localStorage.setItem(key,value);
+    }
+    function apply(obj,key,value) {
+        if (value==null) delete obj[key]; else obj[key]=value;
+    }
+    // Merge only values edited by this panel. Two open CEP contexts must not
+    // replace each other's prompt when one only changed an unrelated control.
+    function merge(profile,key,edit) {
+        const now=profile[key]??null;
+        if (now===edit.base || now===edit.value) return edit.value;
+        if (key!=="ps-gpt-panel-draft-v2" || !now || !edit.value) return now;
+        try {
+            const current=JSON.parse(now),base=JSON.parse(edit.base || "{}"),next=JSON.parse(edit.value);
+            for (const field of Object.keys(next)) {
+                if (JSON.stringify(current[field])===JSON.stringify(base[field]))
+                    current[field]=next[field];
+            }
+            return JSON.stringify(current);
+        } catch (_) { return now; }
+    }
     try {
-        if (disk.existsSync(file)) {
-            const saved = JSON.parse(disk.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
-            for (const [key, value] of Object.entries(saved)) {
-                if (valid(key) && typeof value === "string") cache[key] = value;
+        const keys=Object.keys(localStorage).filter(valid);
+        if (resetting) {
+            localStorage.removeItem(journal);
+            for(const key of keys)localStorage.removeItem(key);
+            disk.unlinkSync(reset);
+        } else {
+            if (!initial && !backup) {
+                for(const key of keys)cache[key]=localStorage.getItem(key);
+                recover=keys.length>0 && !disk.existsSync(file) && !disk.existsSync(mirror);
+            }
+            const pending=JSON.parse(localStorage.getItem(journal)||"{}");
+            for (const [key,edit] of Object.entries(pending)) {
+                if (!valid(key)||!edit||![edit.base,edit.value].every(v=>v===null||typeof v==="string"))continue;
+                changes[key]=edit;
+                apply(cache,key,merge(cache,key,edit));
             }
         }
-    } catch (_) { writable = false; }
-    try {
-        for (let i=0; i<localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (!valid(key)) continue;
-            const value = localStorage.getItem(key);
-            if (cache[key] !== value) { cache[key] = value; dirty = true; }
-        }
-    } catch (_) {}
+    } catch (_) { console.warn("面板缓存不可用，继续使用磁盘配置。"); }
     function flush() {
         clearTimeout(timer);
-        if (!dirty || !writable) return;
-        const temp = file + ".tmp";
+        if (!recover && !Object.keys(changes).length) return;
+        let profile;
         try {
-            disk.mkdirSync(soundDirectory, {recursive:true});
-            disk.writeFileSync(temp, JSON.stringify(cache), "utf8");
-            disk.renameSync(temp, file);
-            dirty = false;
-        } catch (_) { console.warn("无法写入面板设置备份。"); }
-    }
-    function update(key, value) {
-        if (cache[key] === value) return;
-        let stored = false;
-        try {
-            if (value === undefined) localStorage.removeItem(key);
-            else localStorage.setItem(key, value);
-            stored = true;
-        } catch (_) {}
-        if (value === undefined) delete cache[key]; else cache[key] = value;
-        dirty = true;
-        clearTimeout(timer);
-        if (stored && key.startsWith("ps-gpt-order-")) flush();
-        else if (stored) timer = setTimeout(flush, 250);
-        else {
-            flush();
-            if (dirty) throw Error("面板设置保存失败，请检查本地存储空间。");
+            profile=read(file)||read(mirror);
+            if (!profile && !recover && (disk.existsSync(file)||disk.existsSync(mirror)))throw Error("配置暂不可读");
+            profile=profile||Object.assign(Object.create(null),cache);
+            for (const [key,edit] of Object.entries(changes))apply(profile,key,merge(profile,key,edit));
+            const text=JSON.stringify(profile);
+            write(file,text);
+            try { write(mirror,text); } catch (_) { console.warn("面板配置副本写入失败。"); }
+            for (const key of Object.keys(changes)) {
+                if(onMerge && cache[key]!==profile[key])onMerge(key,profile[key]);
+                apply(cache,key,profile[key]);
+                try { syncKey(key,profile[key]); } catch (_) {}
+                delete changes[key];
+            }
+            try { localStorage.removeItem(journal); } catch (_) {}
+            recover=false;retry=0;
+        } catch (_) {
+            if (retry++<6) timer=setTimeout(flush,500);
+            console.warn("面板设置暂时无法写入，保留待保存的更改。");
         }
     }
-    window.addEventListener("pagehide", flush);
-    window.addEventListener("beforeunload", flush);
-    if (dirty) timer = setTimeout(flush, 250);
-    return { getItem:key => cache[key] ?? null, setItem:(key,value) => update(key,String(value)),
-        removeItem:key => update(key,undefined), flush };
+    function update(key,value) {
+        if (cache[key]===value) return;
+        if (!changes[key])changes[key]={base:cache[key]??null};
+        changes[key].value=value??null;
+        apply(cache,key,value);
+        let logged=false;
+        try {
+            localStorage.setItem(journal,JSON.stringify(changes));
+            logged=true;
+            syncKey(key,value);
+        } catch (_) {}
+        clearTimeout(timer);
+        retry=0;
+        if (!logged || key.startsWith("ps-gpt-order-")) {
+            flush();
+            if (!logged && changes[key])throw Error("面板设置保存失败，请检查本地存储空间。");
+        } else timer=setTimeout(flush,150);
+    }
+    if (recover || Object.keys(changes).length)flush();
+    else if(initial&&!backup) {
+        try { write(mirror,JSON.stringify(initial)); } catch (_) {}
+    }
+    // Refresh only our namespace so a subsequent CEP reload cannot revive stale data.
+    try {
+        for (const key of Object.keys(localStorage).filter(valid))if(!(key in cache))localStorage.removeItem(key);
+        for (const [key,value] of Object.entries(cache))syncKey(key,value);
+    } catch (_) {}
+    window.addEventListener("pagehide",flush);
+    window.addEventListener("beforeunload",flush);
+    document.addEventListener("visibilitychange",()=>{if(document.hidden)flush()});
+    return {getItem:key=>cache[key]??null, setItem:(key,value)=>update(key,String(value)),
+        removeItem:key=>update(key,undefined),flush,onMerge:fn=>{onMerge=fn;}};
 })();
 const completionSound = { key: "ps-gpt-completion-sound-v1", file: "completion-sound", notes: [660, 880] };
 const failureSound = { key: "ps-gpt-failure-sound-v1", file: "failure-sound", notes: [440, 294] };
@@ -381,12 +453,45 @@ const referenceTypes = ["png", "jpg", "jpeg", "bmp"];
 const referenceScreenshotThreshold = 10 * 1024 * 1024;
 const referenceScreenshotNotice = "原图文件过大，已经截图上传";
 
-if (!preferences.getItem(folderKey)) {
+const exchangePointer=path.join(soundDirectory,"exchange.txt");
+function sharedDirectory() {
     try {
-        const shared=disk.readFileSync(path.join(soundDirectory,"exchange.txt"),"utf8").replace(/^\uFEFF/,"").trim();
-        if(path.isAbsolute(shared)&&disk.statSync(shared).isDirectory()) preferences.setItem(folderKey,shared);
-    } catch (_) {}
+        const value=disk.readFileSync(exchangePointer,"utf8").replace(/^\uFEFF/,"").trim();
+        return path.isAbsolute(value)?value:"";
+    } catch (_) {return "";}
 }
+function saveSharedDirectory(value) {
+    if(!/^[A-Za-z]:[\\/].+/.test(value)||path.parse(value).root===value||/[<>:"|?*]/.test(value.slice(2)))
+        throw Error("请选择本机磁盘上的专用交接文件夹。");
+    for(let dir=value;dir!==path.dirname(dir);dir=path.dirname(dir)){
+        if(disk.existsSync(path.join(dir,"installed-files.txt"))&&disk.existsSync(path.join(dir,"PS Bridge.exe"))
+           &&!/^Exchange([\\/]|$)/i.test(path.relative(dir,value)))
+            throw Error("程序目录内请使用 Exchange 文件夹。");
+    }
+    const suffix=".ps-bridge-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+    const test=path.join(value,suffix);
+    const temp=exchangePointer+suffix+".tmp";
+    try{
+        disk.writeFileSync(test,"",{flag:"wx"});
+        disk.unlinkSync(test);
+        disk.mkdirSync(soundDirectory,{recursive:true});
+        disk.writeFileSync(temp,value,"utf8");
+        disk.renameSync(temp,exchangePointer);
+    }catch(_){
+        try{if(disk.existsSync(temp))disk.unlinkSync(temp);}catch(_){}
+        throw Error("无法保存交接目录，请检查写入权限。原设置已保留。");
+    }
+}
+function syncSharedDirectory(){
+    if(running)return false;
+    const shared=sharedDirectory();
+    if(!shared||shared===preferences.getItem(folderKey))return false;
+    folder=null;
+    preferences.setItem(folderKey,shared);
+    preferences.setItem("ps-gpt-browse-subdir","");
+    return true;
+}
+syncSharedDirectory();
 const draftKey = "ps-gpt-panel-draft-v2";
 const draftFields = [...fields, "roleName", "halfComposite", "linkSkill", "upscaleTarget",
     "psAnalysis", "aiAnalysis", "autoAlignBackground", "autoPlacementMask", "placementMaskMode",
@@ -395,15 +500,27 @@ function readPreference(key, fallback) {
     try { return JSON.parse(preferences.getItem(key)) || fallback; } catch (_) { return fallback; }
 }
 const draft = readPreference(draftKey, {});
+preferences.onMerge((key,value)=>{
+    if(key===draftKey && value)Object.assign(draft,JSON.parse(value));
+});
 function syncPromptActions() {
     const prompt=$("prompt");
     $("clearPrompt").disabled=prompt.readOnly || !prompt.value;
 }
-function saveDraft() {
+let draftReady=false;
+const lastControlValue=Object.create(null);
+function saveDraft(event) {
+    if(!draftReady)return;
     syncPromptActions();
     for (const id of draftFields) {
         const input = $(id);
-        draft[id] = input.type === "checkbox" ? input.checked : input.value;
+        if(typingChinese(input))continue;
+        const value=input.type==="checkbox"?input.checked:input.value;
+        if(event?.target && event.target!==input)continue;
+        if(!event && id==="prompt" && !value && draft.prompt)continue;
+        if(value===lastControlValue[id] && event?.target!==input)continue;
+        lastControlValue[id]=value;
+        draft[id]=value;
     }
     draft.category = activePresetCategory;
     draft.presetCard = activePresetCard;
@@ -434,16 +551,16 @@ function restoreDraft() {
         if (typeof draft[id] === "boolean" && input.type === "checkbox") input.checked = draft[id];
         if (typeof draft[id] === "string" && (!input.options || Array.from(input.options).some(o => o.value === draft[id]))) input.value = draft[id];
         if (input.type === "range") input.nextElementSibling.value = input.value;
-        input.addEventListener("input",e=>{if(!e.isComposing&&!typingChinese(input))saveDraft()});
+        lastControlValue[id]=input.type==="checkbox"?input.checked:input.value;
+        input.addEventListener("input",e=>{if(!e.isComposing&&!typingChinese(input))saveDraft(e)});
         input.addEventListener("change", saveDraft);
     }
     $("halfComposite").addEventListener("change", renderRoleMode);
     $("linkSkill").addEventListener("change", renderRoleMode);
     renderRoleMode();
     syncPromptActions();
-    const commit = () => { saveDraft(); preferences.flush(); };
-    window.addEventListener("pagehide", commit);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) commit(); });
+    // Never resnapshot an unloaded or partially initialized form.
+    draftReady=true;
 }
 const folds = new Map();
 const prefersReducedMotion = () => !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -1052,7 +1169,7 @@ function holdImageCache(job) {
 }
 async function getFolder() {
     const saved = preferences.getItem(folderKey);
-    if (!saved) throw Error("请先选择桥接助手使用的交接目录。");
+    if (!saved) throw Error("请在「连接」页设置交接目录。");
     try {
         if (!folder || folder.nativePath !== saved) folder = await fs.getEntryForPersistentToken(saved);
         else if (!disk.statSync(saved).isDirectory()) throw Error();
@@ -1146,7 +1263,7 @@ function renderResolution() {
     if (sizes.includes(saved)) select.value = saved;
     $("resolutionHelp").textContent = provider === "geminiApp"
         ? "静默回传支持 1K。请先退出前台 Gemini，任务期间会短暂使用剪贴板。"
-        : chosen?.id ? "标准图像输出参考价，文字、参考图及思考另计。" : "连接新版桥接助手后显示可选档位。";
+        : chosen?.id ? "标准图像输出参考价，文字、参考图及思考另计。" : "连接新版 PS Bridge 后显示可选档位。";
 }
 $("imageProvider").addEventListener("change", renderResolution);
 $("geminiModel").addEventListener("change", () => {
@@ -1194,7 +1311,7 @@ for(const [id,url] of Object.entries({
 }))bind(id,()=>window.cep.util.openURLInDefaultBrowser(url));
 bind("refreshQuota",async()=>{
     const root=await getFolder();
-    if(!freshBridge(await readJson(root,"bridge.json"))) throw Error("请先启动桥接助手。");
+    if(!freshBridge(await readJson(root,"bridge.json"))) throw Error("请先启动 PS Bridge。");
     try { disk.writeFileSync(path.join(root.nativePath,"quota-refresh.request"),"1",{flag:"wx"}); }
     catch(e) { if(e.code!=="EEXIST") throw e; }
     show("额度刷新请求已发送，结果将自动更新。");
@@ -1238,7 +1355,7 @@ function refreshResolution(state) {
     $("geminiCost").textContent = usd(usage?.monthlyUsd);
     $("geminiRemaining").textContent = usd(usage?.remaining);
     const lines = [];
-    if (!usage) lines.push("等待桥接助手同步。");
+    if (!usage) lines.push("等待 PS Bridge 同步。");
     else if (usage.unavailable) lines.push("本机费用记录暂时无法读写。");
     else {
         if (usage.limited) lines.push("最近请求触发限流（HTTP 429）。");
@@ -1297,6 +1414,12 @@ bind("geminiSpend", () => window.cep.util.openURLInDefaultBrowser("https://aistu
 bind("geminiAppLimits", () => window.cep.util.openURLInDefaultBrowser("https://gemini.google.com/app"));
 
 async function reportPanelStatus() {
+    if(syncSharedDirectory()){
+        exchangeSubdir=exchangeStamp=thumbStamp="";
+        exchangeRequest++;
+        updateExchangePath();
+        refreshExchange("",true);
+    }
     let entry;
     try {
         entry = await getFolder();
@@ -1311,7 +1434,7 @@ async function reportPanelStatus() {
         const temporary = target + ".tmp";
         disk.writeFileSync(temporary, JSON.stringify({
             updatedAt: new Date().toISOString(),
-            photoshopVersion: hostInfo.appVersion, panelBuild:"1.0.0.4", sourceCombinations:true, sortHandles:document.querySelectorAll("main .card-grip").length
+            photoshopVersion: hostInfo.appVersion, panelBuild:"1.0.0.5beta", sourceCombinations:true, sortHandles:document.querySelectorAll("main .card-grip").length
         }), "utf8");
         disk.renameSync(temporary, target);
     } catch (_) {
@@ -1323,11 +1446,11 @@ async function reportPanelStatus() {
     refreshResolution(freshBridge(state) ? state : null);
     if (freshBridge(state)) recoverAutomaticPlacement(entry).catch(error=>console.warn(error.message));
     if (!freshBridge(state)) {
-        showConnectionState("桥接助手离线");
+        showConnectionState("PS Bridge 离线");
     } else if (!state.available) {
-        showConnectionState(state.apiProviders ? "桥接已连接，Codex 未登录。已配置的 API 可用。" : state.message || "桥接助手暂不可用", !!state.apiProviders);
+        showConnectionState(state.apiProviders ? "桥接已连接，Codex 未登录。已配置的 API 可用。" : state.message || "PS Bridge 暂不可用", !!state.apiProviders);
     } else {
-        showConnectionState("桥接助手已连接", true);
+        showConnectionState("PS Bridge 已连接", true);
     }
 }
 
@@ -1367,7 +1490,7 @@ function freshBridge(state) {
 async function checkBridge(requireCodex = true) {
     const state = await readJson(await getFolder(), "bridge.json");
     if (!freshBridge(state))
-        throw Error("桥接助手离线。请启动助手，并确认两边选择了同一目录。");
+        throw Error("PS Bridge 离线。请启动 PS Bridge，等待自动重连。");
     refreshResolution(state);
     if (requireCodex && !state.available) throw Error(state.message || "ChatGPT 桌面端不可用。");
     return state;
@@ -1631,8 +1754,9 @@ async function chooseExchange() {
     const picked = await fs.getFolder();
     if (!picked || running) return;
     const selected = await fs.getEntryForPersistentToken(picked.nativePath);
+    saveSharedDirectory(selected.nativePath);
     if (preferences.getItem(folderKey) !== selected.nativePath) {
-        exchangeSubdir = exchangeStamp = "";
+        exchangeSubdir = exchangeStamp = thumbStamp = "";
         preferences.setItem("ps-gpt-browse-subdir", "");
     }
     preferences.setItem(folderKey, await fs.createPersistentToken(selected));
@@ -1641,7 +1765,7 @@ async function chooseExchange() {
     updateExchangePath();
     await refreshExchange(exchangeSubdir,true);
     await reportPanelStatus();
-    show("已选择交接目录。");
+    show("交接目录已保存。桌面应用将自动重连，旧文件保留在原处。");
 }
 bind("folder", chooseExchange);
 bind("exchangeChoose", chooseExchange);
@@ -1973,7 +2097,7 @@ async function runArtifactRepair(job, task, notify, scope=null) {
         await write(repair,"task.json",JSON.stringify(request));
         await write(repair,"ready","1");
         submitted = true;
-        notify("queued","等待桥接助手接收任务。");
+        notify("queued","等待 PS Bridge 接收任务。");
         const deadline = Date.now() + 12*60*1000;
         while (Date.now() < deadline) {
             const state = await readJson(repair,"status.json");
@@ -2793,24 +2917,24 @@ async function generateTask(optimizing, action, source, batch=null) {
     const bridge = await checkBridge(provider === "codex");
     if (serviceField.value !== provider) throw Error("供应商设置已变化，请重新选择。");
     const providerName = serviceField.options[serviceField.selectedIndex]?.textContent || provider;
-    if (roleActions[action] && !bridge.roleActions) throw Error("请启动支持角色识别的新版桥接助手。");
-    if (characterWriting && !bridge.characterLayerWriting) throw Error("请重启支持角色图层写词的新版桥接助手。");
-    if (action === "skill" && !bridge.halfComposite) throw Error("请启动支持选区技能的新版桥接助手。");
-    if (linked && !bridge.linkedSkill) throw Error("请更新并重启支持技能联动的桥接助手。");
+    if (roleActions[action] && !bridge.roleActions) throw Error("请启动支持角色识别的新版 PS Bridge。");
+    if (characterWriting && !bridge.characterLayerWriting) throw Error("请重启支持角色图层写词的新版 PS Bridge。");
+    if (action === "skill" && !bridge.halfComposite) throw Error("请启动支持选区技能的新版 PS Bridge。");
+    if (linked && !bridge.linkedSkill) throw Error("请更新并重启支持技能联动的 PS Bridge。");
     if ((linked || action === "skill") && selectedSkill !== $("promptSkill").value) throw Error("技能列表已变化，请重新选择技能。");
     const custom = linked || action === "skill" ? currentCustomSkill() : null;
-    if (custom && !bridge.customSkills) throw Error("请启动支持自定义技能的新版桥接助手。");
+    if (custom && !bridge.customSkills) throw Error("请启动支持自定义技能的新版 PS Bridge。");
     const skill = linked || action === "skill" ? $("promptSkill").value : "";
     if ((linked || action === "skill") && !skill) throw Error("请选择一个选区技能。");
-    if (provider !== "codex" && !bridge.apiProviders) throw Error("请启动支持 API 的新版桥接助手。");
+    if (provider !== "codex" && !bridge.apiProviders) throw Error("请启动支持 API 的新版 PS Bridge。");
     if (["grs", "aji", "momo", "runninghub"].includes(provider) && !bridge.configurableChannels) throw Error("请启动支持该 API 渠道的新版助手。");
     if (!optimizing && ["gemini","geminiApp"].includes(provider) && $("upscaleTarget").value === "8K" &&
         !bridge.imageCapabilities?.geminiUpscale8k) throw Error("8K 放大需要 Google 官方 Gemini API 地址和新版助手。");
     if (!optimizing && provider === "gemini" && !bridge.geminiImages) throw Error("请启动支持 Gemini 出图的新版助手。");
     if (provider === "geminiApp" && !bridge.geminiAppSilent) throw Error("请先启动支持 Gemini App 静默模式的新版助手。");
-    if (optimizing && !bridge.promptOptimization) throw Error("请启动支持提示词优化的新版桥接助手。");
-    if (!optimizing && !bridge.placementPreview) throw Error("请启动支持成图预览的新版桥接助手。");
-    if (referenceFiles.length && bridge.protocol !== 2) throw Error("请启动支持多图的新版桥接助手。");
+    if (optimizing && !bridge.promptOptimization) throw Error("请启动支持提示词优化的新版 PS Bridge。");
+    if (!optimizing && !bridge.placementPreview) throw Error("请启动支持成图预览的新版 PS Bridge。");
+    if (referenceFiles.length && bridge.protocol !== 2) throw Error("请启动支持多图的新版 PS Bridge。");
     if (!optimizing && model !== "default" && !modes.includes(model)) throw Error("当前桥接校准不包含该模式。");
     const includeBoth = !action && materials.layer && materials.selection;
     const capturePrimary = action === "identify" || characterWriting ? "layer"
@@ -2958,7 +3082,7 @@ async function generateTask(optimizing, action, source, batch=null) {
                         : state.stage === "generating" ? providerName + " 正在生成" : "";
                     setProgress(state.stage, actionLabel);
                 }
-                const message = state ? state.message : "等待桥接助手接收任务";
+                const message = state ? state.message : "等待 PS Bridge 接收任务";
                 show(message + " · " + Math.floor((Date.now() - start) / 1000) + " 秒");
             }
             await sleep(850);

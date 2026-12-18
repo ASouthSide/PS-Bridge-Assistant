@@ -9,31 +9,42 @@ using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
 internal sealed class Deployment {
-    internal const string Version="1.0.0.4", Name="PS 桥接助手", Id="local.ps.gpt.bridge.cep", Record="psgpt-install-state.json";
-    internal const string App="PS-Bridge.exe", RemoveExe="Uninstall.exe", Inventory="installed-files.txt";
-    internal readonly string Home, Panel, Local, Profile, Entry, Adobe;
+    internal const string Version="1.0.0.5beta", Name="PS Bridge", Id="local.ps.gpt.bridge.cep", Record="psgpt-install-state.json";
+    internal const string App="PS Bridge.exe", RemoveExe="Uninstall.exe", Inventory="installed-files.txt";
+    internal string Home;
+    internal readonly string Panel, Local, Profile, Entry, Adobe;
     readonly string[] links;
-    readonly string documents;
+    internal readonly bool Upgrading;
     readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=64*1024*1024};
-    static readonly string[] panelFiles={"CSXS\\manifest.xml","main.js","index.html","photoshop.jsx","content-align.jsx","elements.js","pixels.js","studio.js","panel-small.png","panel-icon.png","PS-Bridge-Panel.exe"};
+    static readonly string[] panelFiles={"CSXS\\manifest.xml","main.js","index.html","photoshop.jsx","content-align.jsx","elements.js","pixels.js","studio.js","panel-small.png","panel-icon.png","PS Bridge Panel.exe"};
     static readonly string[] localSettings={"api.json","layout-order.json","home.json","appearance.txt","codex-windows.json"};
-    static readonly string[] userSettings={"panel-settings.json","exchange.txt","completion-sound","failure-sound","presets-before-import.json"};
+    static readonly string[] userSettings={"panel-settings.json","panel-settings.backup.json","exchange.txt","completion-sound","failure-sound","presets-before-import.json"};
     static string Special(Environment.SpecialFolder folder){return Environment.GetFolderPath(folder);}
     static string P(string dir,string name){return Path.Combine(dir,name);}
     internal Deployment(string test=null){
         string local=test==null?Special(Environment.SpecialFolder.LocalApplicationData):P(test,"local");
         string roaming=test==null?Special(Environment.SpecialFolder.ApplicationData):P(test,"roaming");
-        documents=test==null?Special(Environment.SpecialFolder.MyDocuments):P(test,"docs");
-        Home=P(local,@"Programs\PS-Bridge-Assistant");
         Panel=P(roaming,@"Adobe\CEP\extensions\"+Id);
         Local=P(local,"PS-GPT-Bridge");Profile=P(roaming,"PS-GPT-Bridge");
         string reg=test==null?@"Software\":@"Software\PSBridgeTests\"+Path.GetFileName(test)+@"\";
         Entry=reg+@"Microsoft\Windows\CurrentVersion\Uninstall\PS-Bridge-Assistant";
+        using(var key=Registry.CurrentUser.OpenSubKey(Entry)){
+            string prior=key==null?null:key.GetValue("InstallLocation") as string;
+            if(!String.IsNullOrWhiteSpace(prior)){
+                prior=BridgeDirectory.Normalize(prior);
+                if(!Path.GetFileName(prior).Equals("PS Bridge",StringComparison.OrdinalIgnoreCase)
+                  && !BridgeDirectory.Same(prior,P(local,@"Programs\PS-Bridge-Assistant")))
+                    throw new IOException("应用安装记录无效。");
+                Home=prior;Upgrading=true;
+            }
+        }
+        if(Home==null)Home=test!=null?P(test,@"Program Files\PS Bridge"):
+            Directory.Exists(@"D:\")?@"D:\Program Files\PS Bridge":P(local,@"Programs\PS Bridge");
         Adobe=reg+@"Adobe\CSXS.";
         links=new[]{test==null?Special(Environment.SpecialFolder.DesktopDirectory):P(test,"desktop"),
                     test==null?Special(Environment.SpecialFolder.Programs):P(test,"start")};
     }
-    static string Link(string dir){return P(dir,"启动 PS 桥接助手.lnk");}
+    static string Link(string dir){return P(dir,"PS Bridge.lnk");}
     static void Safe(string path){
         string current=Path.GetFullPath(path);
         while(!string.IsNullOrEmpty(current) && current!=Path.GetPathRoot(current)){
@@ -63,19 +74,26 @@ internal sealed class Deployment {
     internal static void CheckRunning(){
         Mutex instance;
         if(Mutex.TryOpenExisting(@"Local\PSBridge.Desktop.Running",out instance)){
-            instance.Dispose();throw new IOException("请从托盘退出 PS 桥接助手，再继续。");
+            instance.Dispose();throw new IOException("请从托盘退出 PS Bridge，再继续。");
         }
     }
-    string Exchange(){
+    internal string Exchange(){
+        // Read the pre-1.0.0.4 panel setting only if a shared location has never been saved.
         string file=P(Profile,"exchange.txt"),panel=P(Profile,"panel-settings.json");
-        string root=File.Exists(file)?File.ReadAllText(file).Trim():P(documents,"PS Bridge Exchange");
-        if(File.Exists(panel)){
-            var data=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(panel));
+        if(File.Exists(file) && !String.IsNullOrWhiteSpace(File.ReadAllText(file)))return BridgeDirectory.Read(file);
+        string root=P(Home,"Exchange");
+        foreach(var source in new[]{panel,P(Profile,"panel-settings.backup.json")}){
+            if(!File.Exists(source))continue;
+            Dictionary<string,object> data;
+            try{data=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(source));}
+            catch(ArgumentException){continue;}
+            catch(InvalidOperationException){continue;}
+            if(data==null)continue;
             object last;
-            if(data!=null && data.TryGetValue("ps-gpt-folder-v1",out last) && !string.IsNullOrWhiteSpace(last as string))root=(string)last;
+            if(data.TryGetValue("ps-gpt-folder-v1",out last) && !string.IsNullOrWhiteSpace(last as string))root=(string)last;
+            break;
         }
-        if(!Path.IsPathRooted(root)||root==Path.GetPathRoot(root))throw new IOException("交接目录无效。");
-        return Path.GetFullPath(root);
+        return BridgeDirectory.Normalize(root);
     }
     internal class Mode {
         public bool hadValue{get;set;}
@@ -123,11 +141,11 @@ internal sealed class Deployment {
     string[] Previous(){
         string inv=Owned(Home,Inventory);
         if(!File.Exists(inv)){
-            if(Directory.Exists(Home)&&Directory.EnumerateFileSystemEntries(Home).Any())throw new IOException("安装目录中存在未登记文件，无法覆盖。");
+            if(Directory.Exists(Home)&&Directory.EnumerateFileSystemEntries(Home).Any(x=>!String.Equals(x,P(Home,"Exchange"),StringComparison.OrdinalIgnoreCase)))throw new IOException("安装目录中存在未登记文件，无法覆盖。");
             return new string[0];
         }
         string[] files=File.ReadAllLines(inv);
-        if(!files.Contains(App)||!files.Contains(RemoveExe))throw new IOException("安装清单无效。");
+        if((!files.Contains(App)&&!files.Contains("PS-Bridge.exe"))||!files.Contains(RemoveExe))throw new IOException("安装清单无效。");
         foreach(string f in files)Owned(Home,f);
         return files;
     }
@@ -152,9 +170,11 @@ internal sealed class Deployment {
     static void Copy(string src,string dst){
         Safe(dst);Directory.CreateDirectory(Path.GetDirectoryName(dst));File.Copy(src,dst,true);
     }
-    internal void Install(string stage){
+    internal void Install(string stage,string selected=null){
         var saved=Original();
-        string root=Exchange();
+        string root=BridgeDirectory.Normalize(selected??Exchange());
+        Safe(Home);Safe(root);
+        if(BridgeDirectory.Same(Home,root))throw new IOException("交接目录必须与程序目录分开。");
         var previous=Previous();
         var files=Directory.GetFiles(stage,"*",SearchOption.AllDirectories).Select(x=>x.Substring(stage.Length+1)).ToArray();
         if(!files.Contains(App)||!files.Contains(RemoveExe))throw new IOException("程序文件不完整。");
@@ -174,6 +194,7 @@ internal sealed class Deployment {
         var mode11=Current(11);var mode12=Current(12);
         try{
             Directory.CreateDirectory(root);
+            BridgeDirectory.Check(root,Home);
             Directory.CreateDirectory(Profile);
             foreach(string f in files){
                 var to=Owned(Home,f);protect(to);Copy(P(stage,f),to);
@@ -186,17 +207,31 @@ internal sealed class Deployment {
             foreach(string f in panelFiles){
                 string to=Owned(Panel,f);protect(to);Copy(P(stage,@"panel\"+f),to);
             }
+            var oldHelper=Owned(Panel,"PS-Bridge-Panel.exe");
+            if(File.Exists(oldHelper)){protect(oldHelper);File.Delete(oldHelper);}
             var legacy=Owned(Panel,"Hide-ResizeGripper.ps1");
             if(File.Exists(legacy)){protect(legacy);File.Delete(legacy);}
             string record=Owned(Panel,Record);protect(record);
             File.WriteAllText(record,json.Serialize(saved),Encoding.UTF8);
-            string exchange=P(Profile,"exchange.txt");protect(exchange);File.WriteAllText(exchange,root);
+            string exchange=P(Profile,"exchange.txt");
+            Safe(exchange);
+            if(!File.Exists(exchange)||!String.Equals(File.ReadAllText(exchange).Trim().Replace('/','\\'),root,StringComparison.OrdinalIgnoreCase)){
+                protect(exchange);BridgeDirectory.Save(exchange,root);
+            }
             foreach(var dir in links){
                 Directory.CreateDirectory(dir);
-                var path=Link(dir);protect(path);
+                var oldLink=P(dir,"启动 PS 桥接助手.lnk");
+                Safe(oldLink);
+                if(File.Exists(oldLink) && String.Equals((string)Shortcut(oldLink).TargetPath,P(Home,"PS-Bridge.exe"),StringComparison.OrdinalIgnoreCase)){
+                    protect(oldLink);File.Delete(oldLink);
+                }
+                var path=Link(dir);
+                if(File.Exists(path)&&!String.Equals((string)Shortcut(path).TargetPath,P(Home,App),StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("已有同名快捷方式，请先为其改名。");
+                protect(path);
                 dynamic link=Shortcut(path);
                 link.TargetPath=P(Home,App);link.Arguments="";link.WorkingDirectory=Home;
-                link.Description="打开 PS 桥接助手";link.IconLocation=P(Home,App)+",0";link.Save();
+                link.Description="打开 PS Bridge";link.IconLocation=P(Home,App)+",0";link.Save();
             }
             foreach(var v in new[]{11,12})using(var key=Registry.CurrentUser.CreateSubKey(Adobe+v)){
                 key.SetValue("PlayerDebugMode","1",RegistryValueKind.String);
@@ -242,7 +277,7 @@ internal sealed class Deployment {
         }
         foreach(var file in targets){
             if(file.Equals(P(Home,RemoveExe),StringComparison.OrdinalIgnoreCase))continue;
-            File.Delete(file);
+            if(File.Exists(file))File.Delete(file);
         }
         if(saved!=null){
             Restore(11,saved.cep11);Restore(12,saved);

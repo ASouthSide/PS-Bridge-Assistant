@@ -21,7 +21,7 @@ $lockPath=Join-Path $root 'bridge.lock'
 try{$lock=[IO.File]::Open($lockPath,'OpenOrCreate','ReadWrite','None')}
 catch [IO.IOException] {
  if(($_.Exception.HResult -band 65535) -notin 32,33){throw}
- Write-Host '此交接目录的桥接助手已启动。'
+ Write-Host '此交接目录的 PS Bridge 已启动。'
  return
 }
 try{

@@ -24,28 +24,53 @@ class DeploymentChecks {
                 Directory.CreateDirectory(Path.GetDirectoryName(output));
                 File.Copy(file,output);
             }
+            Require(d.Home.EndsWith(@"Program Files\PS Bridge")&&d.Exchange()==Path.Combine(d.Home,"Exchange"),"default");
+            d.Install(stage);
+            var defaultExchange=d.Exchange();
+            var art=Path.Combine(defaultExchange,"art.psd");File.WriteAllText(art,"original");
+            var upgrade=new Deployment(sandbox);
+            Require(upgrade.Upgrading&&upgrade.Home==d.Home&&upgrade.Exchange()==defaultExchange,"upgrade detection");
+            upgrade.Uninstall(true);
+            Require(File.ReadAllText(art)=="original","keep exchange inside app");
+            d.Install(stage);
+            Require(File.ReadAllText(art)=="original","reinstall alongside retained work");
+            d.Uninstall(false);
+            File.Delete(art);Directory.Delete(defaultExchange);Directory.Delete(d.Home);
+            Console.WriteLine("PASS default installation, uninstall and reinstall with artwork under Exchange");
             Directory.CreateDirectory(d.Local);Directory.CreateDirectory(d.Profile);
             string api=Path.Combine(d.Local,"api.json"),settings=Path.Combine(d.Profile,"panel-settings.json");
             string foreign=Path.Combine(d.Profile,"foreign.txt"),image=Path.Combine(sandbox,"art","sample.psd");
             Directory.CreateDirectory(Path.GetDirectoryName(image));
             File.WriteAllText(image,"test");
-            File.WriteAllText(api,"test");File.WriteAllText(settings,"{}");
+            const string sample="{\"ps-gpt-panel-draft-v2\":\"{\\\"prompt\\\":\\\"保留中文\\\"}\",\"ps-gpt-tab\":\"connection\",\"ps-gpt-folder-v1\":\"D:/stale\"}";
+            string backup=Path.Combine(d.Profile,"panel-settings.backup.json");
+            File.WriteAllText(api,"test");File.WriteAllText(settings,sample);File.WriteAllText(backup,sample);
             File.WriteAllText(foreign,"unrelated");
             File.WriteAllText(Path.Combine(d.Profile,"exchange.txt"),Path.GetDirectoryName(image));
             using(var k=Registry.CurrentUser.CreateSubKey(d.Adobe+11))k.SetValue("PlayerDebugMode",0);
-            d.Install(stage);
+            Require(d.Exchange()==Path.GetDirectoryName(image),"shared pointer takes priority");
+            string chosen=Path.Combine(sandbox,"工作室 图片");
+            d.Home=Path.Combine(sandbox,@"自定义程序\PS Bridge");
+            d.Install(stage,chosen);
+            var next=new Deployment(sandbox);
+            Require(next.Home==d.Home && next.Exchange()==chosen,"custom directories persisted");
+            bool invalid=false;
+            try{BridgeDirectory.Check(d.Home,d.Home);}catch(IOException){invalid=true;}
+            Require(invalid&&next.Exchange()==chosen,"app directory rejected");
             using(var k=Registry.CurrentUser.OpenSubKey(d.Entry)){
                 Require((string)k.GetValue("UninstallString")=="\""+Path.Combine(d.Home,"Uninstall.exe")+"\"","uninstall path");
+                Require((string)k.GetValue("DisplayName")=="PS Bridge","branding");
                 Require((string)k.GetValue("DisplayVersion")==Deployment.Version,"version");
             }
             Require(File.Exists(Path.Combine(d.Panel,"main.js")),"panel");
-            Require(File.Exists(Path.Combine(sandbox,@"desktop\启动 PS 桥接助手.lnk")),"shortcut");
+            Require(File.Exists(Path.Combine(sandbox,@"desktop\PS Bridge.lnk")),"shortcut");
             Console.WriteLine("PASS install, registration, shortcuts, CEP");
             d.Install(stage);
+            Require(d.Exchange()==chosen&&File.Exists(Path.Combine(d.Home,"PS Bridge.exe")),"unchanged after upgrade");
             d.Uninstall(true);
-            Require(File.ReadAllText(api)=="test" && File.ReadAllText(settings)=="{}","retention");
+            Require(File.ReadAllText(api)=="test" && File.ReadAllText(settings)==sample && File.ReadAllText(backup)==sample && d.Exchange()==chosen,"retention");
             Require(!Directory.Exists(d.Panel) && !Directory.Exists(d.Home) && Registry.CurrentUser.OpenSubKey(d.Entry)==null,"removal");
-            Require(!File.Exists(Path.Combine(sandbox,@"desktop\启动 PS 桥接助手.lnk")),"remove shortcut");
+            Require(!File.Exists(Path.Combine(sandbox,@"desktop\PS Bridge.lnk")),"remove shortcut");
             using(var k=Registry.CurrentUser.OpenSubKey(d.Adobe+11))Require((int)k.GetValue("PlayerDebugMode")==0,"restore CEP");
             Console.WriteLine("PASS upgrade, uninstall with preferences, restore CEP");
             d.Install(stage);
@@ -56,7 +81,7 @@ class DeploymentChecks {
                 Require(proc.WaitForExit(20000)&&proc.ExitCode==0,"self-uninstall");
             }
             Require(!Directory.Exists(d.Home),"remove running uninstaller");
-            Require(!File.Exists(api)&&!File.Exists(settings)&&File.Exists(Path.Combine(d.Profile,"reset-panel-once")),"reset");
+            Require(!File.Exists(api)&&!File.Exists(settings)&&!File.Exists(backup)&&File.Exists(Path.Combine(d.Profile,"reset-panel-once")),"reset");
             Require(File.ReadAllText(image)=="test" && File.ReadAllText(foreign)=="unrelated","preserve documents");
             Console.WriteLine("PASS reinstall, clear preferences, retain artwork and unrelated files");
             return 0;

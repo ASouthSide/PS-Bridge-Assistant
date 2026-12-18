@@ -78,4 +78,4 @@ if(!(Test-Path -LiteralPath $key)){New-Item -Path $key -Force | Out-Null}
 New-ItemProperty -LiteralPath $key -Name PlayerDebugMode -Value '1' -PropertyType String -Force | Out-Null
 }
 Write-Host "面板已安装：$target"
-Write-Host '请重启 Photoshop，在 窗口 → 扩展功能（旧版） 中打开 PS 桥接助手。'
+Write-Host '请重启 Photoshop，在 窗口 → 扩展功能（旧版） 中打开 PS Bridge。'

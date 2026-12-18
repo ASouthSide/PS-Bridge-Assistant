@@ -198,7 +198,7 @@ if($Calibrate){
    if($again -eq 'Q'){return}
   }while($true)
  }
- Write-Host '基础校准完成。关闭分享弹窗，桥接助手将保持运行。'
+ Write-Host '基础校准完成。关闭分享弹窗，PS Bridge 将保持运行。'
 }
 if($Record){
  Save-Calibration $Record $Name
@@ -384,7 +384,7 @@ function Run-Task($entry){
 }
 $lock=[IO.File]::Open((Join-Path $root 'bridge.lock'),'OpenOrCreate','ReadWrite','None')
 try{
- Write-Host "桥接助手已启动：$root"
+ Write-Host "PS Bridge 已启动：$root"
  while($true){
   $null=Heartbeat
   foreach($entry in Get-ChildItem -LiteralPath $root -Directory -Filter 'ps*'){
