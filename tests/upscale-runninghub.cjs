@@ -4,7 +4,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync("Bridge-API.js","utf8");
 const worker = fs.readFileSync("CodexWorker.js","utf8");
 const token = "test-key";
-const config = {gemini:{apiKey:token,baseUrl:"https://generativelanguage.googleapis.com/v1"},
+const config = {deepseek:{apiKey:token,model:"test-model"},gemini:{apiKey:token,baseUrl:"https://generativelanguage.googleapis.com/v1"},
     runninghub:{apiKey:token,model:"qwen/test",chatModels:["qwen/alternate"]}};
 const signal = new AbortController().signal;
 const png = (width,height,size=24) => {
@@ -109,7 +109,27 @@ async function checkRunningHub() {
     assert.equal(calls.length,sent);
     assert.equal(require("../Quota").parse("runninghub",{code:0,data:{currency:"CNY",remainMoney:"0",remainPoint:10}}),"余额 CNY 0 · 积分 10");
 }
+async function checkDeepSeek(){
+    const {api,calls}=setup((url,init)=>{
+        assert.equal(url,"https://api.deepseek.com/chat/completions");
+        const messages=JSON.parse(init.body).messages;
+        assert.equal(messages[0].role,"system");
+        assert.equal(messages[1].content[1].type,"image_url");
+        return Response.json({choices:[{message:{content:"模拟回填"}}]});
+    });
+    assert.equal(await api.optimize("deepseek","半合成",["mock.png"],signal,true,"角色"),"模拟回填");
+    assert.equal(calls.length,1);
+    for(const code of ["ENOTFOUND","ECONNREFUSED","ECONNRESET","UND_ERR_SOCKET","UND_ERR_CONNECT_TIMEOUT","CERT_HAS_EXPIRED","private-value"]){
+        const failed=setup(()=>{throw Object.assign(Error("private-value"),{cause:{code}})});
+        await assert.rejects(failed.api.optimize("deepseek","半合成",["mock.png"],signal,true,"角色"),e=>
+            e.message.includes("写词")&&!e.message.includes("private-value")&&
+            (code==="private-value"||e.message.includes(code)));
+        assert.equal(failed.calls.length,1);
+    }
+    console.log("PASS DeepSeek image prompt, offline route diagnostics, error redaction and no resubmission");
+}
 (async()=>{
+    await checkDeepSeek();
     await checkUpscale();
     await checkWorker();
     await checkRunningHub();

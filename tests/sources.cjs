@@ -40,8 +40,9 @@ async function exercisePreview(button, approved) {
     assert.equal(get("inputPreviewGrid").children.length,0);
 }
 
-async function exercise(mask, optimizing = false, redraw = false, approved = true, completed = false, action = "") {
+async function exercise(mask, optimizing = false, redraw = false, approved = true, completed = false, action = "", scenario = "") {
     const captureCalls = [];
+    let reads=0, history;
     let task, preview, previewPrompt, previewLabel, placed, cleaned = false;
     const inputs = new Map();
     const root = { createFolder: async name => ({ name }) };
@@ -53,7 +54,18 @@ async function exercise(mask, optimizing = false, redraw = false, approved = tru
         legacySources:{text:1,promptImages:9,imagesOnly:8,layer:3,layerOnly:2,selection:13,edit:13},
         references:["local.png"], appliedPreset:"", matchingPresetName:()=>"", roleActions:{characterPrompt:"角色",characterComposite:"半合成"},
         checkBridge:async()=>({apiProviders:true,geminiImages:true,protocol:2,promptOptimization:true,placementPreview:true,roleActions:true,characterLayerWriting:true}),
-        getContext:async()=>({doc:{id:1,width:100,height:100}}), maxReferences:8, getFolder:async()=>root,
+        window:{PSStudio:{
+            snapshot:(doc,sessionId)=>({documentId:doc?.id,sessionId}),
+            prepare:async()=>({}), enqueue:async()=>false,
+            applyOptimization:(before,after,context)=>{history={before,after,context};return true;}
+        }},
+        typingChinese:()=>false,
+        getContext:async()=>{
+            reads++;
+            if(scenario==="unavailable")throw Error("PS unavailable");
+            const id=scenario==="switch"&&reads>1?2:1;
+            return {doc:scenario==="empty"?null:{id,width:100,height:100},sessionId:"session-1"};
+        }, maxReferences:8, getFolder:async()=>root,
         setSourceControlsDisabled(){},renderReferences(){},show(){},setProgress(){},
         capture:async(job,doc,mode,file)=>{captureCalls.push([mode,file||"reference.png"]);return null;},
         stageReferences:async(job,files,offset)=>({names:files.map((_,i)=>"attachment-"+(i+offset+1)+".png"),screenshots:[]}),
@@ -85,6 +97,20 @@ async function exercise(mask, optimizing = false, redraw = false, approved = tru
     }
     assert.ok(task);
     assert.match(task.id, /^ps bridge-\d{13}-[a-f0-9]+$/);
+    if(optimizing && completed && action!=="identify"){
+        assert.equal(history.after,"根据图片写出的提示词");
+        const hasDoc=!["empty","unavailable"].includes(scenario);
+        assert.equal(history.context.documentId,hasDoc?1:undefined);
+        assert.equal(history.context.sessionId,scenario==="unavailable"?undefined:"session-1");
+        assert.equal(reads,hasDoc?2:1);
+        assert.equal(globals.$("prompt").value,scenario==="switch"?"用户提示词":history.after);
+        if(!action && !(mask&6))assert.equal(task.documentId,null);
+    }else assert.equal(reads,1);
+    if(action==="identify"){
+        assert.equal(globals.$("roleName").value,"根据图片写出的提示词");
+        assert.equal(globals.$("prompt").value,"用户提示词");
+        return;
+    }
     if(action) {
         assert.equal(task.analysisSource,"layer");
         assert.equal(task.roleAction,action);
@@ -101,7 +127,7 @@ async function exercise(mask, optimizing = false, redraw = false, approved = tru
         assert.equal(globals.$("roleName").value,"测试作品 · 测试角色");
         return;
     }
-    if(completed) {
+    if(completed && !optimizing) {
         assert.equal(placed.task.id,task.id);
         assert.equal(placed.task.placementOptions.mask,"white");
         assert.equal(placed.task.autoPlace,true);
@@ -119,13 +145,18 @@ async function exercise(mask, optimizing = false, redraw = false, approved = tru
     assert.equal(task.kind==="optimize",optimizing);
 }
 (async()=>{
-    for(let mask=1;mask<=15;mask++){await exercise(mask);await exercise(mask,true);}
+    for(let mask=1;mask<=15;mask++){await exercise(mask);await exercise(mask,true,false,true,true);}
     for(const mask of [4,5,6,7,12,13,14,15]) await exercise(mask,false,true);
     await exercise(15,false,false,false);
     await exercise(15,false,false,true,true);
     for(const action of ["characterPrompt","characterComposite"]){
         for(let mask=1;mask<=15;mask++) await exercise(mask,true,false,true,true,action);
     }
+    await exercise(1,true,false,true,true,"identify");
+    for(const scenario of ["empty","unavailable","switch"])await exercise(1,true,false,true,true,"",scenario);
+    await exercise(7,true,false,true,true,"","switch");
+    await assert.rejects(exercise(2,true,false,true,true,"","unavailable"),/PS unavailable/);
+    console.log("PASS studio optimization history, prompt refill, role identification, document switching and unavailable host");
     await exercisePreview("inputPreviewConfirm", true);
     await exercisePreview("inputPreviewCancel", false);
     console.log("PASS 15 generation + 15 optimization + 8 redraw combinations, confirmation cancellation, and both character actions across all source settings");

@@ -689,14 +689,23 @@ async function match(){
     const [d,t,n,...items]=(await host("matchOptions",[])).split("|");
     open("图层调整 · "+decodeURIComponent(n));line("选择参考图层");
     const ref=choice(box,items.map(i=>{const [id,name]=i.split(",");return [id,decodeURIComponent(name)]}));
-    const mode=choice(box,[["color","匹配颜色"],["light","轻校色 · RGB 曲线"],["strong","强校色 · RGB 曲线"],["hybrid","局部校色 · 细节补偿"],["lut","LUT 精修 · 导入 .cube"],["align","中心对齐"],["content","PS 内容对齐"],["mesh","网格变形 · 本地"],["register","网格对齐并校色"]],data.matchMode||"color");
+    const mode=choice(box,[["color","匹配颜色"],["light","轻校色 · RGB 曲线"],["strong","强校色 · RGB 曲线"],["hybrid","局部校色 · 细节补偿"],["lut","LUT 精修 · 导入 .cube"],["align","中心对齐"],["content","PS 内容对齐"],["subject","人物主体对齐"],["anchors","人物两点对齐"],["mesh","网格变形 · 本地"],["register","网格对齐并校色"]],data.matchMode||"color");
     if(!mode.value)mode.value="color";
     line("优先选择下方可见参考层，也可手动指定。");
     const controls=el(box,"div"),a=slider(controls,"亮度",matchSettings().lightness,200),b=slider(controls,"颜色强度",matchSettings().colorRange,200),c=slider(controls,"渐隐",matchSettings().fade);
     const read=()=>({lightness:+a.value,colorRange:+b.value,fade:+c.value});
     const mesh=el(box,"div"),lock=check(mesh,"用当前选区锁定脸部");
     const local=el(box,"div"),strength=slider(local,"校色强度",data.colorStrength??85),details=slider(local,"原图细节补偿",data.detailAmount??0);
+    const guide=el(box,"div"),restrict=check(guide,"只匹配原图当前选区内的特征");
+    line("自动匹配位置、大小和角度。背景复杂时，可先在原图框住人物。",guide);
+    const manual=el(box,"div");
+    line("两张图按相同顺序点选两个特征，例如眉心和腰带扣。两点相隔越远越稳。",manual);
+    let anchors=null;
+    function clearAnchors(){anchors=null;manual.querySelectorAll("canvas,button").forEach(e=>e.remove())}
+    ref.onchange=clearAnchors;
     const toggle=()=>{
+        clearAnchors();
+        guide.hidden=mode.value!=="subject";manual.hidden=mode.value!=="anchors";
         controls.hidden=mode.value!=="color";mesh.hidden=!["mesh","register","hybrid"].includes(mode.value);
         local.hidden=!["light","strong","lut","hybrid","register"].includes(mode.value);
         details.parentElement.hidden=!["hybrid","register"].includes(mode.value);
@@ -711,7 +720,43 @@ async function match(){
         if(strength.value==="0"&&!local.hidden&&!["register","hybrid"].includes(mode.value))throw Error("请先设置校色强度。");
         if(!local.hidden)return localCorrection(+d,+t,+ref.value,mode.value,mode.selectedOptions[0].textContent,+strength.value/100,+details.value/100,!mesh.hidden&&lock.checked);
         if(mode.value==="mesh")return meshPreview(+d,+t,+ref.value,lock.checked);
-        const status=await host("previewMatch",[+d,+t,+ref.value,mode.value,token,read()]);
+        const subject=["subject","anchors"].includes(mode.value);
+        let settings=read();
+        if(subject){
+            const selected=ref.value,method=mode.value;
+            if(!anchors){
+                note("正在本机读取两个图层…");
+                const [src,base,mask]=await scratch(async j=>[await sample(j,+d,+t,"target.png","subject"),
+                    await sample(j,+d,+selected,"reference.png","subject"),
+                    method==="subject"&&restrict.checked?await sample(j,+d,+selected,"lock.png","lock"):null]);
+                if(!dlg.open||!r.isConnected||selected!==ref.value||method!==mode.value)return;
+                if(src.naturalWidth!==base.naturalWidth||src.naturalHeight!==base.naturalHeight)throw Error("画布已变化，请重新预览。");
+                if(method==="anchors"){
+                    const w=src.naturalWidth,h=src.naturalHeight,c=canvas(w,h,manual),g=c.getContext("2d");
+                    const from=[],to=[];anchors={from,to,w,h};
+                    c.style.width="100%";
+                    const draw=()=>{
+                        const first=from.length<2,pts=first?from:to;
+                        g.clearRect(0,0,w,h);g.drawImage(first?src:base,0,0);
+                        const radius=10*w/Math.max(160,c.getBoundingClientRect().width);
+                        for(const [index,[x,y]] of pts.entries()){
+                            g.fillStyle="#175bd4";g.strokeStyle="white";g.lineWidth=radius*.18;
+                            g.beginPath();g.arc(x,y,radius,0,Math.PI*2);g.fill();g.stroke();
+                            g.fillStyle="white";g.font="bold "+radius*1.4+"px sans-serif";g.textAlign="center";g.textBaseline="middle";g.fillText(index+1,x,y);
+                        }
+                        note(to.length===2?"标记完成，点击预览。":(first?"当前图层":"原图参考层")+" · 请选择第 "+(pts.length+1)+" 点");
+                    };
+                    c.onclick=e=>{if(to.length<2){(from.length<2?from:to).push(point(c,e));draw()}};
+                    button(manual,"撤回上一点",()=>{(to.length?to:from).pop();draw()});
+                    button(manual,"重新标记",()=>{from.length=to.length=0;draw()});
+                    draw();c.scrollIntoView({block:"nearest"});return;
+                }
+                settings=P.subjectPlan(src,base,mask);
+                if(!settings)throw Error("没有足够的共同特征。请框选原图人物，或改用「人物两点对齐」。");
+            }else settings=P.subjectAnchors(anchors.from,anchors.to,anchors.w,anchors.h);
+        }
+        const status=await host("previewMatch",[+d,+t,+ref.value,subject?"subject":mode.value,token,settings]);
+        if(subject)manual.hidden=guide.hidden=true;
         active=true;if(!dlg.open||!r.isConnected)return cancel();
         note(status||mode.selectedOptions[0].textContent);ref.disabled=mode.disabled=true;start.hidden=false;start.style.display="none";apply.hidden=false;
     });

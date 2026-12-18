@@ -36,6 +36,21 @@ function(B,folder){
         test("color copy",function(){var n=doc.layers.length;match("color",true);if(doc.layers.length!==n+1)throw Error("missing copy");});
         test("center",function(){return match("align",false);});
         test("content",function(){return match("content",false);});
+        test("subject preview cancel and confirm",function(){
+            doc.activeLayer=target;
+            var n=doc.layers.length,originalLeft=target.bounds[0].as("px"),opacity=target.opacity;
+            var plan={dx:-5/300,dy:-3/200,scale:1,angle:0};
+            for(var i=0;i<2;i++){
+                var token="subject-test"+i;
+                ok(B.previewMatch(doc.id,target.id,base.id,"subject",token,plan));
+                var p=app.activeDocument.activeLayer;
+                var accurate=Math.abs(p.bounds[0].as("px"))<=1&&Math.abs(p.bounds[1].as("px"))<=1&&Math.abs(p.opacity-50)<1;
+                ok(B.finishMatch(token,i===1));
+                if(!accurate||doc.layers.length!==n+i||target.bounds[0].as("px")!==originalLeft)throw Error("subject preview geometry or original changed");
+            }
+            if(Math.abs(doc.activeLayer.opacity-opacity)>1)throw Error("preview opacity leaked");
+            doc.activeLayer.remove();doc.activeLayer=target;
+        });
         test("RGB correction",function(){
             var n=doc.layers.length;
             var curve=[[0,0],[80,86],[165,176],[255,255]];
@@ -66,6 +81,22 @@ function(B,folder){
             var original=resultFile.copy(folder+"/original.png");
             if(!original||!backup.copy(resultFile.fsName))throw Error("copy grid");
             try{ok(B.studioGrid(doc.id,target.id,folder));}finally{(new File(folder+"/original.png")).copy(resultFile.fsName);}
+        });
+        test("subject auto placement and cropped bounds",function(){
+            var tmp=app.documents.add(px(120),px(80),72,"PS Bridge synthetic shape",NewDocumentMode.RGB,DocumentFill.WHITE);
+            try{
+                var synthetic=new File(folder+"/subject-test.png");
+                tmp.saveAs(synthetic,new PNGSaveOptions(),true);
+            }finally{tmp.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc;}
+            var n=doc.layers.length;
+            var opt={align:true,subject:{dx:0.05,dy:-0.05,scale:1.1,angle:0},mask:"white"};
+            var res=ok(B.placeArchive(synthetic.fsName,120,80,folder,doc.id,300,200,"layer","40,30,220,150","subject-test","demo","local",opt));
+            var out=doc.activeLayer,b=out.bounds,expected=[40,18,238,150];
+            try{
+                for(var i=0;i<4;i++)if(Math.abs(b[i].as("px")-expected[i])>1.5)throw Error("unexpected placement "+b+" "+res);
+                if(!res.split("|")[8])throw Error("missing subject report");
+                ok(B.studioSample(doc.id,out.id,folder,"mask.png","mask"));
+            }finally{if(doc.layers.length>n)out.remove();doc.activeLayer=target;}
         });
         var ids=[];
         function insert(name,plan,skin){

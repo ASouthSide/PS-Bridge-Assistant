@@ -13,7 +13,7 @@ try{
     if($report -match 'FAIL' -or $report -notmatch 'END TEST'){throw 'Photoshop test failed'}
 }finally{
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($app)
-    foreach($name in 'target.png','placement-color-preview.png','reference.png','result.png','selection.png','mask.png','placement-original.png','element-1.png','element-1-mask.png','element-2.png','test.psd','lock.png','original.png'){
+    foreach($name in 'subject-test.png','target.png','placement-color-preview.png','reference.png','result.png','selection.png','mask.png','placement-original.png','element-1.png','element-1-mask.png','element-2.png','test.psd','lock.png','original.png'){
         $item=Join-Path $dir $name
         if([IO.File]::Exists($item)){[IO.File]::Delete($item)}
     }

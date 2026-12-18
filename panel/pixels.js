@@ -30,6 +30,160 @@ function edge({aw:w,ah:h,after:a,before:b,mask:m}){
     }
     return [...tiles.values()].filter(t=>t.n>=3).sort((a,b)=>b.n-a.n).slice(0,30);
 }
+// Match the generated layer to the reference in one coordinate system.
+// x,y are offsets from the canvas centre, expressed as fractions of its size.
+function subjectFit(source,target,w,h,region){
+    const step=Math.max(1,Math.round(Math.max(w,h)/300));
+    const W=Math.floor(w/step),H=Math.floor(h/step),M=Math.max(W,H);
+    if(Math.min(W,H)<40)return null;
+    function gray(image){
+        const g=new Float32Array(W*H);
+        for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+            let sum=0,n=0;
+            for(let j=0;j<step;j++)for(let i=0;i<step;i++){
+                const k=((y*step+j)*w+x*step+i)*4;
+                if(image[k+3]<100)continue;
+                sum+=image[k]+2*image[k+1]+image[k+2];n++;
+            }
+            g[y*W+x]=n>=step*step*.65?sum/(4*n):-1;
+        }
+        return g;
+    }
+    const a=gray(source),b=gray(target),pairs=[],cell=Math.max(9,Math.round(M/21));
+    const rx=Math.min(Math.round(W*.29),76),ry=Math.min(Math.round(H*.24),76);
+    const offsets=[];
+    for(let y=-8;y<=8;y+=2)for(let x=-8;x<=8;x+=2)offsets.push(y*W+x);
+    const n=offsets.length,patch=new Float32Array(n);
+    // One well-textured point per cell. Flat areas and straight edges give ambiguous matches.
+    for(let cy=10;cy<H-10;cy+=cell)for(let cx=10;cx<W-10;cx+=cell){
+        let x,y,peak=0;
+        for(let j=cy;j<Math.min(cy+cell,H-10);j+=3)for(let i=cx;i<Math.min(cx+cell,W-10);i+=3){
+            if(region&&region[(j*step*w+i*step)*4]<128)continue;
+            let xx=0,yy=0,xy=0;
+            for(let v=-3;v<=3;v+=2)for(let u=-3;u<=3;u+=2){
+                const k=(v+j)*W+i+u,dx=b[k+1]-b[k-1],dy=b[k+W]-b[k-W];
+                xx+=dx*dx;yy+=dy*dy;xy+=dx*dy;
+            }
+            const score=(xx*yy-xy*xy)/(xx+yy+1);
+            if(score>peak){peak=score;x=i;y=j}
+        }
+        if(peak<350)continue;
+        const center=y*W+x;
+        let mean=0,valid=true;
+        for(let p=0;p<n;p++){const z=b[center+offsets[p]];if(z<0){valid=false;break}mean+=z}
+        if(!valid)continue;
+        let norm=0;
+        for(let p=0;p<n;p++){const z=b[center+offsets[p]]-mean/n;patch[p]=z;norm+=z*z}
+        if(norm<36*n)continue;
+        const scoreAt=(i,j)=>{
+            let sum=0,sq=0,dot=0;
+            const k=i+j*W;
+            for(let p=0;p<n;p++){
+                const z=a[k+offsets[p]];if(z<0)return -1;
+                sum+=z;sq+=z*z;dot+=z*patch[p];
+            }
+            const v=sq-sum*sum/n;
+            return v>n*20?dot/Math.sqrt(norm*v):-1;
+        };
+        const same=scoreAt(x,y);
+        let best=same,rank=same,second=-1,X=x,Y=y;
+        if(same<.985){
+            const j0=Math.max(8,y-ry),j1=Math.min(H-9,y+ry),i0=Math.max(8,x-rx),i1=Math.min(W-9,x+rx);
+            for(let j=j0;j<=j1;j+=2)for(let i=i0;i<=i1;i+=2){
+                const q=scoreAt(i,j),far=Math.abs(i-X)>5||Math.abs(j-Y)>5;
+                const adjusted=q-.6*Math.sqrt((i-x)**2+(j-y)**2)/M;
+                if(adjusted>rank){if(far)second=rank;rank=adjusted;best=q;X=i;Y=j}
+                else if(far&&adjusted>second)second=adjusted;
+            }
+            const bx=X,by=Y;
+            for(let j=Math.max(j0,by-2);j<=Math.min(j1,by+2);j++)for(let i=Math.max(i0,bx-2);i<=Math.min(i1,bx+2);i++){
+                const q=scoreAt(i,j);if(q>best){best=q;X=i;Y=j}
+            }
+        }
+        if(best<.76||best-.6*Math.hypot(X-x,Y-y)/M-second<.025)continue;
+        function sub(l,r){const d=2*best-l-r;return d>0?Math.max(-.5,Math.min(.5,(r-l)/(2*d))):0}
+        const u=X+(best<.99999&&X>8&&X<W-9?sub(scoreAt(X-1,Y),scoreAt(X+1,Y)):0);
+        const v=Y+(best<.99999&&Y>8&&Y<H-9?sub(scoreAt(X,Y-1),scoreAt(X,Y+1)):0);
+        const importance=region?1:Math.exp(-((x/W-.5)**2*16+(y/H-.46)**2*3));
+        pairs.push({x:u+.5-w/(2*step),y:v+.5-h/(2*step),u:x+.5-w/(2*step),v:y+.5-h/(2*step),
+            weight:(.08+importance)*best*best,changed:best-same>.105&&Math.hypot(x-u,y-v)>2,central:importance>.42});
+    }
+    // Fit a similarity transform by consensus. Also test changed central points
+    // separately so a large, stationary background cannot outvote the subject.
+    const err=(t,p)=>Math.hypot(t.a*p.x-t.b*p.y+t.x-p.u,t.b*p.x+t.a*p.y+t.y-p.v);
+    function fit(points){
+        let x=0,y=0,u=0,v=0,z=0;
+        for(const p of points){x+=p.x*p.weight;y+=p.y*p.weight;u+=p.u*p.weight;v+=p.v*p.weight;z+=p.weight}
+        x/=z;y/=z;u/=z;v/=z;
+        let A=0,B=0,D=0;
+        for(const p of points){
+            const i=p.x-x,j=p.y-y;
+            A+=p.weight*(i*(p.u-u)+j*(p.v-v));
+            B+=p.weight*(i*(p.v-v)-j*(p.u-u));
+            D+=p.weight*(i*i+j*j);
+        }
+        if(!(D/z>(M*.044)**2))return null;
+        const a=A/D,b=B/D;
+        if(a<.72||a>1.38||Math.abs(b)>.19)return null;
+        return {a,b,x:u-a*x+b*y,y:v-b*x-a*y};
+    }
+    function solve(points,moving){
+        const min=region?4:moving?7:6;
+        if(points.length<min)return null;
+        let best=0,model;
+        for(let i=0;i<points.length;i++)for(let j=i+1;j<points.length;j++){
+            const t=fit([points[i],points[j]]);if(!t)continue;
+            let score=0;
+            for(const p of points){
+                const dx=t.a*p.x-t.b*p.y+t.x-p.u,dy=t.b*p.x+t.a*p.y+t.y-p.v;
+                score+=p.weight*Math.max(0,1-(dx*dx+dy*dy)/9);
+            }
+            if(score>best){model=t;best=score}
+        }
+        if(!model)return null;
+        let kept;
+        for(const tolerance of [3,2,1.6]){
+            kept=points.filter(p=>err(model,p)<tolerance);
+            if(kept.length<min)return null;
+            model=fit(kept);if(!model)return null;
+        }
+        const central=kept.filter(p=>p.central).length;
+        if(central<(region?3:moving?6:3)||kept.length<points.length*.18)return null;
+        const scale=Math.hypot(model.a,model.b),angle=Math.atan2(model.b,model.a)*180/Math.PI;
+        const dx=model.x*step/w,dy=model.y*step/h;
+        if(Math.abs(dx)>.29||Math.abs(dy)>.25||Math.abs(angle)>10)return null;
+        return {dx,dy,scale,angle,count:kept.length,central,error:kept.reduce((n,p)=>n+err(model,p),0)/kept.length};
+    }
+    const all=solve(pairs,false);
+    const motion=solve(pairs.filter(p=>p.changed&&p.central),true);
+    if(motion&&(!all||Math.hypot(all.dx*W,all.dy*H)<2&&Math.abs(all.scale-1)<.014&&Math.abs(all.angle)<.8))return motion;
+    return all;
+}
+function subjectAnchors(from,to,w,h){
+    if(from.length!==2||to.length!==2)throw Error("请按相同顺序在两张图上各标两个点。");
+    const [[x0,y0],[x1,y1]]=from,[[u0,v0],[u1,v1]]=to;
+    const x=x1-x0,y=y1-y0,u=u1-u0,v=v1-v0,D=x*x+y*y;
+    if(Math.min(D,u*u+v*v)<(.04*Math.max(w,h))**2)throw Error("两点距离太近，请选择相隔更远的特征。");
+    const a=(x*u+y*v)/D,b=(x*v-y*u)/D;
+    const dx=(u0-w/2-a*(x0-w/2)+b*(y0-h/2))/w,dy=(v0-h/2-b*(x0-w/2)-a*(y0-h/2))/h;
+    return {dx,dy,scale:Math.hypot(a,b),angle:Math.atan2(b,a)*180/Math.PI};
+}
+function subjectPlan(source,target,region=null){
+    const tw=target.naturalWidth||target.width,th=target.naturalHeight||target.height;
+    const k=Math.min(1,900/Math.max(tw,th));
+    const w=Math.round(tw*k),h=Math.round(th*k);
+    if(!w||!h)return null;
+    const c=document.createElement("canvas");c.width=w;c.height=h;
+    const ctx=c.getContext("2d",{willReadFrequently:true});
+    const sample=im=>{
+        const iw=im.naturalWidth||im.width,ih=im.naturalHeight||im.height,scale=Math.min(w/iw,h/ih);
+        const dw=iw*scale,dh=ih*scale;
+        ctx.clearRect(0,0,w,h);
+        ctx.drawImage(im,(w-dw)/2,(h-dh)/2,dw,dh);
+        return ctx.getImageData(0,0,w,h).data;
+    };
+    return subjectFit(sample(source),sample(target),w,h,region&&sample(region));
+}
 function mesh(a,b,w,h,lock,divisions=16){
     const cell=Math.max(20,Math.ceil(Math.max(w,h)/divisions)),nx=Math.ceil(w/cell)+1,ny=Math.ceil(h/cell)+1,nodes=[];
     const lum=(buf,i)=>(buf[i*4]+2*buf[i*4+1]+buf[i*4+2])/4;
@@ -234,7 +388,7 @@ function cube(text,src,power){
     }
     return out;
 }
-return {edge,limit,initials,intent,mesh,frame,restoreFrame,patches,channelPlan,curves,hybrid,cube};
+return {subjectFit,subjectPlan,subjectAnchors,edge,limit,initials,intent,mesh,frame,restoreFrame,patches,channelPlan,curves,hybrid,cube};
 })();
 if(typeof module!=="undefined"&&module.exports)module.exports=PSPixels;
 

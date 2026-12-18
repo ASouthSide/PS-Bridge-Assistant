@@ -176,7 +176,7 @@ var PSGPT = (function () {
             crop(work,bounds);
             // The panel measures the real encoded PNG before applying the 10 MB rule.
             png(work,folder,outputName==="attachment-1.png" ? outputName : "reference.png");
-            return kind==="layer" ? "" : bounds.join(",");
+            return bounds.join(",");
         } finally {
             if(work) work.close(SaveOptions.DONOTSAVECHANGES);
             app.activeDocument=original;
@@ -263,6 +263,19 @@ var PSGPT = (function () {
         if(add) command.putEnumerated(s("selectionModifier"),s("selectionModifierType"),s("addToSelection"));
         command.putBoolean(s("makeVisible"),false);
         executeAction(s("select"),command,DialogModes.NO);
+    }
+    function subjectTransform(layer,plan,rect) {
+        if(!plan || !isFinite(plan.scale)||!isFinite(plan.angle)||!isFinite(plan.dx)||!isFinite(plan.dy)||
+           plan.scale<0.5||plan.scale>2||Math.abs(plan.angle)>35||Math.abs(plan.dx)>0.65||Math.abs(plan.dy)>0.65)
+            throw Error("主体对齐参数超出范围，请重新选择对应点。");
+        var w=rect[2]-rect[0],h=rect[3]-rect[1],b=pixels(layer.bounds);
+        var x=(b[0]+b[2]-rect[0]-rect[2])/2,y=(b[1]+b[3]-rect[1]-rect[3])/2;
+        var rad=plan.angle*Math.PI/180,co=Math.cos(rad)*plan.scale,si=Math.sin(rad)*plan.scale;
+        var dx=plan.dx*w+(co-1)*x-si*y,dy=plan.dy*h+si*x+(co-1)*y;
+        if(Math.abs(plan.scale-1)>0.0002)layer.resize(100*plan.scale,100*plan.scale,AnchorPosition.MIDDLECENTER);
+        if(Math.abs(plan.angle)>0.01)layer.rotate(plan.angle,AnchorPosition.MIDDLECENTER);
+        if(Math.abs(dx)>.15||Math.abs(dy)>.15)layer.translate(px(dx),px(dy));
+        return "主体对齐 · "+(100*plan.scale).toFixed(2)+"% · "+plan.angle.toFixed(2)+"° · ΔX "+Math.round(dx)+" px · ΔY "+Math.round(dy)+" px";
     }
     function nativeAlignmentOffset(original,target,reference) {
         var targetPath=layerPath(original,target), refPath=layerPath(original,reference), clone=null;
@@ -452,13 +465,17 @@ var PSGPT = (function () {
                 catch(_){ if(previous){previous.remove(); previous=null;} }
             }
             doc.selection.deselect();
+            doc.activeChannels=doc.componentChannels;
             embed(archive || folder+(options.repaired ? "/repair-result.png" : "/result.png"));
             var layer=doc.activeLayer, placedId=layer.id;
+            selectLayerId(placedId,false);
+            doc.activeChannels=doc.componentChannels;
             layer.name=generatedLayerName(taskId,preset,provider,resultWidth,resultHeight);
-            var target=kind==="edit"?range.split(","):["0","0",doc.width.as("px"),doc.height.as("px")];
+            var useBounds=kind==="edit" || (options.align && (kind==="layer"||kind==="selection") && range && width>0 && height>0);
+            var target=useBounds?range.split(","):[0,0,canvasWidth,canvasHeight];
             for(var i=0;i<4;i++) target[i]=Number(target[i]);
             var scaleX=1,scaleY=1;
-            if(kind==="edit" && width>0 && height>0){
+            if(useBounds && width>0 && height>0){
                 scaleX=canvasWidth/width; scaleY=canvasHeight/height;
                 target[0]*=scaleX; target[2]*=scaleX;
                 target[1]*=scaleY; target[3]*=scaleY;
@@ -472,7 +489,19 @@ var PSGPT = (function () {
             b=pixels(layer.bounds);
             layer.translate(px((target[0]+target[2]-b[0]-b[2])/2),px((target[1]+target[3]-b[1]-b[3])/2));
             if(options.align && kind!=="edit") {
-                if(!reference) warnings.push("未找到可对齐的背景像素图层");
+                if(options.subject){
+                    var beforeSubject=doc.activeHistoryState;
+                    try {
+                        var subjectStatus=subjectTransform(layer,options.subject,target);
+                        if(report)report.subject=subjectStatus;
+                    }catch(subjectError){
+                        doc.activeHistoryState=beforeSubject;
+                        layer=doc.activeLayer;
+                        warnings.push("主体变换失败，已保留初始位置。可在「校色与对齐」使用两点对齐");
+                    }
+                }else if(useBounds && (target[0]>0||target[1]>0||target[2]<canvasWidth||target[3]<canvasHeight)){
+                    warnings.push("主体特征不足，已按原参考范围置入");
+                }else if(!reference) warnings.push("未找到可对齐的背景像素图层");
                 else {
                     var beforeAlign=doc.activeHistoryState;
                     try {
@@ -591,7 +620,7 @@ var PSGPT = (function () {
             catch(e){doc.activeHistoryState=mark;warning+=" 版本分组未完成，已保留图层";layer=doc.activeLayer;}
         }
         seen[taskId]={doc:doc.id,layer:layer.id};
-        return [doc.id,layer.id,encodeURIComponent(layer.name),warning,report.status||"",report.preview?"1":"",groups[0],groups[1]].join("|");
+        return [doc.id,layer.id,encodeURIComponent(layer.name),warning,report.status||"",report.preview?"1":"",groups[0],groups[1],report.subject||""].join("|");
     }
     function placeElements(folder,id,rw,rh,parts,taskId,preset,provider,options) {
         checkSession(options&&options.session);
@@ -756,7 +785,7 @@ var PSGPT = (function () {
         try { return selectDocument(id); } catch (_) { return null; }
     }
     return {
-        selectionRevision:13,
+        selectionRevision:14,
         studioCurves:function(id,t,ref,plan,skin){return run(function(){
             if(!app.documents.length||app.activeDocument.id!==id)throw Error("请切回预览文档。");
             var d=app.activeDocument,h=d.activeHistoryState;
@@ -871,6 +900,10 @@ var PSGPT = (function () {
                     }
                 }
                 if(copy.mode!==DocumentMode.RGB)copy.changeMode(ChangeMode.RGB);
+                if(mode==="subject") {
+                    var factor=1600/Math.max(copy.width.as("px"),copy.height.as("px"));
+                    if(factor<1)copy.resizeImage(px(Math.round(copy.width.as("px")*factor)),px(Math.round(copy.height.as("px")*factor)),null,ResampleMethod.BICUBIC);
+                }
                 png(copy,folder,name);return "";
             }finally{if(copy)copy.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=doc;}
         });},
@@ -985,7 +1018,7 @@ var PSGPT = (function () {
         previewMatch:function(id, targetId, referenceId, mode, token, settings){
             return run(function(){
                 if (layerPreview && documentIfOpen(layerPreview.previewId)) throw Error("请先确认或取消已有预览。");
-                if (mode !== "align" && mode !== "content" && mode !== "color") throw Error("未知图层调整方式。");
+                if (mode !== "align" && mode !== "content" && mode !== "subject" && mode !== "color") throw Error("未知图层调整方式。");
                 var original = selectDocument(id), target, reference;
                 app.activeDocument = original;
                 visitLayers(original, "", function(layer){
@@ -994,8 +1027,8 @@ var PSGPT = (function () {
                 });
                 if (!target || !reference || targetId === referenceId) throw Error("图层已变化，请重新选择参考图层。");
                 var targetPath = layerPath(original, target), referencePath = layerPath(original, reference);
-                var shift=null;
-                if(mode!=="color")try{shift=alignmentOffset(original,target,reference,mode);}catch(_){throw Error("纹理不足或内容不匹配，已保留原位置。");}
+                var shift=null,subjectStatus="";
+                if(mode!=="color" && mode!=="subject")try{shift=alignmentOffset(original,target,reference,mode);}catch(_){throw Error("纹理不足或内容不匹配，已保留原位置。");}
                 var historyName = original.activeHistoryState.name, historyLength = original.historyStates.length;
                 var preview = original.duplicate("PS 桥接预览 - " + token, false);
                 try {
@@ -1006,20 +1039,29 @@ var PSGPT = (function () {
                     app.activeDocument = preview;
                     preview.selection.deselect();
                     var result = pTarget.duplicate(pTarget, ElementPlacement.PLACEBEFORE);
-                    result.name = pTarget.name + " · " + (mode === "color" ? "校色" : (mode === "align" ? "中心对齐" : "内容对齐"));
+                    result.name = pTarget.name + " · " + (mode === "color" ? "校色" : (mode === "subject" ? "人物主体对齐" : mode === "align" ? "中心对齐" : "内容对齐"));
                     result.visible = true;
                     preview.activeLayer = result;
                     var baseline = preview.activeHistoryState;
                     if (mode === "color") applyMatchColor(preview, pReference, settings);
+                    else if(mode==="subject"){
+                        subjectStatus=subjectTransform(result,settings,[0,0,preview.width.as("px"),preview.height.as("px")]);
+                        // Only the temporary document gets an overlay. Keep the source layer untouched.
+                        pTarget.visible=false;pReference.visible=true;
+                        preview.activeLayer=result;
+                        var opacity=result.opacity;
+                        result.opacity=50;
+                    }
                     else if (shift.dx || shift.dy) result.translate(px(shift.dx), px(shift.dy));
                     layerPreview = { id:id, previewId:preview.id, targetId:targetId, referenceId:referenceId,
                         targetPath:targetPath, referencePath:referencePath, mode:mode, historyName:historyName,
-                        historyLength:historyLength, token:token, baseline:baseline, result:result, source:pReference, valid:true };
+                        historyLength:historyLength, token:token, baseline:baseline, result:result, source:pReference, opacity:opacity, valid:true };
                 } catch (error) {
                     preview.close(SaveOptions.DONOTSAVECHANGES);
                     app.activeDocument = original;
                     throw error;
                 }
+                if(subjectStatus)return subjectStatus+" · 50% 叠加预览";
                 return shift?"错位 ΔX "+shift.dx+" px · ΔY "+shift.dy+" px":"Photoshop 匹配颜色 · 在临时文档实时预览";
             });
         },
@@ -1058,6 +1100,7 @@ var PSGPT = (function () {
                         var output = state.result.duplicate(target, ElementPlacement.PLACEBEFORE);
                         app.activeDocument = original;
                         original.activeLayer = output;
+                        if(state.mode==="subject")output.opacity=state.opacity;
                     }
                     catch (error) {
                         app.activeDocument = original;

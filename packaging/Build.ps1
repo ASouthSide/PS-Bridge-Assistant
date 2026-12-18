@@ -30,7 +30,7 @@ foreach($f in $appFiles){
     if($f -notmatch '\.(vbs|cs|ps1)$' -or $f -eq 'Gemini-App.ps1'){Copy-ReleaseFile $f $payload}
     Copy-ReleaseFile $f $repo
 }
-foreach($f in '.gitignore','packaging/Build.ps1','packaging/Install.ps1','packaging/Setup.cs','packaging/Launcher.cs','packaging/Deployment.cs','packaging/Exchange.cs','packaging/Uninstall.cs','packaging/Panel.cs','tests/Deployment.cs','tests/correction.cjs','tests/accuracy.cjs','tests/preferences.cjs','tests/Appearance.cs','packaging/Icons.cs','tests/usage.js','tests/optimization.cjs','tests/launcher.ps1','tests/studio.cjs','tests/studio-ui.cjs','tests/vault.ps1','tests/photoshop.ps1','tests/photoshop.jsx','tests/image-cache.cjs','tests/panel-dialogs.cjs','tests/sources.cjs','tests/upscale-runninghub.cjs','Bridge.ps1'){Copy-ReleaseFile $f $repo}
+foreach($f in '.gitignore','packaging/Build.ps1','packaging/Install.ps1','packaging/Setup.cs','packaging/Launcher.cs','packaging/Deployment.cs','packaging/Exchange.cs','packaging/Uninstall.cs','packaging/Panel.cs','tests/Deployment.cs','tests/correction.cjs','tests/accuracy.cjs','tests/subject.cjs','tests/preferences.cjs','tests/Appearance.cs','packaging/Icons.cs','tests/usage.js','tests/optimization.cjs','tests/launcher.ps1','tests/studio.cjs','tests/studio-ui.cjs','tests/vault.ps1','tests/VaultDesktop.cs','tests/photoshop.ps1','tests/photoshop.jsx','tests/image-cache.cjs','tests/panel-dialogs.cjs','tests/sources.cjs','tests/upscale-runninghub.cjs','Bridge.ps1'){Copy-ReleaseFile $f $repo}
 $vendor=Join-Path $src 'vendor/playwright-core'
 $srcPrefix=$src.TrimEnd('\','/')+'\'
 foreach($file in (Get-ChildItem $vendor -File -Recurse -Force)){
@@ -59,7 +59,14 @@ function Read-Source([string]$name){[IO.File]::ReadAllText((Join-Path $src $name
 $view=Read-Source 'Bridge-GUI.ps1'
 foreach($module in 'API-Settings','Find-Codex','Bridge-Gallery','Bridge-Exchange','Home-Settings','Support','Desktop-Order','Vault'){
     $source=Read-Source "$module.ps1"
-    if($module -eq 'Vault'){$source=$source.Substring($source.IndexOf('function Protect-BridgeConfig'),$source.IndexOf('if($ReadForWorker)')-$source.IndexOf('function Protect-BridgeConfig'))}
+    if($module -eq 'Vault'){
+        # Keep all initialization, including System.Security. Only strip the
+        # external script parameter and the worker-only entry point.
+        $startVault=$source.IndexOf("`n")+1
+        $endVault=$source.IndexOf('if($ReadForWorker)')
+        if(!$source.StartsWith('param([switch]$ReadForWorker)') -or $endVault -le $startVault){throw 'Unexpected vault layout'}
+        $source=$source.Substring($startVault,$endVault-$startVault)
+    }
     $view=$view.Replace(". (Join-Path `$PSScriptRoot '$module.ps1')",$source)
 }
 $view=$view.Replace('$PSScriptRoot','$BridgeHome')
@@ -76,6 +83,26 @@ $viewPath=Join-Path $work 'winforms.txt'
 $exchangeSource=Join-Path $PSScriptRoot 'Exchange.cs'
 & $csc @common /r:System.Security.dll "/r:$automation" "/resource:$viewPath,winforms" "/out:$launcher" (Join-Path $PSScriptRoot 'Launcher.cs') (Join-Path $src 'Glass.cs') $exchangeSource
 if($LASTEXITCODE){throw 'Desktop build failed'}
+# Test the packaged runspace in a separate process, before assembling the installer.
+$vaultTest=Join-Path $work 'VaultDesktop.exe'
+& $csc /nologo /target:exe /platform:x64 /r:System.Windows.Forms.dll "/r:$automation" "/out:$vaultTest" (Join-Path $src 'tests\VaultDesktop.cs')
+if($LASTEXITCODE){throw 'Settings test compile failed'}
+$probeInfo=New-Object Diagnostics.ProcessStartInfo
+$probeInfo.FileName=$vaultTest
+$probeInfo.Arguments='"'+$launcher+'"'
+$probeInfo.UseShellExecute=$false
+$probeInfo.CreateNoWindow=$true
+$probeInfo.RedirectStandardOutput=$true
+$probeInfo.RedirectStandardError=$true
+$probe=[Diagnostics.Process]::Start($probeInfo)
+try{
+    $probeOut=$probe.StandardOutput.ReadToEndAsync()
+    $probeErr=$probe.StandardError.ReadToEndAsync()
+    if(!$probe.WaitForExit(30000)){ $probe.Kill(); throw 'Embedded settings test timed out' }
+    [IO.File]::WriteAllText((Join-Path $work 'settings.log'),$probeOut.Result)
+    [IO.File]::WriteAllText((Join-Path $work 'settings.err'),$probeErr.Result)
+    if($probe.ExitCode -ne 0){throw "Embedded settings test failed. See $work\settings.err"}
+}finally{$probe.Dispose()}
 $grip=Read-Source 'panel/Hide-ResizeGripper.ps1'
 $grip=$grip.Substring($grip.IndexOf('using System;'))
 $grip=$grip.Substring(0,$grip.IndexOf("'@"))
@@ -99,7 +126,7 @@ $setup=Join-Path $out 'PS-Bridge-1.0.0.5beta-win-x64.exe'
 & $csc @common /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/resource:$package,payload" "/out:$setup" (Join-Path $PSScriptRoot 'Setup.cs') $deploy $exchangeSource
 if($LASTEXITCODE){throw 'Setup failed'}
 $test=Start-Process -FilePath $setup -ArgumentList '--verify' -Wait -WindowStyle Hidden -PassThru
-if($test.ExitCode){throw 'Payload validation failed'}
+if($test.ExitCode -ne 0){throw 'Payload validation failed'}
 $hash=(Get-FileHash $setup).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText(($setup+'.sha256'),$hash+'  '+[IO.Path]::GetFileName($setup)+[Environment]::NewLine)
 [pscustomobject]@{Repo=$repo;Payload=$payload;Setup=$setup;Hash=$hash}

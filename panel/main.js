@@ -90,7 +90,7 @@ function photoshopCall(method, values) {
         'f.encoding="UTF-8";if(!f.open("r"))throw Error("无法读取 "+name);' +
         'var src;try{src=f.read();}finally{f.close();}eval(src);}' +
         'var g=$.global, name=' + JSON.stringify(method) + ';' +
-        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || g.PSGPT.selectionRevision!==13)load("photoshop.jsx");' +
+        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || g.PSGPT.selectionRevision!==14)load("photoshop.jsx");' +
         'return g.PSGPT[name](' + values.join(",") + ');' +
         '}catch(e){return "ERR|"+e.message+(e.line?"（JSX "+e.line+"）":"");}}())';
 }
@@ -133,12 +133,30 @@ async function place(job, task, result, repaired = false, savedOptions = null) {
     if(task.documentId&&task.photoshopSession&&context.sessionId!==task.photoshopSession)
         throw Error("发起时的 Photoshop 文档已经关闭。");
     const session=context.sessionId;
-    let tone = null;
+    let tone = null, analysis;
     if(task.documentId) try{
-        const analysis=await readPlacementAnalysis({job,task,result},repaired);
+        analysis=await readPlacementAnalysis({job,task,result},repaired);
         tone=analysis.tone;
     }catch(_){tone={kind:"skip",reason:"无法验证原图基准"};}
     const options = savedOptions ? {...placementOptions(),...savedOptions,match:true,repaired,tone} : placementOptions(repaired,tone);
+    delete options.subject;
+    if(options.align && analysis && (task.kind==="layer"||task.kind==="selection")){
+        try{
+            const ref=path.join(job.nativePath,"reference.png");
+            // The submitted layer may differ from the flattened background.
+            const useReference=!task.frame && disk.existsSync(ref);
+            let base=useReference?await loadLocalImage(ref):analysis.original;
+            if(!useReference&&bounds){
+                const {sx,sy,sw,sh}=analysis;
+                const c=document.createElement("canvas"),factor=Math.min(1,900/Math.max(sw,sh));
+                c.width=Math.max(1,Math.round(sw*factor));c.height=Math.max(1,Math.round(sh*factor));
+                c.getContext("2d").drawImage(base,sx,sy,sw,sh,0,0,c.width,c.height);
+                base=c;
+            }
+            const plan=PSPixels.subjectPlan(analysis.result,base);
+            if(plan)options.subject=plan;
+        }catch(e){console.warn("主体特征不足，使用 Photoshop 对齐。")}
+    }
     if(tone?.kind==="channels")options.editable=true;
     options.session=session;
     options.series=task.series||"";
@@ -146,9 +164,9 @@ async function place(job, task, result, repaired = false, savedOptions = null) {
     const response = await host("placeRetained", [job.nativePath, task.documentId || 0, task.documentWidth || 0, task.documentHeight || 0,
         task.kind, bounds ? [bounds.left, bounds.top, bounds.right, bounds.bottom].join(",") : "",
         result.width, result.height, ...layerInfo(task, task.id), options]);
-    const [documentId,layerId,name,warning,colorStatus,colorPreview,parentId,roundId] = response.split("|");
+    const [documentId,layerId,name,warning,colorStatus,colorPreview,parentId,roundId,alignment] = response.split("|");
     if(!Number(documentId) || !Number(layerId))throw Error("未能确认图层编号，请核对 Photoshop 后重试。");
-    return {documentId:Number(documentId),layerId:Number(layerId),name:decodeURIComponent(name),warning,options,colorStatus,colorPreview:colorPreview==="1",session,parentId:+parentId||0,roundId:+roundId||0};
+    return {documentId:Number(documentId),layerId:Number(layerId),name:decodeURIComponent(name),warning,options,colorStatus,alignment,colorPreview:colorPreview==="1",session,parentId:+parentId||0,roundId:+roundId||0};
 }
 const $ = id => document.getElementById(id);
 const fields = ["prompt", "kind", "model", "size", "quality", "background"];
@@ -1134,7 +1152,7 @@ function writeCacheJson(dir,name,value) {
     }
 }
 function retainPlacement(job,placement) {
-    const status=[...new Set([placement.colorStatus,placement.warning].filter(Boolean))].join("。");
+    const status=[...new Set([placement.alignment,placement.colorStatus,placement.warning].filter(Boolean))].join("。");
     try {
         writeCacheJson(job,"placed.json",{...placement,placedAt:Date.now()});
         if(disk.existsSync(path.join(job.nativePath,"placing.json")))disk.unlinkSync(path.join(job.nativePath,"placing.json"));
@@ -2189,7 +2207,7 @@ async function readPlacementAnalysis(entry,repaired=false) {
     const after=ctx.getImageData(0,0,aw,ah).data;
     ctx.clearRect(0,0,aw,ah);
     let sx=0,sy=0,sw=original.naturalWidth,sh=original.naturalHeight;
-    if(task.kind==="edit" && task.bounds && task.documentWidth && task.documentHeight) {
+    if(["layer","selection","edit"].includes(task.kind) && task.bounds && task.documentWidth && task.documentHeight) {
         const b=task.bounds;
         sx=b.left*sw/task.documentWidth;sy=b.top*sh/task.documentHeight;
         sw=(b.right-b.left)*sw/task.documentWidth;sh=(b.bottom-b.top)*sh/task.documentHeight;
@@ -2943,9 +2961,12 @@ async function generateTask(optimizing, action, source, batch=null) {
         : materials.layer ? "layer"
         : linked || action === "skill" ? "selection" : "";
     const analysisSource = optimizing ? capturePrimary : "";
-    const historyContext=studio&&optimizing?await getContext().catch(()=>({})):null;
-    const snapshot=historyContext&&studio.snapshot(doc||historyContext.doc,sessionId||historyContext.sessionId);
-    const { doc,sessionId } = optimizing && !capturePrimary ? { doc: null } : await getContext();
+    // Use the same PS context for history and capture. Text/local optimization
+    // can still run without Photoshop and must not attach document metadata.
+    const needsDocument = !optimizing || !!capturePrimary;
+    const context = needsDocument ? await getContext() : studio ? await getContext().catch(() => ({})) : {};
+    const { doc, sessionId } = needsDocument ? context : { doc: null };
+    const snapshot = studio && optimizing ? studio.snapshot(context.doc, context.sessionId) : null;
     if (characterWriting && !doc) throw Error("请先在 Photoshop 打开图片并选择图层。");
     if(batch && batch.doc!==doc?.id)throw Error("文档已切换，未提交。");
     const kind = optimizing ? "optimize" : capturePrimary || "text";

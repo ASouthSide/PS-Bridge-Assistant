@@ -227,6 +227,32 @@ function grsFailureHint(detail) {
     return "GRS 未提供可明确归类的失败原因。";
 }
 
+// Never put raw fetch messages, credentials or proxy URLs into the task log.
+function connectionError(error, config, endpoint) {
+    const cause = error?.cause || error;
+    const hints = {
+        ENOTFOUND:"域名解析失败，请检查服务或代理地址。",
+        EAI_AGAIN:"DNS 暂时无法解析域名。",
+        ECONNREFUSED:"连接被拒绝，请检查服务或代理端口。",
+        ENETUNREACH:"网络不可达。", EHOSTUNREACH:"目标主机不可达。",
+        ECONNRESET:"对端重置了连接。", EPIPE:"上传时连接中断。",
+        UND_ERR_SOCKET:"连接意外断开。", UND_ERR_CONNECT_TIMEOUT:"连接超时。",
+        ETIMEDOUT:"网络超时。", UND_ERR_HEADERS_TIMEOUT:"等待响应头超时。",
+        CERT_HAS_EXPIRED:"TLS 证书已过期，请检查系统时间及证书。",
+        UNABLE_TO_VERIFY_LEAF_SIGNATURE:"TLS 证书验证失败。",
+        SELF_SIGNED_CERT_IN_CHAIN:"TLS 证书链中存在不受信任的证书。",
+        ERR_TLS_CERT_ALTNAME_INVALID:"TLS 证书与服务地址不匹配。",
+        UNABLE_TO_GET_ISSUER_CERT_LOCALLY:"无法验证 TLS 证书颁发机构。",
+        ERR_INVALID_CHAR:"请求头无效，请检查密钥格式。"
+    };
+    const code = [cause?.code, ...(cause?.errors || []).map(e=>e?.code)]
+        .find(c => typeof c === "string" && Object.hasOwn(hints,c));
+    const route = config.proxy?.trim() ? "指定代理" :
+        (process.env.https_proxy || process.env.HTTPS_PROXY ? "环境代理设置" : "直连");
+    const operation = endpoint === "/chat/completions" ? "写词" : endpoint === "/models" ? "模型检测" : "请求";
+    const detail = code ? hints[code] : "未收到 HTTP 响应，请检查网络和 API 地址。";
+    return Error("无法连接 API（" + [operation,route,code].filter(Boolean).join(" · ") + "）。" + detail);
+}
 async function request(provider, endpoint, body, signal, config, imageModel, pageToken) {
     if (!isProvider(provider, config)) throw Error("该供应商已删除或不可用，请重新选择。");
     const preset = defaults[provider] || {};
@@ -276,9 +302,9 @@ async function request(provider, endpoint, body, signal, config, imageModel, pag
     }
     let response;
     try { response = await fetch(url, { method: body === undefined ? "GET" : "POST", headers, body, signal, redirect: "error" }); }
-    catch (_) {
-        if (signal.aborted) throw signal.reason;
-        throw Error("无法连接 API。请检查网络，必要时在「API 设置」中填写可用的 HTTP 代理。");
+    catch (error) {
+        if (signal?.aborted) throw signal.reason;
+        throw connectionError(error,config,endpoint);
     }
     if(body!==undefined) meter.capture(provider,identity(provider,config),response);
     if (!response.ok) {

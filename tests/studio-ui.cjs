@@ -55,9 +55,49 @@ for(const id of ["findPreset","matchTool","layouts","workflow","chat","manyDocs"
     assert.equal(await page.locator("#prompt").inputValue(),"test prompt");
     continue;
  }
- if(id==="matchTool"){assert.equal(await page.locator("#studioBody select").nth(1).locator("option").count(),9);await page.getByRole("button",{name:"预览",exact:true}).click();await page.getByText("确认生成副本").click()}
+ if(id==="matchTool"){assert.equal(await page.locator("#studioBody select").nth(1).locator("option").count(),11);await page.getByRole("button",{name:"预览",exact:true}).click();await page.getByText("确认生成副本").click()}
  else await page.locator("#studioClose").click();
 }
+await page.evaluate(async()=>{
+    const original=host,originalLoad=loadLocalImage,req=node.require,originalDir=disk.mkdtempSync;
+    const plans=[];
+    const wait=()=>new Promise(r=>setTimeout(r,45));
+    const sample=document.createElement("canvas");sample.width=320;sample.height=430;
+    const g=sample.getContext("2d");
+    g.fillStyle="#ddd";g.fillRect(0,0,320,430);
+    for(let i=0;i<70;i++){g.fillStyle="hsl("+i*32+",80%,40%)";g.fillRect(80+(i*131%170),20+(i*41%380),13,20)}
+    const image=new Image();image.src=sample.toDataURL();await image.decode();
+    node.require=k=>k==="os"?{tmpdir:()=>"tmp"}:req(k);
+    disk.mkdtempSync=()=>"scratch";disk.lstatSync=()=>({isDirectory:()=>true});disk.rmdirSync=()=>{};
+    loadLocalImage=async()=>image;
+    host=async(method,args)=>{
+        if(method==="previewMatch"){plans.push(args);return "overlay"}
+        if(["studioSample","finishMatch"].includes(method))return "";
+        return original(method,args);
+    };
+    try{
+        for(const method of ["subject","anchors"]){
+            $("matchTool").click();await wait();
+            const mode=$("studioBody").querySelectorAll("select")[1];
+            mode.value=method;mode.dispatchEvent(new Event("change"));
+            const click=async label=>{const b=[...$("studioBody").querySelectorAll("button")].find(b=>b.textContent===label);
+                if(!b||b.hidden)throw Error(label+" unavailable "+$("studioNote").textContent);b.click();await wait()};
+            await click("预览");
+            if(method==="anchors"){
+                const c=$("studioBody").querySelector("canvas");
+                if(!c)throw Error("anchor canvas "+$("studioNote").textContent);
+                const r=c.getBoundingClientRect();
+                for(const [x,y] of [[.4,.2],[.5,.7],[.45,.2],[.55,.7]]){
+                    c.dispatchEvent(new MouseEvent("click",{clientX:r.left+r.width*x,clientY:r.top+r.height*y}));
+                }
+                await click("预览");
+            }
+            await click("确认生成副本");
+        }
+        if(plans.length!==2||plans.some(p=>p[3]!=="subject")||Math.abs(plans[1][5].dx-.05)>.01)throw Error("subject plan mismatch");
+    }finally{node.require=req;loadLocalImage=originalLoad;host=original;disk.mkdtempSync=originalDir}
+});
+console.log("PASS subject alignment and two-point preview/confirm in the CEP UI");
 await page.evaluate(async()=>{
 const j=new Entry("mock");folder=new Entry("root");preferences.setItem(folderKey,"root");disk.statSync=()=>({isDirectory:()=>true});
 const s=window.PSStudio;running={};
@@ -107,6 +147,19 @@ const s=window.PSStudio;running={};
  $("studioClose").click();$("manyDocs").click();await wait();$("studioBody").querySelector("textarea").value="多文档回填";
  await click("回填提示词");check(prompt.value==="多文档回填","docs refill");$("studioClose").click();
  check(!$("exchangeList"),"duplicate file listing");
+ // Submit through the real history and task handlers, with only the host and service simulated.
+ checkBridge=async()=>({studio:1,apiProviders:true,promptOptimization:true,protocol:2});
+ const submission=generateTask(true,"","mix-1");
+ const confirmed=submission.then(()=>false,err=>{throw err});
+ if(await Promise.race([confirmed,wait().then(()=>true)])){
+    check($("inputPreview").open,"optimization preview");
+    $("inputPreviewConfirm").click();
+ }
+ await submission;
+ check(sent[3]?.kind==="optimize" && prompt.value==="修改稿4","studio optimization refill");
+ $("compareText").click();
+ check($("studioBody").textContent.includes("修改稿4"),"studio optimization history");
+ $("studioClose").click();running={};
  window.cep_node.require=req;disk.writeFileSync=originalWrite;checkBridge=before;mockFiles.clear();
 let err="";try{await s.prepare({job:j,images:[],referenceFiles:[],attachments:[],provider:"runninghub",bridge:{studio:1},optimizing:false,prompt:"test"})}catch(e){err=e.message}
 if(err)throw Error(err);
