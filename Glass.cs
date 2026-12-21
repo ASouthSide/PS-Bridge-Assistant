@@ -508,9 +508,44 @@ public sealed class BridgeSearch : Panel {
 
 public sealed class BridgeOrderList : ListBox {
     public Action<int,int> MoveRow;
+    int pressed=-1;
+    IntPtr origin;
     protected override void WndProc(ref Message m){
-        if(m.Msg==0x201 && MoveRow!=null && BridgeDrag.Start(this,MoveRow,m.LParam))return;
+        // React on press. Only allocate a drag overlay once the pointer actually travels.
+        if((m.Msg==0x201 || m.Msg==0x203) && MoveRow!=null){
+            int point=unchecked((int)m.LParam.ToInt64());
+            int index=IndexFromPoint((short)point,(short)(point>>16));
+            if(index>=0 && index<Items.Count){
+                Focus();
+                if(SelectedIndex!=index)SelectedIndex=index;
+                if(IsDisposed || SelectedIndex!=index)return;
+                origin=m.LParam;pressed=index;Capture=true;
+                return;
+            }
+        }
+        if(pressed>=0){
+            if(m.Msg==0x202){pressed=-1;Capture=false;return;}
+            if(m.Msg==0x200){
+                int y=(short)(m.LParam.ToInt64()>>16);
+                if((m.WParam.ToInt32()&1)==0){pressed=-1;Capture=false;return;}
+                if(Math.Abs(y-(short)(origin.ToInt32()>>16))>=Math.Max(4,SystemInformation.DragSize.Height)){
+                    int start=pressed;
+                    pressed=-1;Capture=false;
+                    if(start==SelectedIndex && MoveRow!=null && IndexFromPoint((short)origin.ToInt32(),(short)(origin.ToInt32()>>16))==start)
+                        BridgeDrag.Start(this,MoveRow,origin,y);
+                }
+                return;
+            }
+        }
         base.WndProc(ref m);
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e){
+        if(!Capture)pressed=-1;
+        base.OnMouseCaptureChanged(e);
+    }
+    protected override bool ProcessCmdKey(ref Message m,Keys key){
+        if(pressed>=0 && key==Keys.Escape){pressed=-1;Capture=false;return true;}
+        return base.ProcessCmdKey(ref m,key);
     }
 }
 
@@ -524,7 +559,7 @@ public sealed class BridgeDrag : Control {
     readonly System.Diagnostics.Stopwatch elapsed=new System.Diagnostics.Stopwatch();
     int to,delta,top;
     bool lifted,finished;
-    public static bool Start(ListBox box,Action<int,int> action,IntPtr point){
+    public static bool Start(ListBox box,Action<int,int> action,IntPtr point,int? pointerY=null){
         var pt=new Point((short)point.ToInt32(),(short)(point.ToInt32()>>16));
         int index=box.IndexFromPoint(pt);
         if(index<0 || index>=box.Items.Count || pt.X>=box.ClientSize.Width)return false;
@@ -532,6 +567,7 @@ public sealed class BridgeDrag : Control {
         box.Focus();
         var drag=new BridgeDrag(box,action,index,pt.Y);
         box.Parent.Controls.Add(drag);drag.BringToFront();drag.Focus();drag.Capture=true;
+        if(pointerY.HasValue)drag.UpdateTarget(pointerY.Value);
         return true;
     }
     BridgeDrag(ListBox owner,Action<int,int> action,int start,int y){
@@ -559,7 +595,7 @@ public sealed class BridgeDrag : Control {
         if(!list.IsDisposed && list.Items.Count==pos.Length){
             list.Focus();
             if(save){
-                list.SelectedIndex=from;
+                if(list.SelectedIndex!=from)list.SelectedIndex=from;
                 if(lifted && from!=to)move(from,to);
                 else if(!lifted && list is CheckedListBox){
                     var choices=(CheckedListBox)list;
@@ -913,47 +949,44 @@ public static class BridgeGlass {
     public static void Menu(ContextMenuStrip menu){
         menu.ShowImageMargin=menu.ShowCheckMargin=false;
         menu.Padding=new Padding(6);
-        menu.Renderer=new FrostMenu();
-        menu.Opening+=delegate {
-            menu.BackColor=Paper;menu.ForeColor=Ink;
-            foreach(ToolStripItem item in menu.Items)item.Padding=new Padding(10,6,10,6);
+        menu.Renderer=new FrostMenu { RoundedEdges=false };
+        menu.SizeChanged+=delegate{
+            if(menu.ClientSize.Width>0 && menu.ClientSize.Height>0)
+                using(var path=Shape(menu.ClientRectangle,15))menu.Region=new Region(path);
         };
-        menu.Opened+=delegate{
-            using(var path=Shape(menu.ClientRectangle,15))menu.Region=new Region(path);
-            if(!SystemInformation.HighContrast)FrostMenu.Blur(menu.Handle);
-            menu.Invalidate(true);
+        menu.Opening+=delegate {
+            menu.BackColor=SystemInformation.HighContrast?SystemColors.Menu:Paper;
+            menu.ForeColor=SystemInformation.HighContrast?SystemColors.MenuText:Ink;
+            foreach(ToolStripItem item in menu.Items)item.Padding=new Padding(10,6,10,6);
         };
     }
     sealed class FrostMenu : ToolStripProfessionalRenderer {
-        [StructLayout(LayoutKind.Sequential)] struct Policy { public int state,flags,color,animation; }
-        [StructLayout(LayoutKind.Sequential)] struct Attribute { public int id;public IntPtr data;public int size; }
-        [DllImport("user32.dll")] static extern int SetWindowCompositionAttribute(IntPtr h,ref Attribute a);
-        public static void Blur(IntPtr h){
-            Color c=Paper;
-            var p=new Policy{state=4,flags=2,color=unchecked((int)0xBB000000)|(c.B<<16)|(c.G<<8)|c.R};
-            int size=Marshal.SizeOf(p);
-            var a=new Attribute{id=19,size=size,data=Marshal.AllocHGlobal(size)};
-            try{Marshal.StructureToPtr(p,a.data,false);SetWindowCompositionAttribute(h,ref a);}
-            catch(EntryPointNotFoundException){}finally{Marshal.FreeHGlobal(a.data);}
-        }
         protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e){
             var r=e.ToolStrip.ClientRectangle;
             if(r.Width<1 || r.Height<1)return;
+            // Keep GDI text on an opaque surface. Native acrylic can composite
+            // the glyphs as transparent pixels on a ToolStrip drop-down.
+            e.Graphics.Clear(e.ToolStrip.BackColor);
+            if(!UseFrost)return;
             FrostBackground(e.Graphics,r);
             using(var b=new LinearGradientBrush(r,Color.FromArgb(196,Paper),Color.FromArgb(147,Inset),55f))e.Graphics.FillRectangle(b,r);
         }
         protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e){}
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e){
-            if(!e.Item.Selected)return;
-            var r=new Rectangle(Point.Empty,e.Item.Size);
-            r.Inflate(-1,-1);
+            if(!e.Item.Enabled || !e.Item.Selected)return;
+            var r=Rectangle.Intersect(e.Item.Bounds,e.ToolStrip.ClientRectangle);
+            r.Offset(-e.Item.Bounds.X,-e.Item.Bounds.Y);
+            r.Inflate(-3,-1);
+            if(r.Width<1 || r.Height<1)return;
             e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var b=new SolidBrush(Wash))
+            using(var b=new SolidBrush(SystemInformation.HighContrast?SystemColors.Highlight:Wash))
             using(var path=Shape(r,9))e.Graphics.FillPath(b,path);
         }
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
-            e.TextColor=e.Item.Selected?Accent:Ink;
-            base.OnRenderItemText(e);
+            var color=!e.Item.Enabled?Tone("muted","#637083"):e.Item.Selected?Accent:Ink;
+            if(SystemInformation.HighContrast)
+                color=!e.Item.Enabled?SystemColors.GrayText:e.Item.Selected?SystemColors.HighlightText:SystemColors.MenuText;
+            TextRenderer.DrawText(e.Graphics,e.Text,e.TextFont,e.TextRectangle,color,e.TextFormat|TextFormatFlags.PreserveGraphicsClipping);
         }
     }
     static string shaderFolder;

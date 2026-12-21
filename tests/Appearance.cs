@@ -54,18 +54,37 @@ class AppearanceChecks {
             using(var timer=new Timer{Interval=150}){
                 owner.Show(); BridgeAppearance.RoundWindow(owner);
                 CheckKey(owner);
-                using(var menu=new ContextMenuStrip()){
+                BridgeGlass.LoadDesign(Path.GetFullPath("panel"));
+                using(var font=new Font("Microsoft YaHei UI",10))
+                using(var menu=new ContextMenuStrip{Font=font}){
                     BridgeGlass.Menu(menu);
                     foreach(var title in new[]{"打开 PS Bridge","打开交接目录","问题反馈","重启 PS Bridge","退出"})menu.Items.Add(title);
-                    menu.Show(new Point(-2000,-2000));Application.DoEvents();
-                    if(menu.Region==null || menu.Region.IsVisible(0,0)||!menu.Region.IsVisible(menu.Width/2,menu.Height/2))throw new Exception("Menu shape");
-                    var shots=Environment.GetEnvironmentVariable("PSBRIDGE_TEST_SHOTS");
-                    if(shots!=null)using(var imageMenu=new Bitmap(menu.Width,menu.Height)){
-                        menu.DrawToBitmap(imageMenu,menu.ClientRectangle);
-                        imageMenu.Save(Path.Combine(shots,"uniform-menu.png"));
+                    foreach(bool native in new[]{false,true}){
+                        BridgeGlass.Native=native;
+                        menu.Items[2].Enabled=false;
+                        menu.Show(new Point(-2000,-2000));Application.DoEvents();
+                        menu.Items[1].Select();menu.Refresh();
+                        if(menu.Region==null || menu.Region.IsVisible(0,0)||!menu.Region.IsVisible(menu.Width/2,menu.Height/2))throw new Exception("Menu shape");
+                        if(!menu.Items[1].Selected)throw new Exception("Menu selection");
+                        using(var imageMenu=new Bitmap(menu.Width,menu.Height)){
+                            menu.DrawToBitmap(imageMenu,menu.ClientRectangle);
+                            foreach(ToolStripItem item in menu.Items){
+                                Color ink=!item.Enabled?BridgeGlass.Tone("muted","#637083"):item.Selected?BridgeGlass.Accent:BridgeGlass.Ink;
+                                int pixels=0;
+                                for(int x=item.Bounds.Left+8;x<Math.Min(imageMenu.Width,item.Bounds.Right-8);x++)
+                                for(int y=item.Bounds.Top+3;y<Math.Min(imageMenu.Height,item.Bounds.Bottom-3);y++){
+                                    var p=imageMenu.GetPixel(x,y);
+                                    if(Math.Abs(p.R-ink.R)+Math.Abs(p.G-ink.G)+Math.Abs(p.B-ink.B)<60)pixels++;
+                                }
+                                if(!SystemInformation.HighContrast && pixels<12)throw new Exception("Missing menu ink: "+item.Text);
+                            }
+                            var shots=Environment.GetEnvironmentVariable("PSBRIDGE_TEST_SHOTS");
+                            if(shots!=null)imageMenu.Save(Path.Combine(shots,native?"warm-menu.png":"uniform-menu.png"));
+                        }
+                        menu.Close();
                     }
-                    menu.Close();
-                    Console.WriteLine("PASS rounded 5-item tray menu");
+                    BridgeGlass.Native=false;
+                    Console.WriteLine("PASS rounded 5-item tray menu, both themes, normal / selected / disabled text");
                 }
                 using(var panel=new Panel{Width=260,Height=44,BackColor=Color.White})
                 using(var toggle=new BridgeToggle{Text="在概览和插件中显示用量",Width=230,Height=36}){

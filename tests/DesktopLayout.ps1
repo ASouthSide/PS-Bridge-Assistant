@@ -80,6 +80,61 @@ function Inspect-Dialog($win){
  if($id -eq 'API 设置'){
     if($key -isnot [BridgeKeyField] -or $secret -isnot [BridgeKeyField]){throw 'Unprotected secret input'}
     Save-Probe $win 'api'
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class BenchInput {
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
+    public static void Send(IntPtr h,int msg,int x,int y){SendMessage(h,msg,new IntPtr(msg==514?0:1),new IntPtr((y<<16)|x));}
+}
+"@
+    $samples=@()
+    $clicks=0;$immediate=0;$overlays=0
+    $providerList.TopIndex=0
+    $benchClock=[Diagnostics.Stopwatch]::new()
+    foreach($i in 0..65){
+        $n=($i+1)%6
+        $p=$providerList.GetItemRectangle($n)
+        $y=$p.Y+[int]($p.Height/2)
+        $benchClock.Restart()
+        [BenchInput]::Send($providerList.Handle,513,54,$y)
+        if($providerList.SelectedIndex -eq $n -and $state.provider -eq @($channels.Keys)[$n]){$immediate++}
+        $pressed=[Windows.Forms.Control]::FromHandle($providerList.Handle)
+        foreach($element in $providerList.Parent.Controls){if($element -is [BridgeDrag]){$pressed=$element;$overlays++;break}}
+        [BenchInput]::Send($pressed.Handle,514,54,$y)
+        $win.Update()
+        $benchClock.Stop()
+        if($providerList.SelectedIndex -ne $n -or $state.provider -ne @($channels.Keys)[$n]){throw "missed $i"}
+        if($i -ge 6){$samples+=$benchClock.Elapsed.TotalMilliseconds}
+        $clicks++
+        [Windows.Forms.Application]::DoEvents()
+    }
+    $sorted=@($samples|Sort-Object)
+    "COST clicks=$clicks down=$immediate overlays=$overlays median=$([math]::Round($sorted[30],2))ms p95=$([math]::Round($sorted[56],2))ms" |Write-Host
+    if($clicks){
+       if($immediate -ne $clicks -or $overlays -gt 0){throw 'selection delayed by drag layer'}
+       $providerList.SelectedIndex=1
+       $key.Text='test-typed';$chat.Text='test-model';$limitBox.Value=123
+       $providerList.SelectedIndex=0;$providerList.SelectedIndex=1
+       if($key.Text -ne 'test-typed' -or $chat.Text -ne 'test-model' -or $limitBox.Value -ne 123){throw 'provider edit lost'}
+       $providerList.SelectedIndex=0
+       $list=$providerList
+       $list.TopIndex=0
+       $gesture=@{from=-1;to=-1}
+       $priorMove=$list.MoveRow
+       $list.MoveRow=[Action[int,int]]{param($a,$b) $gesture.from=$a;$gesture.to=$b}
+       $h=$list.ItemHeight
+       [BenchInput]::Send($list.Handle,513,40,($h+10))
+       [BenchInput]::Send($list.Handle,512,41,($h+12))
+       if(@($sidebar.Controls|Where-Object {$_ -is [BridgeDrag]}).Count){throw 'jitter triggered drag'}
+       [BenchInput]::Send($list.Handle,512,41,(3*$h+12))
+       $drag=@($sidebar.Controls|Where-Object {$_ -is [BridgeDrag]})[0]
+       if(!$drag){throw 'no drag'}
+       [BenchInput]::Send($drag.Handle,514,41,(3*$h+12))
+       if($gesture.from -ne 1 -or $gesture.to -ne 3){throw 'incorrect drag'}
+       $list.MoveRow=$priorMove
+       'PASS provider switching, unsaved edits and drag' |Write-Host
+    }
     foreach($n in 0..($providerList.Items.Count-1)){
         $providerList.SelectedIndex=$n
         $showUsage.Checked=!$showUsage.Checked

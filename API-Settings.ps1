@@ -287,7 +287,7 @@
             $hint.Text = '已识别 Gemini AQ. 授权密钥格式。请使用 Google 官方地址，点击「检测模型」验证。'
         } else { $hint.Text = '月预算仅用于估算本机桥接的剩余金额。实际扣费和余额请查看 AI Studio。' }
     }
-    $key.Add_TextChanged({ Show-GeminiKeyType })
+    $key.Add_TextChanged({ if(!$state.updating){ Show-GeminiKeyType } })
     function Store-ApiFields {
         if (!$state.provider) { return }
         $provider = $state.provider
@@ -329,49 +329,61 @@
         [BridgeEye]::Conceal($key)
         [BridgeEye]::Conceal($secret)
         Store-ApiFields
-        $state.provider = $provider
-        $showUsage.Enabled = $limitBox.Enabled = [bool]$provider
-        $showUsage.Checked = [bool]$displaySettings[$provider].pinned
-        $limitBox.Value = [int]$displaySettings[$provider].cap
-        $serviceName.Text = if ($provider) { $channels[$provider] } else { '' }
-        $serviceName.Enabled = $detect.Enabled = $removeProvider.Enabled = [bool]$provider
-        foreach ($field in $fieldMap.Values) { $field.Enabled = [bool]$provider; $field.Text = '' }
-        $budget.Enabled = $channels.Contains('gemini')
-        if (!$provider) { $hint.Text = '点击左下角添加兼容 API 或恢复内置供应商。'; return }
-        $entry = $config[$provider]
-        $base.Text = if ($entry.baseUrl) { $entry.baseUrl } else { [string]$bases[$provider] }
-        $key.Text = [string]$entry.apiKey
-        $chat.Items.Clear()
-        $image.Items.Clear()
-        $chat.Text = if ($entry.model) { $entry.model } else { [string]$defaults[$provider] }
-        $image.Enabled = $provider -ne 'deepseek'
-        $image.Text = if ($entry.imageModel) { $entry.imageModel } elseif ($provider -eq 'openai') { 'gpt-image-2.6-sunburst' } elseif ($provider -eq 'gemini') { 'gemini-nano-banana-3' } else { '' }
-        if ($provider -eq 'runninghub' -and !$entry.imageModel) { $image.Text = 'rhart-image-n-g31-flash-official' }
-        $official = $provider -eq 'jimeng'
-        $web = $provider -eq 'jimengWeb'
-        $base.Enabled = !$official -and !$web
-        $key.Enabled = !$web
-        $fieldLabels['API 密钥'].Text = if ($official) { 'Access Key ID' } else { 'API 密钥' }
-        $fieldLabels['提示词优化模型'].Text = if ($official) { 'Secret Key' } else { '提示词优化模型' }
-        Set-JimengFields $official
-        $chat.Enabled = !$web
-        $key.AccessibleName = $fieldLabels['API 密钥'].Text
-        $secret.Text = if ($official) { [string]$entry.secretKey } else { '' }
-        $detect.Text = if ($web) { '登录即梦' } elseif ($official) { '接口文档' } else { '检测模型' }
-        if ($official -or $web) {
-            $base.Text = $bases[$provider]
-            $image.Enabled = $false
-            $image.Text = if ($official) { '即梦 4.0 · jimeng_t2i_v40' } else { '沿用网页图片模型 · 单张' }
+        $state.updating=$true
+        $dialog.SuspendLayout()
+        try {
+            $state.provider = $provider
+            $showUsage.Enabled = $limitBox.Enabled = [bool]$provider
+            $showUsage.Checked = [bool]$displaySettings[$provider].pinned
+            $limitBox.Value = [int]$displaySettings[$provider].cap
+            $serviceName.Text = if ($provider) { $channels[$provider] } else { '' }
+            $serviceName.Enabled = $detect.Enabled = $removeProvider.Enabled = [bool]$provider
+            $budget.Enabled = $channels.Contains('gemini')
+            if (!$provider) {
+                foreach ($field in $fieldMap.Values) { $field.Enabled=$false; $field.Text='' }
+                $secret.Text=''
+                Set-JimengFields $false
+                $hint.Text = '点击左下角添加兼容 API 或恢复内置供应商。'
+                return
+            }
+            $entry = $config[$provider]
+            $official = $provider -eq 'jimeng'
+            $web = $provider -eq 'jimengWeb'
+            $base.Enabled = !$official -and !$web
+            $base.Text = if (!$official -and !$web -and $entry.baseUrl) { $entry.baseUrl } else { [string]$bases[$provider] }
+            $key.Enabled = !$web
+            $key.Text = [string]$entry.apiKey
+            if ($chat.Items.Count) { $chat.Items.Clear() }
+            if ($image.Items.Count) { $image.Items.Clear() }
+            $chat.Text = if ($entry.model) { $entry.model } else { [string]$defaults[$provider] }
+            $image.Enabled = !$official -and !$web -and $provider -ne 'deepseek'
+            $image.Text = if ($official) { '即梦 4.0 · jimeng_t2i_v40' }
+                elseif ($web) { '沿用网页图片模型 · 单张' }
+                elseif ($entry.imageModel) { $entry.imageModel }
+                elseif ($provider -eq 'openai') { 'gpt-image-2.6-sunburst' }
+                elseif ($provider -eq 'gemini') { 'gemini-nano-banana-3' }
+                elseif ($provider -eq 'runninghub') { 'rhart-image-n-g31-flash-official' }
+                else { '' }
+            $fieldLabels['API 密钥'].Text = if ($official) { 'Access Key ID' } else { 'API 密钥' }
+            $fieldLabels['提示词优化模型'].Text = if ($official) { 'Secret Key' } else { '提示词优化模型' }
+            Set-JimengFields $official
+            $chat.Enabled = !$web
+            $key.AccessibleName = $fieldLabels['API 密钥'].Text
+            $secret.Text = if ($official) { [string]$entry.secretKey } else { '' }
+            $detect.Text = if ($web) { '登录即梦' } elseif ($official) { '接口文档' } else { '检测模型' }
+            foreach ($field in $fieldMap.Keys) { $state.initial[$field] = $fieldMap[$field].Text.Trim() }
+            $hint.Text = if ($provider -eq 'gemini') { '月预算仅用于估算本机桥接的剩余金额。实际扣费和余额请查看 AI Studio。' }
+                elseif ($official) { '使用火山引擎视觉服务密钥，仅出图。支持纯文本和 HTTPS 参考图网址。' }
+                elseif ($web) { '使用独立浏览器登录。完成登录后请关闭该窗口，再从 PS 提交单张出图。' }
+                elseif ($provider -eq 'jimengProxy') { '填写第三方 OpenAI 兼容地址与专用密钥，检测模型后选择即梦出图模型。' }
+                elseif ($provider -eq 'aji') { '填写阿吉 AI 专用密钥后点击「检测模型」，分别选择优化和出图模型。' }
+                elseif ($provider -eq 'runninghub') { '请填写 RunningHub 企业级共享 API Key。出图支持国内站和国际站。国内站可配置 LLM 优化模型。' }
+                else { '可手动填写模型 ID，或点击「检测模型」从列表中选择。' }
+            Show-GeminiKeyType
+        } finally {
+            $state.updating=$false
+            $dialog.ResumeLayout($false)
         }
-        foreach ($field in $fieldMap.Keys) { $state.initial[$field] = $fieldMap[$field].Text.Trim() }
-        $hint.Text = if ($provider -eq 'gemini') { '月预算仅用于估算本机桥接的剩余金额。实际扣费和余额请查看 AI Studio。' }
-            elseif ($official) { '使用火山引擎视觉服务密钥，仅出图。支持纯文本和 HTTPS 参考图网址。' }
-            elseif ($web) { '使用独立浏览器登录。完成登录后请关闭该窗口，再从 PS 提交单张出图。' }
-            elseif ($provider -eq 'jimengProxy') { '填写第三方 OpenAI 兼容地址与专用密钥，检测模型后选择即梦出图模型。' }
-            elseif ($provider -eq 'aji') { '填写阿吉 AI 专用密钥后点击「检测模型」，分别选择优化和出图模型。' }
-            elseif ($provider -eq 'runninghub') { '请填写 RunningHub 企业级共享 API Key。出图支持国内站和国际站。国内站可配置 LLM 优化模型。' }
-            else { '可手动填写模型 ID，或点击「检测模型」从列表中选择。' }
-        Show-GeminiKeyType
     }
     function Refresh-ServiceList($target) {
         $state.updating = $true
@@ -384,7 +396,8 @@
     }
     $providerList.Add_SelectedIndexChanged({
         if (!$state.updating -and $providerList.SelectedIndex -ge 0) {
-            Update-ApiFields (@($channels.Keys)[$providerList.SelectedIndex])
+            $nextProvider=@($channels.Keys)[$providerList.SelectedIndex]
+            if($state.provider -ne $nextProvider){Update-ApiFields $nextProvider}
         }
     })
     $serviceMenu = New-Object Windows.Forms.ContextMenuStrip
