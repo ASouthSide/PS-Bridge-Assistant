@@ -17,7 +17,7 @@ if(!$NodeZip){
 if((Get-FileHash $NodeZip).Hash -ne '97CDE0E6F2BFC44422CDB37EA507CA06F257B8BD70852EE532D44684E46561FC'){throw 'Unexpected Node.js checksum'}
 $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $NodeZip))
 try{foreach($f in 'node.exe','LICENSE'){[IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry($ver+'/'+$f),(Join-Path $runtime $f))}}finally{$archive.Dispose()}
-$appFiles=@('Vault.ps1','API-Settings.ps1','Bridge-API.js','Bridge-Exchange.ps1','Bridge-Gallery.ps1','Bridge-GUI.ps1','CodexWorker.js','Desktop-Order.ps1','Find-Codex.ps1','Gemini-App.ps1','Gemini-Usage.js','Glass.cs','Home-Settings.ps1','Image-Cache.js','Install-CEP.ps1','Jimeng-API.js','Jimeng-Web.js','Open-Bridge-GUI.vbs','Quota.js','Read-CodexUsage.js','Service-Usage.js','Start-Background.ps1','Support.ps1','bridge.ico','README.md','docs/promo-cover.jpg','操作指南.md','默认预设-51条.json','panel/CSXS/manifest.xml','panel/panel-icon.png','panel/panel-small.png','panel/index.html','panel/tokens.css','panel/themes.css','panel/gradient.js','panel/shader-native.png','panel/shader-atlas.png','panel/main.js','panel/photoshop.jsx','panel/content-align.jsx','panel/elements.js','panel/studio.js','panel/pixels.js','panel/Hide-ResizeGripper.ps1')
+$appFiles=@('Vault.ps1','Settings-Transfer.ps1','Settings-Archive.js','API-Settings.ps1','Bridge-API.js','Bridge-Exchange.ps1','Bridge-Gallery.ps1','Bridge-GUI.ps1','CodexWorker.js','Desktop-Order.ps1','Find-Codex.ps1','Gemini-App.ps1','Gemini-Usage.js','Glass.cs','Home-Settings.ps1','Image-Cache.js','Install-CEP.ps1','Jimeng-API.js','Jimeng-Web.js','Open-Bridge-GUI.vbs','Quota.js','Read-CodexUsage.js','Service-Usage.js','Start-Background.ps1','Support.ps1','bridge.ico','README.md','docs/promo-cover.jpg','操作指南.md','默认预设-51条.json','panel/CSXS/manifest.xml','panel/panel-icon.png','panel/panel-small.png','panel/index.html','panel/tokens.css','panel/themes.css','panel/gradient.js','panel/shader-native.png','panel/shader-atlas.png','panel/main.js','panel/photoshop.jsx','panel/content-align.jsx','panel/elements.js','panel/studio.js','panel/pixels.js','panel/Hide-ResizeGripper.ps1')
 $repo=[IO.Directory]::CreateDirectory((Join-Path $work 'source')).FullName
 function Copy-ReleaseFile($name,$dest){
     $from=Join-Path $src $name
@@ -30,7 +30,7 @@ foreach($f in $appFiles){
     if($f -notmatch '\.(vbs|cs|ps1)$' -or $f -eq 'Gemini-App.ps1'){Copy-ReleaseFile $f $payload}
     Copy-ReleaseFile $f $repo
 }
-foreach($f in '.gitignore','package.json','package-lock.json','packaging/background.jsx','packaging/background.cjs','DESIGN.md','docs/DESIGN-Native.md','tests/themes.cjs','tests/panel-layout.cjs','tests/motion.cjs','packaging/Build.ps1','packaging/Install.ps1','packaging/Setup.cs','packaging/Launcher.cs','packaging/Deployment.cs','packaging/Exchange.cs','packaging/Uninstall.cs','packaging/Panel.cs','tests/Deployment.cs','tests/correction.cjs','tests/accuracy.cjs','tests/subject.cjs','tests/preferences.cjs','tests/Appearance.cs','tests/DesktopLayout.ps1','packaging/Icons.cs','tests/usage.js','tests/optimization.cjs','tests/launcher.ps1','tests/studio.cjs','tests/studio-ui.cjs','tests/vault.ps1','tests/VaultDesktop.cs','tests/photoshop.ps1','tests/photoshop.jsx','tests/image-cache.cjs','tests/panel-dialogs.cjs','tests/sources.cjs','tests/upscale-runninghub.cjs','Bridge.ps1'){Copy-ReleaseFile $f $repo}
+foreach($f in '.gitignore','package.json','package-lock.json','packaging/background.jsx','packaging/background.cjs','DESIGN.md','docs/DESIGN-Native.md','tests/themes.cjs','tests/panel-layout.cjs','tests/motion.cjs','packaging/Build.ps1','packaging/Install.ps1','packaging/Setup.cs','packaging/Launcher.cs','packaging/Deployment.cs','packaging/Exchange.cs','packaging/Uninstall.cs','packaging/Panel.cs','tests/Deployment.cs','tests/correction.cjs','tests/accuracy.cjs','tests/subject.cjs','tests/preferences.cjs','tests/Appearance.cs','tests/DesktopLayout.ps1','packaging/Icons.cs','tests/usage.js','tests/optimization.cjs','tests/launcher.ps1','tests/studio.cjs','tests/studio-ui.cjs','tests/vault.ps1','tests/SettingsTransfer.ps1','tests/VaultDesktop.cs','tests/photoshop.ps1','tests/photoshop.jsx','tests/image-cache.cjs','tests/panel-dialogs.cjs','tests/sources.cjs','tests/upscale-runninghub.cjs','Bridge.ps1'){Copy-ReleaseFile $f $repo}
 $vendor=Join-Path $src 'vendor/playwright-core'
 $srcPrefix=$src.TrimEnd('\','/')+'\'
 foreach($file in (Get-ChildItem $vendor -File -Recurse -Force)){
@@ -57,7 +57,7 @@ $utf8=[Text.UTF8Encoding]::new($true)
 function Read-Source([string]$name){[IO.File]::ReadAllText((Join-Path $src $name)).Replace("`r`n","`n")}
 # Reuse the existing form controls as an in-process view. Only embed the native startup branch.
 $view=Read-Source 'Bridge-GUI.ps1'
-foreach($module in 'API-Settings','Find-Codex','Bridge-Gallery','Bridge-Exchange','Home-Settings','Support','Desktop-Order','Vault'){
+foreach($module in 'API-Settings','Find-Codex','Bridge-Gallery','Bridge-Exchange','Home-Settings','Support','Desktop-Order','Settings-Transfer','Vault'){
     $source=Read-Source "$module.ps1"
     if($module -eq 'Vault'){
         # Keep all initialization, including System.Security. Only strip the

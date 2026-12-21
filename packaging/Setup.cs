@@ -37,7 +37,7 @@ class Setup : Form {
   };
   Controls.AddRange(new Control[]{label,field,browse});
  }
- static string[] required={"PS Bridge.exe","runtime/node.exe","runtime/LICENSE","Uninstall.exe","Bridge-API.js","CodexWorker.js","Image-Cache.js","panel/main.js","panel/index.html","panel/photoshop.jsx","panel/elements.js","panel/studio.js","panel/pixels.js","panel/PS Bridge Panel.exe","panel/CSXS/manifest.xml","panel/panel-small.png","bridge.ico","vendor/playwright-core/index.js","Quota.js"};
+ static string[] required={"PS Bridge.exe","Settings-Archive.js","runtime/node.exe","runtime/LICENSE","Uninstall.exe","Bridge-API.js","CodexWorker.js","Image-Cache.js","panel/main.js","panel/index.html","panel/photoshop.jsx","panel/elements.js","panel/studio.js","panel/pixels.js","panel/PS Bridge Panel.exe","panel/CSXS/manifest.xml","panel/panel-small.png","bridge.ico","vendor/playwright-core/index.js","Quota.js"};
  static void Unpack(string path) {
   using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
   using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)) {

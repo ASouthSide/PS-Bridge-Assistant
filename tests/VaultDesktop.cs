@@ -49,6 +49,17 @@ class VaultDesktop {
                     [Console]::WriteLine('PASS save and encrypted file check')
                     $expected=$replacement
                 }
+                $q=@{action='export';password=[guid]::NewGuid().ToString();file=(Join-Path $Directory 'settings.psbridge')}
+                [void](Invoke-SettingsTransfer $q $BridgeHome $Directory)
+                $q.Remove('api')
+                $q.action='inspect'
+                $preview=Invoke-SettingsTransfer $q $BridgeHome $Directory
+                $q.api=$preview.api
+                $q.hash=$preview.hash
+                $q.action='apply'
+                [void](Invoke-SettingsTransfer $q $BridgeHome $Directory)
+                if(![Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($preview.api)).Contains($expected) -or !([IO.File]::ReadAllText($file)|ConvertFrom-Json).dpapiV1){throw 'Restore failed'}
+                [Console]::WriteLine('PASS embedded encrypted transfer')
                 $form.Dispose()
                 $script:verified=$true
             ";

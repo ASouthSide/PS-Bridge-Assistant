@@ -9,8 +9,9 @@ try {
     foreach($file in 'Glass.cs','bridge.ico','panel/tokens.css','panel/shader-native.png','panel/shader-atlas.png','Find-Codex.ps1','Vault.ps1'){
         Copy-Item -LiteralPath (Join-Path $src $file) -Destination (Join-Path $tmp $file)
     }
-    foreach($file in 'Home-Settings.ps1','Desktop-Order.ps1','Bridge-Gallery.ps1','Bridge-Exchange.ps1','Support.ps1','API-Settings.ps1'){
+    foreach($file in 'Settings-Transfer.ps1','Home-Settings.ps1','Desktop-Order.ps1','Bridge-Gallery.ps1','Bridge-Exchange.ps1','Support.ps1','API-Settings.ps1'){
         $text=Read-Source $file
+        $text=$text.Replace('if($box.ShowDialog($owner) -eq ''OK'' -and $loading)','Inspect-Dialog $box; if($false)')
         $text=$text.Replace('[void]$win.ShowDialog($form)','Inspect-Dialog $win')
         $text=$text.Replace('[void]$layoutWindow.ShowDialog($owner)','Inspect-Dialog $layoutWindow')
         $text=$text.Replace('[void]$dialog.ShowDialog($owner)','Inspect-Dialog $dialog')
@@ -72,6 +73,7 @@ function Inspect-Dialog($win){
  $id=$win.Text.Split('·')[-1].Trim()
  [void]$script:dialogsSeen.Add($id)
  Audit-View $win $id
+ if($id -eq '主页设置'){$exportConfig.PerformClick();$importConfig.PerformClick()}
  if($id -eq '使用教程'){
     foreach($i in 1..5){$next.PerformClick();Audit-View $win $id}
  }
@@ -304,7 +306,7 @@ foreach($factor in 1.25,1.2){
     }
 }
 "Dialogs checked: "+($script:dialogsSeen -join ' / ')
-if($script:dialogsSeen.Count -lt 8){throw 'Missing dialog'}
+if($script:dialogsSeen.Count -lt 10){throw 'Missing dialog'}
 "BOUNDARY ISSUE COUNT $($script:errorsFound.Count)"
 $script:errorsFound | Select-Object -First 52
 

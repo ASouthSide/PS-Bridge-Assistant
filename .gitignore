@@ -25,3 +25,4 @@ node_modules/
 *.key
 *.pem
 *.pfx
+*.psbridge

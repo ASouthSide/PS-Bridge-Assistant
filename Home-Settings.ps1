@@ -295,6 +295,10 @@ function Show-HomeSettings {
     $win.Controls.Add($cacheLimit)
     $cacheHint = Add-Label '0 为关闭。超限时先清理最早的成图缓存。' 24 452 458 28 $win
     $cacheHint.ForeColor = $theme.Muted
+    $exportConfig=Add-Button '导出配置' 24 494 98 $win
+    $importConfig=Add-Button '导入配置' 132 494 98 $win
+    $exportConfig.Add_Click({Show-SettingsTransfer $win $false})
+    $importConfig.Add_Click({Show-SettingsTransfer $win $true})
     $apply = Add-Button '保存设置' 356 494 126 $win -Primary
     $cancel = Add-Button '取消' 246 494 100 $win
     $cancel.DialogResult = 'Cancel'
@@ -328,7 +332,8 @@ function Show-HomeSettings {
     })
     [BridgeGlass]::Surface($win,$false)
     [BridgeGlass]::Style($win)
-    try { [void]$win.ShowDialog($form) } finally { $win.Dispose() }
+    try { [void]$win.ShowDialog($form); $reloaded=$win.DialogResult -eq 'Retry' } finally { $win.Dispose() }
+    if($reloaded){ Start-TrayAction 'Restart' }
 }
 $homeButton.Add_Click({
     Set-ActivePage $homeButton $true
