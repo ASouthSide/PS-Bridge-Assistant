@@ -30,8 +30,33 @@ class DeploymentChecks {
             var art=Path.Combine(defaultExchange,"art.psd");File.WriteAllText(art,"original");
             var upgrade=new Deployment(sandbox);
             Require(upgrade.Upgrading&&upgrade.Home==d.Home&&upgrade.Exchange()==defaultExchange,"upgrade detection");
+            var original=upgrade.Home;
+            var target=upgrade.ProgramFolder(Path.Combine(sandbox,"新程序 目录"));
+            Require(target==Path.Combine(sandbox,@"新程序 目录\PS Bridge") && upgrade.ProgramFolder(target)==target,"choose parent or app folder");
+            var unrelated=Path.Combine(original,"保留.txt");File.WriteAllText(unrelated,"ok");
+            upgrade.Home=target;
+            Directory.CreateDirectory(target);
+            var conflict=Path.Combine(target,"PS Bridge.exe");File.WriteAllText(conflict,"foreign");
+            bool blocked=false;
+            try{upgrade.Install(stage);}catch(IOException){blocked=true;}
+            Require(blocked && File.ReadAllText(conflict)=="foreign" && File.Exists(Path.Combine(original,"PS Bridge.exe")),"conflict");
+            File.Delete(conflict);
+            upgrade.Install(stage);
+            upgrade=new Deployment(sandbox);
+            Require(upgrade.Home==target && upgrade.Exchange()==defaultExchange && File.ReadAllText(art)=="original","move and keep artwork");
+            Require(!File.Exists(Path.Combine(original,"PS Bridge.exe")) && File.ReadAllText(unrelated)=="ok","remove only previous payload");
+            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            foreach(string dir in new[]{"desktop","start"}){
+                dynamic link=shell.CreateShortcut(Path.Combine(sandbox,dir,"PS Bridge.lnk"));
+                Require((string)link.TargetPath==Path.Combine(target,"PS Bridge.exe"),"new shortcut");
+            }
+            using(var reg=Registry.CurrentUser.OpenSubKey(upgrade.Entry))
+                Require((string)reg.GetValue("UninstallString")=="\""+Path.Combine(target,"Uninstall.exe")+"\"","moved uninstall path");
+            File.Delete(unrelated);
+            Console.WriteLine("PASS relocation, conflict protection, original Exchange, shortcut and uninstall targets");
             upgrade.Uninstall(true);
             Require(File.ReadAllText(art)=="original","keep exchange inside app");
+            d=new Deployment(sandbox);
             d.Install(stage);
             Require(File.ReadAllText(art)=="original","reinstall alongside retained work");
             d.Uninstall(false);

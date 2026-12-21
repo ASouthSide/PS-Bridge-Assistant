@@ -12,6 +12,7 @@ internal sealed class Deployment {
     internal const string Version="1.0.0.5beta", Name="PS Bridge", Id="local.ps.gpt.bridge.cep", Record="psgpt-install-state.json";
     internal const string App="PS Bridge.exe", RemoveExe="Uninstall.exe", Inventory="installed-files.txt";
     internal string Home;
+    string installedHome;
     internal readonly string Panel, Local, Profile, Entry, Adobe;
     readonly string[] links;
     internal readonly bool Upgrading;
@@ -35,7 +36,7 @@ internal sealed class Deployment {
                 if(!Path.GetFileName(prior).Equals("PS Bridge",StringComparison.OrdinalIgnoreCase)
                   && !BridgeDirectory.Same(prior,P(local,@"Programs\PS-Bridge-Assistant")))
                     throw new IOException("应用安装记录无效。");
-                Home=prior;Upgrading=true;
+                installedHome=Home=prior;Upgrading=true;
             }
         }
         if(Home==null)Home=test!=null?P(test,@"Program Files\PS Bridge"):
@@ -43,6 +44,13 @@ internal sealed class Deployment {
         Adobe=reg+@"Adobe\CSXS.";
         links=new[]{test==null?Special(Environment.SpecialFolder.DesktopDirectory):P(test,"desktop"),
                     test==null?Special(Environment.SpecialFolder.Programs):P(test,"start")};
+    }
+    internal string ProgramFolder(string value){
+        string path=(value??"").Trim().Replace('/','\\');
+        if(path.Length==3 && path[1]==':' && path[2]=='\\')path=Path.Combine(path,Name);
+        path=BridgeDirectory.Normalize(path);
+        if(installedHome!=null && BridgeDirectory.Same(installedHome,path))return installedHome;
+        return String.Equals(Path.GetFileName(path),Name,StringComparison.OrdinalIgnoreCase)?path:P(path,Name);
     }
     static string Link(string dir){return P(dir,"PS Bridge.lnk");}
     static void Safe(string path){
@@ -157,15 +165,15 @@ internal sealed class Deployment {
         if(!full.StartsWith(home+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("安装记录越界。");
         Safe(full);return full;
     }
-    string[] Previous(){
-        string inv=Owned(Home,Inventory);
+    static string[] Previous(string home){
+        string inv=Owned(home,Inventory);
         if(!File.Exists(inv)){
-            if(Directory.Exists(Home)&&Directory.EnumerateFileSystemEntries(Home).Any(x=>!String.Equals(x,P(Home,"Exchange"),StringComparison.OrdinalIgnoreCase)))throw new IOException("安装目录中存在未登记文件，无法覆盖。");
+            if(Directory.Exists(home)&&Directory.EnumerateFileSystemEntries(home).Any(x=>!String.Equals(x,P(home,"Exchange"),StringComparison.OrdinalIgnoreCase)))throw new IOException("安装目录中存在未登记文件，无法覆盖。");
             return new string[0];
         }
         string[] files=File.ReadAllLines(inv);
         if((!files.Contains(App)&&!files.Contains("PS-Bridge.exe"))||!files.Contains(RemoveExe))throw new IOException("安装清单无效。");
-        foreach(string f in files)Owned(Home,f);
+        foreach(string f in files)Owned(home,f);
         return files;
     }
     static dynamic Shortcut(string file){
@@ -194,7 +202,17 @@ internal sealed class Deployment {
         string root=BridgeDirectory.Normalize(selected??Exchange());
         Safe(Home);Safe(root);
         if(BridgeDirectory.Same(Home,root))throw new IOException("交接目录必须与程序目录分开。");
-        var previous=Previous();
+        string prior=installedHome;
+        bool moving=prior!=null && !BridgeDirectory.Same(prior,Home);
+        string[] retired=new string[0];
+        if(moving){
+            if(prior.StartsWith(Home+"\\",StringComparison.OrdinalIgnoreCase) ||
+               Home.StartsWith(prior+"\\",StringComparison.OrdinalIgnoreCase))
+                throw new IOException("请选择旧程序目录以外的位置。");
+            if(File.Exists(Owned(Home,Inventory)))throw new IOException("目标位置已有其他安装，请另选目录。");
+            retired=Previous(prior);
+        }
+        var previous=Previous(Home);
         var files=Directory.GetFiles(stage,"*",SearchOption.AllDirectories).Select(x=>x.Substring(stage.Length+1)).ToArray();
         if(!files.Contains(App)||!files.Contains(RemoveExe))throw new IOException("程序文件不完整。");
         foreach(var f in files)if(File.Exists(Owned(Home,f))&&!previous.Contains(f))throw new IOException("不能覆盖其他文件 "+f);
@@ -245,8 +263,13 @@ internal sealed class Deployment {
                     protect(oldLink);File.Delete(oldLink);
                 }
                 var path=Link(dir);
-                if(File.Exists(path)&&!String.Equals((string)Shortcut(path).TargetPath,P(Home,App),StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("已有同名快捷方式，请先为其改名。");
+                Safe(path);
+                if(File.Exists(path)){
+                    string target=(string)Shortcut(path).TargetPath;
+                    if(!String.Equals(target,P(Home,App),StringComparison.OrdinalIgnoreCase) &&
+                       !(moving && String.Equals(target,P(prior,App),StringComparison.OrdinalIgnoreCase)))
+                        throw new IOException("已有同名快捷方式，请先为其改名。");
+                }
                 protect(path);
                 dynamic link=Shortcut(path);
                 link.TargetPath=P(Home,App);link.Arguments="";link.WorkingDirectory=Home;
@@ -255,13 +278,27 @@ internal sealed class Deployment {
             foreach(var v in new[]{11,12})using(var key=Registry.CurrentUser.CreateSubKey(Adobe+v)){
                 key.SetValue("PlayerDebugMode","1",RegistryValueKind.String);
             }
+            // Retire only manifest-owned program files. Keep Exchange and user files in place.
+            if(retired.Length>0){
+                foreach(string f in retired.Concat(new[]{Inventory})){
+                    var old=Owned(prior,f);
+                    if(!File.Exists(old))continue;
+                    if(f.StartsWith(@"Exchange\",StringComparison.OrdinalIgnoreCase) ||
+                       old.StartsWith(root+"\\",StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("旧版安装清单与交接目录冲突。");
+                    protect(old);File.Delete(old);
+                }
+            }
             Register(files.Sum(f=>new FileInfo(P(stage,f)).Length));
         }catch{
             Restore(11,mode11);Restore(12,mode12);
             while(undo.Count>0)undo.Pop()();
             throw;
         }
+        installedHome=Home;
         ClearStage(backup);
+        if(retired.Length>0)try{PruneEmpty(prior,retired);}catch(IOException){}catch(UnauthorizedAccessException){}
+
     }
     internal static void ClearStage(string dir){
         if(!Directory.Exists(dir))return;
@@ -270,8 +307,15 @@ internal sealed class Deployment {
         foreach(var child in Directory.GetDirectories(dir))ClearStage(child);
         Empty(dir);
     }
+    static void PruneEmpty(string home,string[] files){
+        foreach(string file in files){
+            string dir=Path.GetDirectoryName(P(home,file));
+            while(dir.Length>home.Length){Empty(dir);dir=Path.GetDirectoryName(dir);}
+        }
+        Empty(home);
+    }
     internal void Uninstall(bool keep){
-        var files=Previous();
+        var files=Previous(Home);
         if(files.Length==0)throw new IOException("没有找到本应用的安装记录。");
         string record=Owned(Panel,Record);
         Mode saved=File.Exists(record)?Original():null;
@@ -309,11 +353,8 @@ internal sealed class Deployment {
             File.Move(self,tmp);
         }else File.Delete(self);
         File.Delete(P(Home,Inventory));
-        foreach(string file in files){
-            string dir=Path.GetDirectoryName(P(Home,file));
-            while(dir!=Home && dir.Length>Home.Length){Empty(dir);dir=Path.GetDirectoryName(dir);}
-        }
-        Empty(Home);
+        PruneEmpty(Home,files);
+        installedHome=null;
         Registry.CurrentUser.DeleteSubKey(Entry,false);
     }
 }
