@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-design="atlas">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -15,25 +15,25 @@
   --inset-hover: rgba(118, 118, 128, 0.12);
   --line: rgba(15, 23, 42, 0.085);
   --line-strong: rgba(15, 23, 42, 0.14);
-  --ink: #1d1d1f;
-  --ink-secondary: #3a3a3c;
-  --muted: #6e6e73;
-  --accent: #007aff;
-  --accent-hover: #0066d6;
-  --accent-active: #0055b8;
+  --ink: #172238;
+  --ink-secondary: #334259;
+  --muted: #54647a;
+  --accent: #075fc5;
+  --accent-hover: #084fa9;
+  --accent-active: #09448b;
   --tint: rgba(0, 122, 255, 0.11);
   --tint-hover: rgba(0, 122, 255, 0.17);
-  --switch-on: #34c759;
-  --success: #248a3d;
+  --switch-on: #148553;
+  --success: #127344;
   --success-bg: rgba(52, 199, 89, 0.14);
-  --warning: #b26a00;
+  --warning: #925200;
   --warning-bg: rgba(255, 149, 0, 0.16);
   --error: #d70015;
   --error-bg: rgba(255, 59, 48, 0.10);
   --error-bg-hover: rgba(255, 59, 48, 0.16);
   --pad: 12px;
-  --r-card: 16px;
-  --r-control: 10px;
+  --r-card: 15px;
+  --r-control: 9px;
   --r-dialog: 20px;
   --r-pill: 999px;
   --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 2px 10px rgba(15, 23, 42, 0.045), 0 1px 2px rgba(15, 23, 42, 0.03);
@@ -42,7 +42,7 @@
   --shadow-dialog: 0 24px 64px rgba(15, 23, 42, 0.22), 0 4px 16px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
-  --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --ui-font: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -59,7 +59,7 @@ body {
     linear-gradient(155deg, #f3f6fb 0%, #f5f6fa 52%, #eef1f8 100%);
   color: var(--ink);
   font: 13px/1.5 var(--ui-font);
-  letter-spacing: -0.005em;
+  letter-spacing: normal;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -114,22 +114,23 @@ button:hover:enabled {
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
 }
 button:active:enabled {
-  transform: scale(0.975);
+  transition-duration: 85ms;
+  transform: scale(0.98);
   box-shadow: 0 1px 1px rgba(15, 23, 42, 0.04);
 }
-button:disabled { opacity: 0.42; cursor: default; box-shadow: none; }
+button:disabled { opacity: 0.58; cursor: default; box-shadow: none; }
 
 .primary {
-  background: linear-gradient(180deg, #1687ff 0%, #007aff 100%);
+  background: linear-gradient(180deg, #146ad6 0%, #075ac3 100%);
   color: #ffffff;
   font-weight: 600;
   border-color: rgba(0, 88, 192, 0.28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 3px 10px rgba(0, 122, 255, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 3px 8px rgba(6, 83, 175, 0.19);
 }
 .primary:hover:enabled {
-  background: linear-gradient(180deg, #1b8dff 0%, #006be0 100%);
+  background: linear-gradient(180deg, #0c60c8 0%, #074da8 100%);
   border-color: rgba(0, 82, 180, 0.35);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 5px 14px rgba(0, 122, 255, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 4px 10px rgba(6, 83, 175, 0.23);
 }
 .primary:active:enabled {
   background: linear-gradient(180deg, #006be0 0%, #0058bd 100%);
@@ -191,7 +192,7 @@ button:disabled { opacity: 0.42; cursor: default; box-shadow: none; }
   margin: 8px var(--pad) 0;
   padding: 3px;
   border-radius: 13px;
-  background: rgba(118, 118, 128, 0.12);
+  background: rgba(208, 220, 236, 0.62);
   border: 1px solid rgba(255, 255, 255, 0.55);
   box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
   -webkit-backdrop-filter: blur(20px) saturate(150%);
@@ -211,16 +212,16 @@ button:disabled { opacity: 0.42; cursor: default; box-shadow: none; }
   opacity: 0;
   will-change: transform, width;
   transition:
-    transform 320ms var(--ease-spring),
-    width 320ms var(--ease-spring),
+    transform 230ms var(--ease-apple),
+    width 230ms var(--ease-apple),
     opacity 180ms ease;
   z-index: 0;
 }
 .tabs button {
   position: relative;
   z-index: 1;
-  height: 34px;
-  min-height: 34px;
+  height: 32px;
+  min-height: 32px;
   padding: 0 4px;
   border: 0;
   background: transparent;
@@ -240,7 +241,7 @@ button:disabled { opacity: 0.42; cursor: default; box-shadow: none; }
 .tabs button:active:enabled { transform: scale(0.96); }
 .tabs button[aria-selected="true"] {
   background: transparent;
-  color: var(--ink);
+  color: var(--accent-hover);
   font-weight: 600;
 }
 .tabs:not(.has-indicator) button[aria-selected="true"] {
@@ -259,7 +260,7 @@ button:disabled { opacity: 0.42; cursor: default; box-shadow: none; }
   transition: background-color 220ms ease, box-shadow 220ms ease;
 }
 #connectionDot[data-state="ready"] {
-  background: #34c759;
+  background: #148553;
   box-shadow: 0 0 0 3px rgba(52, 199, 89, 0.24);
 }
 
@@ -306,7 +307,7 @@ main > section.deck-front {
   backdrop-filter: blur(22px) saturate(160%);
   border: 1px solid rgba(255, 255, 255, 0.85);
   box-shadow: var(--shadow-card);
-  padding: 13px;
+  padding: 11px 13px 13px;
   transition:
     box-shadow 220ms var(--ease-apple),
     border-color 220ms var(--ease-apple),
@@ -330,9 +331,9 @@ main > section.deck-front {
 /* ── Typography & Form Fields ── */
 h2, p { margin: 0; }
 h2, summary, .field-title {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: normal;
   color: var(--ink);
 }
 label {
@@ -385,7 +386,7 @@ textarea {
   line-height: 1.62;
   background: rgba(255, 255, 255, 0.72);
 }
-textarea::placeholder, input::placeholder { color: #8e8e93; }
+textarea::placeholder, input::placeholder { color: #66758a; }
 input { accent-color: var(--accent); }
 
 .row, .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
@@ -406,35 +407,6 @@ input { accent-color: var(--accent); }
   color: var(--ink);
   user-select: none;
 }
-.mode-switch input {
-  appearance: none;
-  -webkit-appearance: none;
-  position: relative;
-  flex: none;
-  width: 38px;
-  height: 22px;
-  margin: 0;
-  border: 0;
-  border-radius: 99px;
-  background: rgba(120, 120, 128, 0.28);
-  cursor: pointer;
-  transition: background-color 220ms var(--ease-apple);
-}
-.mode-switch input::after {
-  content: "";
-  display: block;
-  width: 18px;
-  height: 18px;
-  margin: 2px;
-  background: #ffffff;
-  border-radius: 50%;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.18), 0 0.5px 1px rgba(0, 0, 0, 0.08);
-  transition: transform 240ms var(--ease-spring), width 160ms ease;
-}
-.mode-switch input:active:enabled::after { width: 21px; }
-.mode-switch input:checked { background: var(--switch-on); }
-.mode-switch input:checked::after { transform: translateX(16px); }
-.mode-switch input:checked:active:enabled::after { transform: translateX(13px); }
 .mode-switch input:disabled { opacity: 0.45; cursor: default; }
 
 /* ── Fold Header, Badges & Subtle Drag Grip ── */
@@ -488,14 +460,14 @@ input { accent-color: var(--accent); }
   border-radius: 7px;
   box-shadow: none;
   background: transparent;
-  color: rgba(60, 60, 67, 0.28);
+  color: #8092aa;
   cursor: grab;
   touch-action: none;
   transition: background-color 160ms ease, color 160ms ease, opacity 160ms ease;
 }
 .card:hover button.card-grip,
 .card button.card-grip:focus-visible {
-  color: rgba(60, 60, 67, 0.56);
+  color: #506888;
 }
 .card button.card-grip:hover,
 .card button.card-grip:focus-visible {
@@ -552,10 +524,10 @@ details.card > summary { min-height: 26px; padding-right: 4px; }
 details.card[open] > summary { margin-bottom: 10px; }
 
 details.studio {
-  background: rgba(118, 118, 128, 0.055);
-  border: 1px solid rgba(15, 23, 42, 0.055);
-  border-radius: 12px;
-  padding: 8px 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 3px 5px;
   transition: background-color 180ms ease, border-color 180ms ease;
 }
 details.studio:hover { background: rgba(118, 118, 128, 0.08); }
@@ -565,9 +537,10 @@ details.studio[open] {
   padding: 10px;
 }
 details.studio > summary {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-secondary);
+  min-height: 22px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
 }
 details.studio[open] > summary {
   color: var(--accent);
@@ -575,7 +548,36 @@ details.studio[open] > summary {
 }
 
 /* ── Generate Page Components ── */
-#prompt { margin: 0; }
+#prompt {
+  margin: 0;
+  min-height: 76px;
+  height: clamp(88px, 14vh, 168px);
+  border-color: #c4d2e5;
+  background: #f8fafd;
+  font-size: 13.5px;
+  line-height: 1.66;
+}
+#prompt:focus { background: white; border-color: var(--accent); }
+#generate .composer:focus-within { border-color: #a8cafa; }
+#generate .composer .fold-head .row > button { flex: none; gap: 4px; }
+.fold-head .link { color: var(--muted); }
+.fold-head .link:enabled:hover { color: var(--accent); }
+.card.folded .prompt-meta { display: none; }
+#roleService {
+  max-width: 43%; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+  font-size: 11.5px; color: var(--muted);
+}
+#layerPlacementSettings { border-top: 1px solid var(--line); padding-top: 12px; }
+#layerPlacementSettings .help { line-height: 1.6; }
+#layerPlacementSettings > strong { font-size: 13px; }
+#layerPlacementHome > .tools { display:grid; grid-template-columns: 1fr 1fr 1.2fr; }
+#layerPlacementHome > .tools button { padding-inline: 3px; }
+main .card button.primary {
+  background: var(--tint); border-color: transparent; color: var(--accent); box-shadow: none;
+}
+main .card button.primary:hover:enabled { background: var(--tint-hover); }
+main .card button.primary:active:enabled { background: #cce1fa; }
+
 .prompt-meta {
   font-size: 11px;
   color: var(--muted);
@@ -855,7 +857,7 @@ footer {
   backdrop-filter: blur(24px) saturate(170%);
   border-top: 1px solid rgba(255, 255, 255, 0.9);
   border-radius: 18px 18px 0 0;
-  padding: 10px var(--pad) 11px;
+  padding: 8px var(--pad) 10px;
   box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   z-index: 4;
 }
@@ -863,8 +865,8 @@ footer {
 .task-actions button { min-height: 38px; border-radius: 11px; }
 #run { flex: 1; font-size: 13.5px; font-weight: 600; }
 #pageSort {
-  color: var(--accent);
-  background: var(--tint);
+  color: var(--ink-secondary);
+  background: var(--inset);
   border-color: transparent;
   box-shadow: none;
   padding-inline: 10px;
@@ -879,7 +881,7 @@ footer {
 .progress-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px; font-size: 12px; font-weight: 500; }
 #progressDetail { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .progress-track { position: relative; height: 6px; border-radius: 99px; overflow: hidden; background: rgba(118, 118, 128, 0.16); }
-.progress-fill { width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #007aff, #32a0ff); transition: width 280ms var(--ease-apple); }
+.progress-fill { width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #075fc5, #32a0ff); transition: width 280ms var(--ease-apple); }
 .progress-sweep { position: absolute; inset: 0 0 0 25%; display: none; overflow: hidden; }
 .progress-sweep::after {
   position: absolute;
@@ -1067,6 +1069,41 @@ dialog[open]::backdrop { animation: apple-dim-in 200ms ease-out; }
 }
 details[open] > :not(summary) { animation: apple-fade-in 210ms var(--ease-apple); }
 
+/* Shortcuts reflect the current form, including changes from presets. */
+.run-context { display: flex; gap: 8px; justify-content: space-between; margin-bottom: 5px; }
+.run-context button { flex: 0 1 auto; color: var(--muted); padding: 2px 4px; gap: 5px; font-size: 12px; }
+.run-context span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.run-context svg { color: var(--accent); flex: none; width: 15px; height: 15px; }
+#providerJump { max-width: 46%; }
+#sourceJump[data-empty="true"] { color: var(--warning); }
+#status { overflow-wrap: anywhere; }
+#taskProgress .progress-head { flex-wrap: wrap; overflow-wrap: anywhere; }
+#progressDetail { margin-left: auto; }
+.task-actions button { white-space: nowrap; }
+@media (max-width: 380px) {
+  .task-actions:has(#cancel:enabled) button { padding-inline: 6px; font-size: 12px; }
+  #generate .composer > .row > button { padding-inline: 6px; gap: 4px; }
+  #layerPlacementHome > .tools button { font-size: 12px; }
+}
+@media (max-width: 310px) {
+  .card { padding-inline: 9px; }
+  .tabs button { gap: 3px; padding-inline: 2px; }
+  .fold-head .row { gap: 0; }
+  .task-actions:has(#cancel:enabled) { display:grid; grid-template-columns: 1fr 1fr; }
+  #run, #pageSort, #pendingPreview, #cancel { padding-inline: 5px; }
+  #roleService { max-width: 36%; }
+  #generate .role-tools .skill-row { gap: 5px; }
+  #generate .role-tools #identifyRole { padding-inline: 6px; }
+  #layerPlacementHome > .tools { grid-template-columns: 1fr 1fr; }
+  #zones { grid-column: 1 / -1; }
+}
+@media (max-height: 500px) {
+  .run-context { display: none; }
+  #prompt { height: 80px; }
+  footer { padding-block: 6px; }
+}
+@media (min-width: 720px) { #prompt { height: clamp(140px, 26vh, 340px); } }
+
 /* ── Responsive Layout ── */
 .task-actions:has(#cancel:enabled) button svg { display: none; }
 @media (max-width: 350px) {
@@ -1098,22 +1135,28 @@ details[open] > :not(summary) { animation: apple-fade-in 210ms var(--ease-apple)
   .progress-sweep::after { animation: none !important; transform: translateX(90%); }
 }
 /* Keep the host frame untouched. Round every panel-owned surface. */
-body { border-radius: 14px; }
+body { border-radius: 0; }
 dialog, dialog[open] {border-radius: 20px; overflow: auto;}
-footer {border-radius:18px;}
+footer {border-radius:16px 16px 0 0;}
 dialog :is(input:not([type=checkbox]):not([type=range]),select,textarea,button) {border-radius: 12px;}
 dialog :is(canvas,img,pre) {border-radius: 10px;}
 </style>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="themes.css">
 </head>
 <body>
-<nav class="tabs" role="tablist" aria-label="面板分页">
-  <span class="tab-indicator" aria-hidden="true"></span>
-  <button type="button" role="tab" id="tab-generate" aria-controls="generate" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3l2.4 6.6L19 12l-6.6 2.4L10 21l-2.4-6.6L1 12l6.6-2.4Z M19 2v6m-3-3h6"/></svg>生成</button>
-  <button type="button" role="tab" id="tab-references" aria-controls="references" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Z M3 16l5-5 5 5 3-3 5 5 M16 8h.1"/></svg>参考图</button>
-  <button type="button" role="tab" id="tab-presets" aria-controls="presets" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>预设</button>
-  <button type="button" role="tab" id="tab-connection" aria-controls="connection" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6M10 6l2-2a5.65 5.65 0 0 1 8 8l-2 2M14 18l-2 2a5.65 5.65 0 0 1-8-8l2-2"/></svg>连接<span id="connectionDot" aria-hidden="true"></span></button>
-</nav>
+<div id="bridgeGradient" aria-hidden="true" hidden></div>
 <main id="panelContent">
+  <div class="sheet-head" role="group" aria-label="面板工具">
+    <button type="button" id="themeSwitch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18" fill="currentColor"/></svg><span>晴蓝</span></button>
+    <button type="button" id="layoutOptions" aria-label="自定义排序" title="自定义排序"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m5 0h8M3 17h10m5 0h3"/><circle cx="10.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg></button>
+    <button type="button" id="bridgeBadge" aria-label="查看桥接状态" title="查看桥接状态">PS</button>
+  </div>
+  <div class="run-context" role="group" aria-label="生成设置快捷入口" id="runContext" hidden>
+    <button type="button" class="link" id="sourceJump"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l9-5 9 5-9 5z M3 12l9 5 9-5M3 16l9 5 9-5"/></svg><span></span></button>
+    <button type="button" class="link" id="providerJump"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h6m4 0h6M4 17h9m4 0h3M10 4h4v6h-4zM13 14h4v6h-4z"/></svg><span></span></button>
+  </div>
+
   <section id="generate" role="tabpanel" aria-labelledby="tab-generate">
     <div class="stack edit-column">
 
@@ -1123,7 +1166,9 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
         <button class="link" id="clearPrompt" type="button" aria-controls="prompt" aria-label="清空提示词" disabled>清空</button>
       </div></div>
       <textarea id="prompt" placeholder="描述想生成的画面，或需要调整的部分…"></textarea>
-<details class="studio"><summary>写词与批量生成</summary><div class="stack">
+      <details class="studio batch-tools">
+        <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8z M2 12l10 5 10-5 M2 16l10 5 10-5"/></svg>写词与批量生成</summary>
+        <div class="stack">
 <div class="tools"><button id="chat">修图对话</button><button id="compareText">对比 / 撤销优化</button></div>
 <input id="locked" placeholder="优化时锁定要求，用；分隔">
 <div class="tools"><input id="project" placeholder="拍摄项目"><select id="count"><option value="1">1 张</option><option value="2">2 张 · 选片</option><option value="4">4 张 · 选片</option></select><input id="budget" type="number" min="0" step=".01" placeholder="预算 USD"></div>
@@ -1318,6 +1363,16 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
   </div>
   <p id="status" role="status"></p>
 </footer>
+<div class="leaf-dock">
+<nav class="tabs lt-seg" role="tablist" aria-label="面板分页">
+  <span class="tab-indicator lt-ind" aria-hidden="true"></span>
+  <button type="button" role="tab" id="tab-generate" aria-controls="generate" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3l2.4 6.6L19 12l-6.6 2.4L10 21l-2.4-6.6L1 12l6.6-2.4Z M19 2v6m-3-3h6"/></svg>生成</button>
+  <button type="button" role="tab" id="tab-references" aria-controls="references" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Z M3 16l5-5 5 5 3-3 5 5 M16 8h.1"/></svg>参考图</button>
+  <button type="button" role="tab" id="tab-presets" aria-controls="presets" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>预设</button>
+  <button type="button" role="tab" id="tab-connection" aria-controls="connection" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6-6M10 6l2-2a5.65 5.65 0 0 1 8 8l-2 2M14 18l-2 2a5.65 5.65 0 0 1-8-8l2-2"/></svg>连接<span id="connectionDot" aria-hidden="true"></span></button>
+</nav>
+  <button type="button" id="quickSearch" aria-label="搜索预设" title="搜索预设"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
+</div>
 <dialog id="orderDialog" aria-labelledby="orderTitle">
   <div class="stack">
     <div class="bar"><h2 id="orderTitle">自定义排序</h2><button id="orderReset" class="link">恢复本组默认</button></div>
@@ -1430,7 +1485,8 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
 </dialog>
 <dialog id="studioDialog"><div class="bar"><h2 id="studioTitle"></h2><button id="studioClose">关闭</button></div><div id="studioBody"></div><p id="studioNote" role="status"></p></dialog>
 <script src="elements.js?v=2"></script>
-<script src="main.js?v=1.0.0.5beta-subject"></script><script src="pixels.js?v=subject1"></script><script src="studio.js?v=subject1"></script>
+<script src="main.js?v=1.0.0.5beta-frost"></script><script src="pixels.js?v=subject1"></script><script src="studio.js?v=compact2"></script>
+<script src="gradient.js" defer></script>
 </body>
 </html>
 

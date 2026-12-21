@@ -1,9 +1,10 @@
-﻿$exchangePage = New-Object Windows.Forms.Panel
+﻿$exchangePage = New-Object BridgeImagePage
 $exchangePage.Bounds = $workspace.Bounds
 $exchangePage.Anchor = $workspace.Anchor
+$exchangePage.BackColor = $theme.Canvas
 $exchangePage.Visible = $false
 $form.Controls.Add($exchangePage)
-$exchangeTitle = Add-Label '交接目录' 22 14 280 42 $exchangePage
+$exchangeTitle = Add-Label '交接目录' 22 14 190 42 $exchangePage
 $exchangeTitle.Font = $displayFont
 $jobBoard = Add-Button '任务看板' 410 18 125 $exchangePage
 $jobBoard.Anchor = 'Top,Right'
@@ -92,7 +93,7 @@ $grid = New-Object Windows.Forms.FlowLayoutPanel
 $grid.SetBounds(273,146,629,454)
 $grid.Anchor = 'Top,Bottom,Left,Right'
 $grid.AutoScroll = $true
-$grid.BackColor = [Drawing.Color]::Transparent
+$grid.BackColor = $theme.Canvas
 $exchangePage.Controls.Add($grid)
 $gridPrev = Add-Button '上一页' 706 616 92 $exchangePage
 $gridNext = Add-Button '下一页' 810 616 92 $exchangePage

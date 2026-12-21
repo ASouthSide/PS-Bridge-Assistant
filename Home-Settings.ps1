@@ -41,12 +41,28 @@ $latestPicture.SizeMode = 'Zoom'
 $latestPicture.BackColor = $theme.Surface
 $latestPicture.Cursor = [Windows.Forms.Cursors]::Hand
 $workspace.Controls.Add($latestPicture)
-$latestEmpty = Add-Label '生成后在此预览' 0 0 100 30 $latestPicture
+$latestEmpty = Add-Label '' 0 0 100 30 $latestPicture
 $latestEmpty.Dock = 'Fill'
 $latestEmpty.TextAlign = 'MiddleCenter'
 $latestEmpty.ForeColor = $theme.Muted
+$latestEmpty.AccessibleName = '暂无成图，打开成图预览'
+[BridgeGlass]::EmptyGallery($latestEmpty)
 foreach ($item in $latestTitle,$latestPicture,$latestEmpty) {
     $item.Add_Click({ Show-BridgePage $true; if ($resultSelect.Items.Count) { $resultSelect.SelectedIndex = 0 } })
+}
+# Leave room for the round refresh action only on rows reaching the bottom edge.
+function Get-OverviewRight([int]$bottom) {
+    $right=$workspace.ClientSize.Width-$cards.Left
+    $clearance=[int]($cards.Left/3)
+    if($refreshMeters -and $bottom -gt $refreshMeters.Top-$clearance){
+        return [Math]::Min($right,$refreshMeters.Left-$clearance)
+    }
+    return $right
+}
+function Set-OverviewPathBounds {
+    $right=Get-OverviewRight $directoryLabel.Bottom
+    $folderShortcut.Left=$right-$folderShortcut.Width
+    $directoryLabel.Width=$right-$directoryLabel.Left-[int][bool]$homeConfig.folder*($folderShortcut.Width+12)
 }
 function Update-HomeLayout {
     $items = $homeConfig.items
@@ -55,22 +71,35 @@ function Update-HomeLayout {
     $directoryLabel.Visible = 'path' -in $items
     $hasCards = [bool]($items -match '^(bridge|codex|gemini)$')
     $hasPath = 'path' -in $items -or $startButton.Enabled -or $homeConfig.folder
-    $usageState.height = if ('meters' -in $items -and $usageState.rows.Count) { 130 } else { 0 }
-    $top = 74
-    $height = [Math]::Max(20,$workspace.Height-137-$usageState.height-196*[int]$hasCards-52*[int]$hasPath)
+    # Use the controls' scaled bounds instead of reserving a fixed number of pixels.
+    $scale = $cards.Height/182.0
+    $hasMeters = 'meters' -in $items -and $usageState.rows.Count -gt 0
+    $compact = $hasMeters -and $hasCards -and ($logOn -or $photoOn) -and $workspace.ClientSize.Height -lt 590*$scale
+    $gap = [int]($(if($compact){7}else{14})*$scale)
+    $top=$title.Bottom+$gap
+    if($hasMeters){
+        # Preserve all four lines of each card and leave usable space below the log header.
+        $meterHeight=[int]($(if($compact){94}else{116})*$scale)
+        foreach($meter in $meterTiles){$meter.SetLayout($compact,$meterHeight)}
+    }
+    $usageState.height=if($hasMeters){$meterTiles[0].Height+$gap}else{0}
+    $cardHeight=if($hasCards){$cards.Height+$gap}else{0}
+    $pathHeight=if($hasPath){[Math]::Max($directoryLabel.Height,$startButton.Height)+$gap}else{0}
+    $height=[Math]::Max(($logHeader.Height+20),($workspace.ClientSize.Height-$top-$usageState.height-$cardHeight-$pathHeight-$gap))
     $contentTop = $top
     foreach ($part in (Get-LayoutOrder 'sections')) {
         if ($part -eq 3 -and $usageState.height) {
-            foreach ($meter in $meterTiles) { $meter.Box.Top = $top }
+            foreach ($meter in $meterTiles) { $meter.Top = $top }
             $top += $usageState.height
         }
-        if ($part -eq 0 -and $hasCards) { $cards.Top = $top; $top += 196 }
+        if ($part -eq 0 -and $hasCards) { $cards.Top = $top; $top += $cardHeight }
         if ($part -eq 1 -and $hasPath) {
             $directoryLabel.Top = $startButton.Top = $folderShortcut.Top = $top
-            $top += 52
+            $top += $pathHeight
         }
-        if ($part -eq 2 -and ($logOn -or $photoOn)) { $contentTop = $top; $top += $height+53 }
+        if ($part -eq 2 -and ($logOn -or $photoOn)) { $contentTop = $top; $top += $height+$gap }
     }
+    $cards.Width=(Get-OverviewRight $cards.Bottom)-$cards.Left
     Show-MeterTiles
     $top = $contentTop
     $folderShortcut.Visible = [bool]$homeConfig.folder
@@ -78,8 +107,8 @@ function Update-HomeLayout {
         $folderShortcut.Text = '打开  ' + (Split-Path -Leaf $homeConfig.folder)
         $tooltip.SetToolTip($folderShortcut,$homeConfig.folder)
     }
-    $directoryLabel.Width = $cards.Right - $directoryLabel.Left - [int][bool]$homeConfig.folder * 210
-    $width = $cards.Width
+    Set-OverviewPathBounds
+    $width = (Get-OverviewRight ($top+$height))-$cards.Left
     $photoWidth = if ($logOn -and $photoOn) { [int]($width * .32) } elseif ($photoOn) { $width } else { 0 }
     $logWidth = if ($photoOn -and $logOn) { $width - $photoWidth - 16 } else { $width }
     $left = $photoLeft = $cards.Left
@@ -87,15 +116,17 @@ function Update-HomeLayout {
         if ([array]::IndexOf($items,'log') -lt [array]::IndexOf($items,'latest')) { $photoLeft += $logWidth + 16 }
         else { $left += $photoWidth + 16 }
     }
-    $logTitle.Visible = $followLog.Visible = $logFrame.Visible = $logOn
-    $latestTitle.Visible = $latestPicture.Visible = $photoOn
-    $logTitle.Left = $left
-    $logTitle.Top = $followLog.Top = $top
-    $followLog.Left = $left + $logWidth - $followLog.Width
-    $logFrame.SetBounds($left,($top+39),$logWidth,$height)
-    $latestTitle.Left = $photoLeft
-    $latestTitle.Top = $top
-    $latestPicture.SetBounds($photoLeft,($top+39),$photoWidth,$height)
+    $logArea.Visible=$logOn
+    $latestTitle.Visible=$latestPicture.Visible=$photoOn
+    if($logOn){
+        $logArea.SetBounds($left,$top,$logWidth,$height)
+        $logTitle.Width=[Math]::Min(116,[Math]::Max(0,$logWidth-$followLog.Width-8))
+    }
+    if($photoOn){
+        $latestTitle.Left=$photoLeft
+        $latestTitle.Top=$top
+        $latestPicture.SetBounds($photoLeft,($top+$logHeader.Height),$photoWidth,($height-$logHeader.Height))
+    }
 }
 function Set-HomeModules {
     $cards.SuspendLayout()
@@ -114,53 +145,62 @@ function Set-HomeModules {
     $cards.ResumeLayout($true)
     Update-HomeLayout
 }
-$workspace.Add_Resize({ Update-HomeLayout })
+$workspace.Add_Resize({ if($workspace.Width -gt 300 -and $workspace.Height -gt 240){Update-HomeLayout} })
+$form.Add_Shown({Update-HomeLayout})
 $startButton.Add_EnabledChanged({ Update-HomeLayout })
 
-function Test-Motion {
-    $homeConfig.motion -and [Windows.Forms.SystemInformation]::IsMenuAnimationEnabled -and ![Windows.Forms.SystemInformation]::HighContrast
-}
+[BridgeMotion]::Enabled=[bool]$homeConfig.motion
 $motionTimer = New-Object Windows.Forms.Timer
 $motionTimer.Interval = 16
 $motion = @{clock=[Diagnostics.Stopwatch]::new(); target=$overview}
+function Finish-BridgeMotion {
+    $motionTimer.Stop()
+    if($motion.page -and $motion.page.Visible){$motion.page.Refresh()}
+    $motion.target.Controls.Add($selectionBar)
+    $selectionBar.SetBounds(1,[int](($motion.target.Height-20)/2),3,20)
+}
 $motionTimer.Add_Tick({
-    $t = [Math]::Min(1.0,$motion.clock.Elapsed.TotalMilliseconds/240.0)
-    $shift = [Math]::Pow((1-$t),4)
-    $selectionBar.Top = $motion.target.Top + 11 + [int]($motion.delta*$shift)
-    $motion.page.Left = $navigation.Right + 1 + [int](16*$shift)
-    if ($t -ge 1) {
-        $motionTimer.Stop()
-        $motion.page.Left = $navigation.Right + 1
-        $motion.target.Controls.Add($selectionBar)
-        $selectionBar.Location = [Drawing.Point]::new(1,11)
-    }
+    $ms=$motion.clock.Elapsed.TotalMilliseconds
+    if($ms -ge 530 -or ![BridgeMotion]::Active){Finish-BridgeMotion;return}
+    $end=$motion.target.Top+[int](($motion.target.Height-20)/2)
+    $lead=[BridgeMotion]::Lead($ms,250)
+    $trail=[BridgeMotion]::Spring(($ms-80),450)
+    $up=$end -lt $motion.startTop
+    $top=$motion.startTop+($end-$motion.startTop)*$(if($up){$lead}else{$trail})
+    $bottom=$motion.startBottom+($end+20-$motion.startBottom)*$(if($up){$trail}else{$lead})
+    $selectionBar.SetBounds($motion.target.Left+1,[int]$top,3,[Math]::Max(4,[int]($bottom-$top)))
 })
 function Show-BridgePage([bool]$showGallery,[switch]$Exchange) {
     $target = if ($Exchange) { $openButton } elseif ($showGallery) { $resultsButton } else { $overview }
     if ($showGallery) { Update-ResultList }
     if ($target -eq $motion.target) { return }
     $motionTimer.Stop()
-    $motion.delta = $motion.target.Top - $target.Top
+    $motion.startTop = $selectionBar.Top
+    if($selectionBar.Parent -ne $navigation){$motion.startTop+=$motion.target.Top}
+    $motion.startBottom=$motion.startTop+$selectionBar.Height
+    # Prepare the incoming children off screen. Keep native control positions fixed
+    # and animate only the selection indicator, including on interrupted transitions.
+    if ($Exchange) { Update-ResultList; Update-Exchange -Force }
+    $motion.page = if ($Exchange) { $exchangePage } elseif ($showGallery) { $gallery } else { $workspace }
     Set-ActivePage $motion.target $false
     $motion.target = $target
+    $navLeaf.Attach($target,$(if($Exchange){2}elseif($showGallery){1}else{0}))
     Set-ActivePage $target $true
-    $gallery.Visible = $showGallery
-    $workspace.Visible = !$showGallery -and !$Exchange
-    $exchangePage.Visible = [bool]$Exchange
-    if ($Exchange) { Update-ResultList -Force; Update-Exchange -Force }
-    $motion.page = if ($Exchange) { $exchangePage } elseif ($showGallery) { $gallery } else { $workspace }
-    $workspace.Left = $exchangePage.Left = $gallery.Left = $navigation.Right + 1
-    if (Test-Motion) {
+    $form.SuspendLayout()
+    try {
+        foreach ($page in $workspace,$gallery,$exchangePage) {
+            if ($page -ne $motion.page) { $page.Hide() }
+        }
+        $motion.page.Reveal()
+    } finally { $form.ResumeLayout($true) }
+    if ([BridgeMotion]::Active) {
         $navigation.Controls.Add($selectionBar)
         $selectionBar.BringToFront()
         $selectionBar.Left = $target.Left + 1
-        $selectionBar.Top = $target.Top + 11 + $motion.delta
+        $selectionBar.Top = $motion.startTop
         $motion.clock.Restart()
         $motionTimer.Start()
-    } else {
-        $target.Controls.Add($selectionBar)
-        $selectionBar.Location = [Drawing.Point]::new(1,11)
-    }
+    } else { Finish-BridgeMotion }
 }
 
 function Show-HomeSettings {
@@ -175,7 +215,7 @@ function Show-HomeSettings {
     $heading.Font = $displayFont
     $help = Add-Label '区内用上下按钮排序，跨区请选「自定义排序 → 主页区域」。额度卡片按 API 设置中勾选的服务显示。' 24 58 458 50 $win
     $help.ForeColor = $theme.Muted
-    $choices = New-Object Windows.Forms.CheckedListBox
+    $choices = New-Object BridgeChecklist
     $choices.SetBounds(24,108,316,164)
     $choices.Font = $headingFont
     $choices.BorderStyle = 'None'
@@ -184,12 +224,18 @@ function Show-HomeSettings {
     $up = Add-Button '上移' 356 118 126 $win
     $down = Add-Button '下移' 356 162 126 $win
     $reset = Add-Button '恢复默认' 356 220 126 $win
-    $animate = New-Object Windows.Forms.CheckBox
-    $animate.Text = '启用切换动画'
+    $motionRow = New-Object Windows.Forms.Panel
+    $motionRow.SetBounds(24,278,224,36)
+    $motionRow.BackColor = $theme.Surface
+    $win.Controls.Add($motionRow)
+    [BridgeGlass]::Round($motionRow,10,$true)
+    $animate = New-Object BridgeToggle
+    $animate.Text = '启用交互动画'
     $animate.Checked = $homeConfig.motion
-    $animate.SetBounds(24,274,232,30)
-    $appearance=Add-Button '背景与效果' 356 268 126 $win
-    $appearance.Add_Click({ [BridgeAppearance]::Edit($win) })
+    $animate.SetBounds(8,2,208,32)
+    $motionRow.Controls.Add($animate)
+    $appearance=Add-Button '背景与效果' 356 278 126 $win
+    $appearance.Add_Click({ [BridgeAppearance]::Edit($win); Update-DesignView })
     $choose = Add-Button '＋ 添加文件夹快捷入口' 24 322 224 $win
     $remove = Add-Button '移除入口' 356 322 126 $win
     $folderHint = Add-Label $homeConfig.folder 24 366 458 30 $win
@@ -204,7 +250,6 @@ function Show-HomeSettings {
         } finally { $picker.Dispose() }
     })
     $remove.Add_Click({ $folderHint.Text = '' })
-    $win.Controls.Add($animate)
     $groups = @(@('bridge','codex','gemini'),@('path'),@('log','latest'),@('meters'))
     $choiceGroups = @{}
     function Fill-Choices($selected) {
@@ -232,6 +277,7 @@ function Show-HomeSettings {
         $choices.SetItemChecked($dest,$active)
         $choices.SelectedIndex = $dest
     }
+    $choices.MoveRow=[Action[int,int]]{param($from,$to) Move-Choice ($to-$from)}
     $up.Add_Click({ Move-Choice -1 })
     $down.Add_Click({ Move-Choice 1 })
     $reset.Add_Click({ Fill-Choices @($modules.Keys); $animate.Checked = $true; $folderHint.Text = '' })
@@ -273,6 +319,7 @@ function Show-HomeSettings {
             }
             $homeConfig.items = $ids
             $homeConfig.motion = $animate.Checked
+            [BridgeMotion]::Enabled=$animate.Checked
             $homeConfig.folder = $folderHint.Text
             Set-HomeModules
             Show-BridgePage $false

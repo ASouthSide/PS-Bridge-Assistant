@@ -99,7 +99,7 @@ async function main() {
         const resolutionCode=src.slice(src.indexOf("function renderOutputMode("),src.indexOf('$("imageProvider").addEventListener("change", renderResolution)'));
         const results=await page.evaluate(code=>{
             const check=new Function("capabilities", "const $=id=>document.getElementById(id);"+
-                "const modes=['legacy'];let resolutionSignature='';const resolutionCapabilities=capabilities;"+
+                "const updateRunContext=()=>{};const modes=['legacy'];let resolutionSignature='';const resolutionCapabilities=capabilities;"+
                 "const preferences={getItem:()=>null};function option(field,value,text){field.add(new Option(text,value));}"+
                 code+";return (id)=>{document.getElementById('imageProvider').value=id;renderResolution();"+
                 "return {label:document.getElementById('model').selectedOptions[0].text,tiers:[...document.getElementById('resolution').options].map(o=>o.value)};};");

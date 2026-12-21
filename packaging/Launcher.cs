@@ -91,9 +91,13 @@ public sealed class BridgeApplication : Form {
             return 0;
         }catch{return 1;}
     }
+    // Let Windows render GDI text at display resolution while preserving the 96-DPI form layout.
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [STAThread] static int Main(string[] args) {
         if(args.Length==1 && args[0]=="--worker-vault")return ReadVault();
         bool test=args.Length==1 && args[0]=="--self-test";
+        try { SetProcessDpiAwarenessContext(new IntPtr(-5)); } catch(EntryPointNotFoundException) {}
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         try{

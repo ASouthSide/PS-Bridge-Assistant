@@ -26,8 +26,31 @@ function choice(parent,items,value){
     if(value!=null)e.value=value;return e;
 }
 function slider(parent,name,val,max=100,min=0){
-    const l=el(parent,"label",name),i=input(l,name,val,"range"),n=el(l,"span",val);
-    i.min=min;i.max=max;i.value=val;i.addEventListener("input",()=>n.textContent=i.value);return i;
+    const l=el(parent,"label",name,"ts"),track=el(l,"span","","ts-track");
+    const i=input(track,name,val,"range"),n=el(track,"span",val,"ts-bub");
+    i.min=min;i.max=max;i.value=val;
+    const fraction=()=>(+i.value-min)/(max-min||1);
+    let x=fraction(),v=0,last=0,frame=0;
+    function tilt(now){
+        const dt=Math.min(.05,(now-last)/1000);
+        last=now;
+        const target=fraction();
+        v+=((target-x)*120-v*14)*dt;
+        x+=v*dt;
+        if(!n.isConnected || prefersReducedMotion() || (Math.abs(v)<.002 && Math.abs(target-x)<.0005)){
+            x=target;v=0;frame=0;n.style.setProperty("--lean","0deg");return;
+        }
+        n.style.setProperty("--lean",Math.max(-28,Math.min(28,-v*36))+"deg");
+        frame=requestAnimationFrame(tilt);
+    }
+    function sync(){
+        const f=fraction();
+        n.textContent=i.value;
+        track.style.setProperty("--pos","calc("+100*f+"% + "+(11-22*f)+"px)");
+        if(prefersReducedMotion()){x=f;return}
+        if(!frame && f!==x){last=performance.now();frame=requestAnimationFrame(tilt)}
+    }
+    i.addEventListener("input",sync);sync();return i;
 }
 function open(title){
     $("studioTitle").textContent=title;box.replaceChildren();note("");if(!dlg.open)dlg.showModal();dlg.scrollTop=0;
@@ -214,11 +237,29 @@ function preset(v){
     if((data.variables||{})[v.name]||v.prompt.includes("{{"))setTimeout(()=>variables(v),0);
 }
 function findPreset(){
-    open("预设库");const r=row(),q=input(r,"输入名称、首字母或内容"),cat=choice(r,["全部","收藏","最近"]),list=el(box,"div");
+    open("预设库");const r=row(),q=input(r,"输入名称、首字母或内容"),cat=choice(r,["全部","收藏","最近"]);
+    bindRubberSearch(q);
+    const tags=el(box,"div","","chips"),selected=new Set(),list=el(box,"div");
+    tags.setAttribute("role","group");tags.setAttribute("aria-label","筛选分类，可多选，留空显示全部");
+    for(const name of presetCategories){
+        const chip=el(tags,"button",name,"chip");
+        chip.type="button";chip.setAttribute("aria-pressed","false");
+        const mark=document.createElement("b");
+        mark.innerHTML='<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="m4 12 5 5 11-11"/></svg>';
+        chip.prepend(mark);
+        chip.onclick=()=>{
+            const on=!selected.has(name);
+            if(on)selected.add(name);else selected.delete(name);
+            chip.classList.toggle("on",on);chip.setAttribute("aria-pressed",String(on));
+            if(!prefersReducedMotion())chip.animate([{transform:"scale(1)"},{transform:"scale(.9)"},{transform:"scale(1)"}],{duration:300});
+            render();
+        };
+    }
     const all=allPresets().map(v=>({v,text:(v.name+P.initials(v.name)+v.prompt).toLowerCase()}));
     function render(){
         list.replaceChildren();const fav=data.favorites||[],rec=data.recent||[];
-        const entries=all.filter(({v,text})=>text.includes(q.value.trim().toLowerCase())&&(cat.value==="全部"||(cat.value==="收藏"?fav:rec).includes(v.name)));
+        const entries=all.filter(({v,text})=>(!selected.size||selected.has(v.category||"我的"))&&text.includes(q.value.trim().toLowerCase())&&(cat.value==="全部"||(cat.value==="收藏"?fav:rec).includes(v.name)));
+        if(!entries.length)line("没有符合条件的预设",list);
         if(cat.value==="最近")entries.sort((a,b)=>rec.indexOf(a.v.name)-rec.indexOf(b.v.name));
         for(const {v} of entries){
             const a=el(list,"article"),rr=row(a);
@@ -378,7 +419,7 @@ async function tasks(){
 }
 async function board(library=false){
     open(library?"项目图库":"任务看板");
-    const r=row(),q=input(r,"项目 / 角色 / 预设 / 模型 / 日期");button(r,"刷新",()=>render());
+    const r=row(),q=input(r,"项目 / 角色 / 预设 / 模型 / 日期");bindRubberSearch(q);button(r,"刷新",()=>render());
     const list=el(box,"div");let busy=false;
     async function render(){
         if(busy)return;busy=true;
@@ -480,7 +521,13 @@ async function cache(){
         const j=new Entry(file(root,x.id)),a=el(box,"article"),r=row(a);line(displayTaskName(x.id)+" · "+mb(x.bytes)+" · 素材 "+mb(x.sourceBytes||0)+" · 预览 "+mb(x.previewBytes||0)+(s.candidates?.includes(x.id)?" · 清理候选":""),a);
         if(!disk.lstatSync(j.nativePath,{throwIfNoEntry:false})?.isDirectory())continue;
         button(r,x.locked?"解锁":"锁定",async()=>{if(x.locked)disk.unlinkSync(file(j,"keep-cache"));else await write(j,"keep-cache","1");note("已更改。等待助手重新统计。")});
-        if(!x.held)button(r,"移入回收站",async()=>{if(confirm("回收此任务及成图？"))await write(j,"evict-image-cache","1")});
+        if(!x.held&&!x.locked)button(r,"移入回收站",async()=>{
+            if(!confirm("回收此任务及成图？"))return;
+            if(disk.existsSync(file(j,"keep-cache")))throw Error("任务已锁定，请先解锁。");
+            await write(j,"evict-image-cache","1");
+            a.replaceChildren();line(displayTaskName(x.id)+" · 已提交清理请求",a);
+            showCacheFeedback();
+        });
     }
     el(box,"strong","回收站");const bin=new Entry(file(root,".ps-bridge-trash"));
     if(disk.lstatSync(bin.nativePath,{throwIfNoEntry:false})?.isDirectory())for(const j of await bin.getEntries())if(taskIdPattern.test(j.name)&&disk.lstatSync(j.nativePath).isDirectory()){
@@ -708,7 +755,7 @@ async function match(){
         guide.hidden=mode.value!=="subject";manual.hidden=mode.value!=="anchors";
         controls.hidden=mode.value!=="color";mesh.hidden=!["mesh","register","hybrid"].includes(mode.value);
         local.hidden=!["light","strong","lut","hybrid","register"].includes(mode.value);
-        details.parentElement.hidden=!["hybrid","register"].includes(mode.value);
+        details.closest(".ts").hidden=!["hybrid","register"].includes(mode.value);
         ref.disabled=mode.value==="lut";
     };mode.onchange=toggle;toggle();
     const token=Date.now()+"",r=row();let active=false,pending=Promise.resolve(),timer;

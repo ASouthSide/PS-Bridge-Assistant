@@ -5,17 +5,17 @@ try {
     $savedOrders = [IO.File]::ReadAllText($layoutPath) | ConvertFrom-Json
     foreach ($property in $savedOrders.PSObject.Properties) { $layoutOrders[$property.Name] = @($property.Value) }
 } catch {}
-# Keep legacy indices stable. New entries are inserted before the bottom two slots.
+# Retire slot 5 (refresh) without renumbering saved sidebar entries. New entries are inserted before the bottom two slots.
 $navItems = @($overview,$resultsButton,$openButton,$homeButton,$apiButton,
-              $refreshMeters,$guideButton,$feedbackButton,$authorText,$projectButton)
+              $null,$guideButton,$feedbackButton,$authorText,$projectButton)
 $requiredNavItems = @($feedbackButton,$authorText,$projectButton)
 $defaultOrders = @{
-    navigation = @(0,1,2,5,6,7,8,9,3,4)
+    navigation = @(0,1,2,6,7,8,9,3,4)
     sections = @(3,0,1,2)
 }
 $layoutGroups = [ordered]@{
     navigation = @('侧边导航') + @($navItems | ForEach-Object {
-        if ($_ -in $requiredNavItems) { $_.Text + '  · 常驻' } else { $_.Text }
+        if ($null -eq $_) { '' } elseif ($_ -in $requiredNavItems) { $_.Text + '  · 常驻' } else { $_.Text }
     })
     sections = @('主页区域','状态卡片','交接目录与快捷入口','日志与成图','额度与累计用量')
     geminiLinks = @('Gemini API 操作','限额','余额','账单')
@@ -37,7 +37,7 @@ function Get-LayoutOrder($groupId,[switch]$Default) {
     } | ForEach-Object { [int]$_ } | Select-Object -Unique)
     if ($Default -or !$saved.Count) { return $range }
     $missing = @($range | Where-Object { $_ -notin $saved })
-    if ($groupId -eq 'navigation' -and $saved.Count -eq 5 -and $missing.Count -and $missing[0] -eq 5) {
+    if ($groupId -eq 'navigation' -and $saved.Count -eq 5 -and $missing.Count -and $missing[0] -eq 6) {
         return $saved[0..2] + $missing + $saved[3..4]
     }
     if ($groupId -eq 'sections' -and 3 -in $missing) { return $missing + $saved }
@@ -64,15 +64,18 @@ function Set-ButtonOrder($groupId,$buttons,$positions) {
 $originalCopyItems = @($copyMenu.Items)
 function Set-NavigationOrder {
     $indices = @(Get-LayoutOrder 'navigation')
-    $step = [Math]::Min(48,[int][Math]::Floor(($navigation.Height-76)/$indices.Count))
+    $scale=$brand.Height/36.0
+    $first=$brand.Bottom+[int](22*$scale)
+    $margin=[int](4*$scale)
+    $step = [Math]::Min([int](48*$scale),[int][Math]::Floor(($navigation.Height-$first-$margin)/$indices.Count))
     $navigation.SuspendLayout()
     try {
         for ($i=0;$i -lt $indices.Count;$i++) {
             $control = $navItems[$indices[$i]]
             if ($control -in $requiredNavItems) { $control.Visible = $true }
             $control.Anchor = 'Top,Left'
-            $control.Top = if ($i -lt $indices.Count-2) { 74+$step*$i } else { $navigation.Height-4-$step*($indices.Count-$i) }
-            $control.Height = [Math]::Min(42,$step-2)
+            $control.Top = if ($i -lt $indices.Count-2) { ($first+$step*$i) } else { ($navigation.Height-$margin-$step*($indices.Count-$i)) }
+            $control.Height = [Math]::Min([int](42*$scale),$step-2)
             $control.TabIndex = $i
         }
     } finally { $navigation.ResumeLayout() }
@@ -89,13 +92,18 @@ function Set-DesktopOrder {
         $col++
     }
     $links.ResumeLayout()
+    $scale=$cards.Height/182.0
+    $edge=[int](24*$scale)
+    $gap=[int](10*$scale)
+    $albumWidth=[int](132*$scale)
+    $stride=$albumWidth+$gap
     $albumButtons = @($copyButton,$viewOriginal,$clearButton,$retryButton,$placeButton)
     $indices = @(Get-LayoutOrder 'albumActions')
     for ($i=0;$i -lt 5;$i++) {
         $control = $albumButtons[$indices[$i]]
         $control.Anchor = if ($i -lt 3) { 'Bottom,Left' } else { 'Bottom,Right' }
-        $control.Width = 132
-        $control.Left = if ($i -lt 3) { 24+142*$i } else { $gallery.Width-156-142*(4-$i) }
+        $control.Width = $albumWidth
+        $control.Left = if ($i -lt 3) { $edge+$stride*$i } else { $gallery.ClientSize.Width-$edge-$albumWidth-$stride*(4-$i) }
         $control.TabIndex = 5+$i
     }
     $copyMenu.Items.Clear()
@@ -104,32 +112,35 @@ function Set-DesktopOrder {
     $indices = @(Get-LayoutOrder 'albumPages')
     $pageButtons[$indices[0]].Anchor = 'Top,Left'
     $pageButtons[$indices[1]].Anchor = 'Top,Right'
-    Set-ButtonOrder 'albumPages' $pageButtons @(24,($gallery.Width-114))
-    $right = $exchangePage.Width-24
+    Set-ButtonOrder 'albumPages' $pageButtons @($edge,($gallery.ClientSize.Width-$edge-$pageButtons[$indices[1]].Width))
+    $right = $exchangePage.ClientSize.Width-$edge
     $tools = @($upDir,$reloadDir,$systemDir)
-    $left = $right-352
+    $left = $right-$upDir.Width-$reloadDir.Width-$systemDir.Width-2*$gap
     foreach ($index in (Get-LayoutOrder 'directory')) {
         $tools[$index].Left = $left
-        $left += $tools[$index].Width+10
+        $left += $tools[$index].Width+$gap
     }
-    Set-ButtonOrder 'directoryPages' @($gridPrev,$gridNext) @(($right-196),($right-92))
+    Set-ButtonOrder 'directoryPages' @($gridPrev,$gridNext) @(($right-$gridNext.Width-$gridPrev.Width-[int](12*$scale)),($right-$gridNext.Width))
     Update-HomeLayout
 }
 function Show-OrderSettings($owner) {
     $layoutWindow = New-BridgeDialog '自定义排序' 440 466
-    $scopeBox = New-Object Windows.Forms.ComboBox
+    $orderSearch = New-Object BridgeSearch
+    $orderSearch.SetBounds(24,12,392,42)
+    $layoutWindow.Controls.Add($orderSearch)
+    $scopeBox = New-Object BridgeCombo
     $scopeBox.DropDownStyle = 'DropDownList'
-    $scopeBox.SetBounds(24,28,392,32)
+    $scopeBox.SetBounds(24,66,392,32)
     $layoutWindow.Controls.Add($scopeBox)
-    $orderList = New-Object Windows.Forms.ListBox
-    $orderList.SetBounds(24,82,254,248)
+    $orderList = New-Object BridgeOrderList
+    $orderList.SetBounds(24,108,254,220)
     $orderList.BorderStyle = 'None'
     $orderList.IntegralHeight = $false
     $orderList.Font = $smallFont
     $layoutWindow.Controls.Add($orderList)
-    $moveUp = Add-Button '上移' 290 82 126 $layoutWindow
-    $moveDown = Add-Button '下移' 290 130 126 $layoutWindow
-    $defaultsButton = Add-Button '恢复本组默认' 290 198 126 $layoutWindow
+    $moveUp = Add-Button '上移' 290 108 126 $layoutWindow
+    $moveDown = Add-Button '下移' 290 154 126 $layoutWindow
+    $defaultsButton = Add-Button '恢复本组默认' 290 214 126 $layoutWindow
     $doneButton = Add-Button '完成' 290 406 126 $layoutWindow -Primary
     $doneButton.DialogResult = 'OK'
     $orderHint = Add-Label '' 24 338 392 60 $layoutWindow
@@ -139,8 +150,8 @@ function Show-OrderSettings($owner) {
     function Show-OrderList($position) {
         $id = $scopeKeys[$scopeBox.SelectedIndex]
         $orderHint.Text = if ($id -eq 'navigation') {
-            '标有「常驻」的三项可调整顺序，不能隐藏或删除。移动后自动保存。'
-        } else { '移动后自动保存。主页卡片和日志的顺序在主页组件中调整。' }
+            '标有「常驻」的三项可调整顺序，不能隐藏或删除。拖动或用箭头调整，自动保存。'
+        } else { '拖动或用箭头调整，自动保存。主页卡片和日志的顺序在主页组件中调整。' }
         $orderList.Items.Clear()
         foreach ($index in (Get-LayoutOrder $id)) { [void]$orderList.Items.Add($layoutGroups[$id][$index+1]) }
         $orderList.SelectedIndex = $position
@@ -152,7 +163,13 @@ function Show-OrderSettings($owner) {
         $dest = $pos+$step
         if (!$step) { $sequence = @(Get-LayoutOrder $id -Default); $dest = 0 }
         elseif ($pos -lt 0 -or $dest -lt 0 -or $dest -ge $sequence.Count) { return }
-        else { $sequence[$pos],$sequence[$dest] = $sequence[$dest],$sequence[$pos] }
+        else {
+            $ordered = [Collections.ArrayList]::new([object[]]$sequence)
+            $moving = $ordered[$pos]
+            $ordered.RemoveAt($pos)
+            $ordered.Insert($dest,$moving)
+            $sequence = $ordered.ToArray()
+        }
         try {
             Save-LayoutOrder $id $sequence
             Set-DesktopOrder
@@ -160,6 +177,24 @@ function Show-OrderSettings($owner) {
         } catch { $orderHint.Text = $_.Exception.Message }
     }
     $scopeBox.Add_SelectedIndexChanged({ Show-OrderList 0 })
+    $orderList.MoveRow=[Action[int,int]]{param($from,$to) Move-LayoutItem ($to-$from)}
+    $orderSearch.Field.Add_TextChanged({
+        $query=$orderSearch.Field.Text.Trim()
+        if(!$query){Show-OrderList 0;return}
+        foreach($key in $scopeKeys){
+            $group=$layoutGroups[$key]
+            $items=@(Get-LayoutOrder $key)
+            for($i=0;$i -lt $items.Count;$i++){
+                if(([string]$group[0]).IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+                   ([string]$group[$items[$i]+1]).IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0){
+                    $scopeBox.SelectedIndex=[array]::IndexOf($scopeKeys,$key)
+                    Show-OrderList $i
+                    return
+                }
+            }
+        }
+        $orderHint.Text='没有匹配的分组或选项。'
+    })
     $moveUp.Add_Click({ Move-LayoutItem -1 })
     $moveDown.Add_Click({ Move-LayoutItem 1 })
     $defaultsButton.Add_Click({ Move-LayoutItem 0 })

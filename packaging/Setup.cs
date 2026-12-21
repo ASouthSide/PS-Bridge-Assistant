@@ -62,7 +62,7 @@ class Setup : Form {
   BackColor=Color.FromArgb(245,246,250);ForeColor=Color.FromArgb(29,29,31);
   var brand=new PictureBox{Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom};brand.SetBounds(26,24,44,44);Controls.Add(brand);
   var title=new Label{Text="PS Bridge  1.0.0.5beta",Font=new Font("Microsoft YaHei",17,FontStyle.Bold)};title.SetBounds(82,27,400,43);Controls.Add(title);
-  text.SetBounds(30,82,590,88);
+  text.SetBounds(30,82,590,82);
   text.Text="安装桌面应用和 Photoshop 面板，保留已有设置。支持 Windows x64 和 Photoshop 2022–2026。将为当前用户启用 CEP 11 / 12 未签名扩展加载，请仅安装可信扩展。";
   location.Text=deploy.Home;
   try {exchange.Text=deploy.Exchange();}catch(IOException){exchange.Text="";}

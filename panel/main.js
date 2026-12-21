@@ -617,49 +617,52 @@ function refreshFoldBadges() {
         if (badge) badge.textContent = getFoldSummary(card);
     }
 }
-function animateCardFold(card, closed) {
-    if (!card.animate || prefersReducedMotion()) {
-        card.classList.toggle("folded", closed);
-        return;
-    }
-    if (card._foldAnim) { card._foldAnim.cancel(); card._foldAnim = null; }
-    const fromHeight = card.offsetHeight;
-    card.classList.toggle("folded", closed);
-    const toHeight = card.offsetHeight;
-    if (Math.abs(fromHeight - toHeight) < 2) return;
+function animateCardFold(card, closed, animate=true) {
+    const fromHeight=card.offsetHeight;
+    if(card._foldAnim)card._foldAnim.cancel();
+    card._foldAnim=null;
+    card.classList.remove("fold-animating");
+    if(card.tagName==="DETAILS")card.open=!closed;
+    else card.classList.toggle("folded",closed);
+    if(!animate || !card.animate || prefersReducedMotion())return;
+    const toHeight=card.offsetHeight;
+    if(Math.abs(fromHeight-toHeight)<2)return;
     card.classList.add("fold-animating");
-    const anim = card.animate(
-        [{ height: fromHeight + "px" }, { height: toHeight + "px" }],
-        { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
-    );
-    card._foldAnim = anim;
-    const cleanup = () => {
-        if (card._foldAnim === anim) card._foldAnim = null;
+    const anim=card._foldAnim=card.animate([{height:fromHeight+"px"},{height:toHeight+"px"}],
+        {duration:450,easing:"cubic-bezier(.34,1.3,.64,1)"});
+    anim.onfinish=anim.oncancel=()=>{
+        if(card._foldAnim!==anim)return;
+        card._foldAnim=null;
         card.classList.remove("fold-animating");
     };
-    anim.onfinish = cleanup;
-    anim.oncancel = cleanup;
-    if (!closed) {
-        const children = Array.from(card.children).filter(el => !el.classList.contains("fold-head") && !el.hidden);
-        children.forEach(el => {
-            el.animate(
-                [{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }],
-                { duration: 210, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
-            );
-        });
-    }
 }
 function installFolds() {
+    function collapseOthers(card){
+        for(const other of card.closest("section").querySelectorAll(".card")){
+            if(other!==card && (other.tagName==="DETAILS"?other.open:!other.classList.contains("folded")))
+                folds.get(other)?.(true);
+        }
+    }
     for (const card of document.querySelectorAll("main .card")) {
         const first = card.firstElementChild;
         const isBar = first.classList.contains("bar");
         const caption = isBar ? first.firstElementChild : first;
         const title = caption.textContent.trim();
         const key = "ps-gpt-fold-" + card.closest("section").id + "-" + title;
-        const folded = preferences.getItem(key) === "1";
+        const saved=preferences.getItem(key);
+        const folded=saved==null ? card!==card.closest("section").querySelector(".card") : saved==="1";
         if (card.tagName === "DETAILS") {
-            card.open = !folded;
-            card.addEventListener("toggle", () => preferences.setItem(key, card.open ? "0" : "1"));
+            card.open=!folded;
+            const change=closed=>{
+                if(!closed)collapseOthers(card);
+                animateCardFold(card,closed);
+                preferences.setItem(key,closed?"1":"0");
+            };
+            folds.set(card,change);
+            first.addEventListener("click",e=>{
+                if(e.target.closest("button"))return;
+                e.preventDefault();change(card.open);
+            });
             continue;
         }
         const head = isBar ? first : document.createElement("div");
@@ -675,6 +678,7 @@ function installFolds() {
         toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
         head.appendChild(toggle);
         const setFold = (closed, persist = true) => {
+            if(persist && !closed)collapseOthers(card);
             if (persist && !card.closest("section")?.hidden) animateCardFold(card, closed);
             else card.classList.toggle("folded", closed);
             badge.textContent = getFoldSummary(card);
@@ -707,37 +711,84 @@ function syncTabIndicator(instant = false) {
     const nav = document.querySelector(".tabs");
     const indicator = nav?.querySelector(".tab-indicator");
     const active = nav?.querySelector('[role="tab"][aria-selected="true"]');
-    if (!nav || !indicator || !active) return;
-    const x = active.offsetLeft - 3;
-    const w = active.offsetWidth;
-    if (w <= 0) return;
+    if (!indicator || !active || !active.offsetWidth) return;
+    const patterns = {generate:[10,7,7,14,24,32,38],references:[34,38,30,22,8,6,6],
+        presets:[14,8,6,16,26,34,40],connection:[22,30,38,34,24,14,8]};
+    const heights=patterns[active.getAttribute("aria-controls")];
+    if (!indicator.firstElementChild) indicator.innerHTML='<span class="lt-bars">'+ '<i></i>'.repeat(7)+'</span>';
+    indicator.querySelectorAll("i").forEach((bar,i)=>{
+        bar.style.height=heights[i]*.42+"px";
+        bar.style.transitionDelay=i*35+"ms";
+        bar.style.opacity=heights[i]>18?"1":".58";
+    });
+    const x=active.offsetLeft, forward=x>indicator.offsetLeft;
     nav.classList.add("has-indicator");
-    if (instant || !tabIndicatorReady || prefersReducedMotion()) {
-        const prev = indicator.style.transition;
-        indicator.style.transition = "none";
-        indicator.style.width = w + "px";
-        indicator.style.transform = "translate3d(" + x + "px, 0, 0)";
-        indicator.style.opacity = "1";
-        indicator.offsetWidth;
-        indicator.style.transition = prev;
-        tabIndicatorReady = true;
-        return;
+    indicator.style.transition=instant || !tabIndicatorReady || prefersReducedMotion() ? "none" :
+        (forward?"right":"left")+" .25s cubic-bezier(.5,0,.2,1), "+(forward?"left":"right")+" .45s var(--spring) .08s";
+    indicator.style.left=x+"px";
+    indicator.style.right=nav.clientWidth-x-active.offsetWidth+"px";
+    indicator.style.opacity="1";
+    tabIndicatorReady=true;
+}
+function installPanelDesign(){
+    const html=document.documentElement;
+    const theme=$("themeSwitch");
+    function updateHint(){
+        const next=html.dataset.design==="atlas"?"暖雾":"晴蓝";
+        theme.title="切换到 "+next+" · Shift + 单击"+(html.dataset.glass==="true"?"关闭":"开启")+"背景磨砂";
     }
-    indicator.style.width = w + "px";
-    indicator.style.transform = "translate3d(" + x + "px, 0, 0)";
-    indicator.style.opacity = "1";
+    function apply(design){
+        html.dataset.design=design;
+        theme.querySelector("span").textContent=design==="atlas"?"晴蓝":"暖雾";
+        updateHint();
+        requestAnimationFrame(()=>syncTabIndicator(true));
+    }
+    html.dataset.glass=String(preferences.getItem("ps-gpt-panel-frost")!=="0");
+    apply(preferences.getItem("ps-gpt-panel-design")==="native"?"native":"atlas");
+    theme.onclick=e=>{
+        if(e.shiftKey){
+            const enabled=html.dataset.glass!=="true";
+            html.dataset.glass=String(enabled);
+            preferences.setItem("ps-gpt-panel-frost",enabled?"1":"0");
+            updateHint();
+            return;
+        }
+        apply(html.dataset.design==="native"?"atlas":"native");
+        preferences.setItem("ps-gpt-panel-design",html.dataset.design);
+    };
+    $("layoutOptions").onclick=()=>$("pageSort").click();
+    $("quickSearch").onclick=()=>$("findPreset").click();
+    $("bridgeBadge").onclick=()=>{selectTab("connection");revealField("check")};
+    for(const row of document.querySelectorAll("#sourceChecks label,#sourceRedrawLabel")){
+        const input=row.querySelector("input"),label=document.createElement("span");
+        label.textContent=row.textContent.trim();
+        row.classList.add("ck-row");
+        row.replaceChildren(input,label,document.createElement("small"));
+        input.addEventListener("change",()=>{
+            if(!prefersReducedMotion())row.animate([0,5,-2,0].map(x=>({transform:"translateX("+x+"px)"})),{duration:450,easing:"ease-out"});
+        });
+    }
+    for(const track of [$("progressTrack"),$("repairProgressTrack")]){
+        track.classList.add("dom");
+        for(let i=0;i<8;i++){
+            const bar=document.createElement("i");
+            bar.style.setProperty("--fa",22+(7-i)*7+"deg");
+            bar.style.setProperty("--delay",i*.09+"s");
+            track.appendChild(bar);
+        }
+    }
 }
 function changePage(previous, next) {
     if (finishDeck) finishDeck();
     if (!previous || previous === next) return;
     const main = $("panelContent");
-    const offset = main.scrollTop;
+    const offset = previous.offsetTop - main.scrollTop;
     main.scrollTop = 0;
     if (!next.animate || prefersReducedMotion()) return;
-    const direction = tabs.findIndex(t => t.getAttribute("aria-controls") === next.id) >
-        tabs.findIndex(t => t.getAttribute("aria-controls") === previous.id) ? 1 : -1;
+    const order = Array.from(document.querySelectorAll('.tabs [role="tab"]'));
+    const direction = order.indexOf($("tab-" + next.id)) > order.indexOf($("tab-" + previous.id)) ? 1 : -1;
     previous.classList.add("deck-back");
-    previous.style.top = "calc(10px - " + offset + "px)";
+    previous.style.top = offset + "px";
     previous.setAttribute("aria-hidden", "true");
     previous.inert = true;
     next.classList.add("deck-front");
@@ -748,12 +799,12 @@ function changePage(previous, next) {
     const front = next.animate([
         { transform: "translate3d(" + (direction * 24) + "px, 4px, 0) scale(0.988)", opacity: 0.05 },
         { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 }
-    ], { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" });
+    ], { duration: 245, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" });
     const cards = Array.from(next.querySelectorAll(".card")).filter(c => !c.hidden).slice(0, 6);
     const cardAnims = cards.map((card, i) => card.animate([
         { transform: "translate3d(0, " + (6 + i * 2) + "px, 0)", opacity: 0.65 },
         { transform: "translate3d(0, 0, 0)", opacity: 1 }
-    ], { duration: 280, delay: i * 24, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" }));
+    ], { duration: 175, delay: i * 12, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" }));
     const finish = () => {
         if (finishDeck !== finish) return;
         finishDeck = null;
@@ -767,7 +818,9 @@ function changePage(previous, next) {
         cardAnims.forEach(a => a.cancel());
     };
     finishDeck = finish;
-    front.onfinish = finish;
+    // CEP can cancel a transition when docking or collapsing the host.
+    // In that case retire the outgoing page as well.
+    front.onfinish = front.oncancel = finish;
 }
 function selectTab(id, focus = false) {
     const current = document.querySelector('[role="tab"][aria-selected="true"]');
@@ -788,6 +841,7 @@ function selectTab(id, focus = false) {
         $(panelId).hidden = !selected && !$(panelId).classList.contains("deck-back");
         if (selected && focus) tab.focus();
     }
+    updateRunContext();
     requestAnimationFrame(() => { syncTabIndicator(); refreshFoldBadges(); });
 }
 const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
@@ -797,15 +851,37 @@ tabs.forEach(tab => {
         const offset = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
         if (!offset) return;
         event.preventDefault();
-        const next = tabs[(tabs.indexOf(tab) + offset + tabs.length) % tabs.length];
+        const order = Array.from(document.querySelectorAll('.tabs [role="tab"]'));
+        const next = order[(order.indexOf(tab) + offset + order.length) % order.length];
         selectTab(next.getAttribute("aria-controls"), true);
     });
 });
+function updateRunContext() {
+    const bar = $("runContext");
+    if (!bar) return;
+    bar.hidden = $("tab-generate").getAttribute("aria-selected") !== "true";
+    if (bar.hidden) return;
+    const flags = sourceMaterials($("kind").value);
+    const inputs = [flags.prompt && "提示词", flags.layer && "图层",
+        flags.selection && (flags.redraw ? "选区重绘" : "选区"),
+        flags.local && ("本地 " + references.length)].filter(Boolean);
+    const selected = $("imageProvider").selectedOptions[0];
+    const service = selected?.textContent.trim() || "选择出图服务";
+    const source = $("sourceJump");
+    source.dataset.empty = String(!inputs.length);
+    for (const [button, value, hint] of [[source, inputs.join(" · ") || "选择素材", "更改参考来源"],
+        [$("providerJump"), service, "更改出图服务"]]) {
+        button.querySelector("span").textContent = value;
+        button.title = hint + " · " + value;
+        button.setAttribute("aria-label", button.title);
+    }
+}
 function renderReferences() {
     const kind = $("kind").value;
     const source = sourceMaterials(kind);
     const photoshopImageCount = Number(source.layer) + Number(source.selection);
     syncSourceControls(source);
+    updateRunContext();
     $("referenceCount").textContent = String((source.local ? references.length : 0) + photoshopImageCount);
     $("referenceHelp").textContent = "本地参考图 " + references.length
         + " 张 · PNG、JPEG、BMP。超过 10 MB 会生成截图版。服务商的数量和总大小限制仍然适用"
@@ -1200,6 +1276,7 @@ async function getFolder() {
 let resolutionCapabilities = {};
 let resolutionSignature = "";
 function renderOutputMode(provider) {
+    updateRunContext();
     const field = $("model");
     const service = $("imageProvider").selectedOptions[0]?.textContent || "";
     const selected = field.value;
@@ -1537,6 +1614,15 @@ async function removeTask(job) {
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+function focusRunField(id) {
+    revealField(id);
+    const field = $(id);
+    field.focus({preventScroll:true});
+    // After unfolding, align the card with the top of the scroll area.
+    field.closest(".card").scrollIntoView({block:"start", behavior:prefersReducedMotion() ? "auto" : "smooth"});
+}
+bind("sourceJump", () => { selectTab("references"); focusRunField("sourcePrompt"); });
+bind("providerJump", () => focusRunField("imageProvider"));
 bind("jumpReferences", () => { selectTab("references", true); revealField("addReferences"); });
 bind("addReferences", async () => {
     const selection = await host("pickReferences", []);
@@ -2404,6 +2490,15 @@ function bindPlacementAnalysis() {
     psMode.onchange = () => changeMode(!psMode.checked);
     aiMode.onchange = () => changeMode(aiMode.checked);
 }
+function showCacheFeedback(){
+    document.querySelector(".cleanup-feedback")?.remove();
+    const status=document.createElement("div");
+    status.className="cleanup-feedback";
+    status.setAttribute("role","status");
+    status.innerHTML='<div class="td" aria-hidden="true"><div class="td-file"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 2h9l5 5v15H5zM14 2v6h5M8 12h8M8 16h6"/></svg></div><div class="td-can"><b class="td-lid"></b><div class="td-body"><i></i><i></i><i></i></div></div></div>已提交清理请求';
+    (document.querySelector("dialog[open]")||document.body).appendChild(status);
+    setTimeout(()=>status.remove(),prefersReducedMotion()?1800:3050);
+}
 function previewPlacement(entries, action = "") {
     const dialog = $("placementPreview");
     const image = $("previewImage");
@@ -2437,6 +2532,7 @@ function previewPlacement(entries, action = "") {
     function updateRepairProgress(stage,message) {
         const [step,title] = stageNames[stage];
         if (step !== null) currentStage = step;
+        progress.dataset.state=stage==="done"?"complete":stage==="error"?"error":"active";
         $("repairProgressStage").textContent = title;
         $("repairProgressFill").style.width = (currentStage / 4 * 100) + "%";
         $("repairProgressTrack").setAttribute("aria-valuenow", String(currentStage));
@@ -2526,6 +2622,7 @@ function previewPlacement(entries, action = "") {
                 await write(currentEntry().job,"evict-image-cache","1");
                 outcome = "abandoned";
                 dialog.close();
+                showCacheFeedback();
             } catch (error) {
                 $("previewError").textContent = "缓存清理失败：" + error.message;
             } finally {
@@ -3344,6 +3441,7 @@ for(const [id,title] of Object.entries({
 orderOption(categoryGroup,"选项 · 预设分类");
 registerCategoryOrder();
 function filterOrderGroups(){
+    if(!$("orderSearch").value && document.activeElement!==$("orderSearch"))$("orderSearch").parentElement.classList.remove("expanded");
     const menu=$("orderGroup"), query=$("orderSearch").value.trim().toLowerCase();
     let found=null;
     for(const item of menu.options){
@@ -3355,7 +3453,28 @@ function filterOrderGroups(){
     else if(!menu.value || menu.selectedOptions[0].hidden || menu.selectedOptions[0].disabled) menu.value=found.value;
     renderOrder();
 }
-$("orderSearch").oninput=filterOrderGroups;
+function bindRubberSearch(input){
+    const shell=document.createElement("div");
+    shell.className="rubber-search";
+    shell.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>';
+    input.before(shell);shell.appendChild(input);
+    input.type="search";
+    let anim;
+    function stretch(open){
+        shell.classList.toggle("expanded",open);
+        if(prefersReducedMotion()||!shell.animate)return;
+        const frames=open?[[0,.76,1],[.35,1.055,.9],[.59,.96,1.06],[.79,1.015,1],[1,1,1]]:
+            [[0,1,1],[.42,.69,1.06],[.71,.79,.96],[1,.76,1]];
+        if(anim)anim.cancel();
+        anim=shell.animate(frames.map(([offset,x,y])=>({offset,transform:"scale("+x+","+y+")",easing:"ease-in-out"})),{duration:open?680:480});
+    }
+    input.addEventListener("focus",()=>stretch(true));
+    input.addEventListener("blur",()=>{if(!input.value)stretch(false)});
+    shell.addEventListener("click",()=>input.focus());
+}
+bindRubberSearch($("orderSearch"));
+$("orderSearch").oninput=e=>{if(!e.isComposing)filterOrderGroups()};
+$("orderSearch").oncompositionend=filterOrderGroups;
 function renderOrder() {
     const unavailable=!$("orderGroup").value || $("orderGroup").selectedOptions[0].disabled;
     $("orderReset").disabled=unavailable;
@@ -3380,18 +3499,112 @@ function renderOrder() {
         row.appendChild(label);
     });
 }
+// Work in untransformed scroll coordinates so yielding neighbours cannot change the drop target.
+function forceReorder(handle,item,container,getItems,commit){
+    let drag=null,suppress=false;
+    function tick(now){
+        const d=drag;
+        if(!d||!d.started)return;
+        if(!item.isConnected||!container.offsetWidth){end(false);return}
+        const area=container.getBoundingClientRect(),x=d.x,y=d.y;
+        const inside=x>=area.left&&x<=area.right&&y>=area.top&&y<=area.bottom;
+        const scroll=Math.max(0,y-area.bottom+34)-Math.max(0,area.top+34-y);
+        if(inside&&scroll)container.scrollTop+=Math.sign(scroll)*Math.ceil(Math.abs(scroll)/5);
+        const shift=container.scrollTop-d.scroll;
+        const candidates=d.boxes.filter(r=>r.node!==item && x>=r.left-6 && x<=r.right+6);
+        const before=candidates.find(r=>y+shift<r.top+r.height/2);
+        const last=candidates[candidates.length-1];
+        const pos=before?before.index:last?last.index+1:d.from;
+        d.to=inside && candidates.length ? pos-(pos>d.from?1:0) : -1;
+        const dt=Math.min(.05,(now-d.last)/1000),steps=Math.max(1,Math.ceil(dt*240)),h=dt/steps;
+        d.last=now;
+        const own=d.boxes[d.from],delta=y-d.y0+shift;
+        for(const r of d.boxes){
+            if(r===own){
+                const dx=Math.max(area.left-r.left,Math.min(area.right-r.right,x-d.x0));
+                r.node.style.transform="translate("+dx+"px,"+delta+"px)";
+                continue;
+            }
+            const target=d.to<0?0:r.index>d.from&&r.index<=d.to?-1:r.index<d.from&&r.index>=d.to?1:0;
+            const goal=target*(own.height+own.gap);
+            const distance=Math.abs(own.top+delta+own.height/2-r.top-r.dy-r.height/2);
+            const overlap=Math.min(1,Math.max(0,((own.height+r.height)/2-distance)/r.height));
+            const omega=2*Math.PI/.3;
+            for(let j=0;j<steps;j++){
+                r.v+=((goal-r.dy)*omega*omega-2*.72*omega*r.v)*h;
+                r.dy+=r.v*h;r.press+=(overlap-r.press)*Math.min(1,h*30);
+            }
+            if(prefersReducedMotion()){r.dy=goal;r.press=0;}
+            const sameColumn=Math.abs(own.left-r.left)<8;
+            r.node.style.transform="translateY("+(sameColumn?r.dy:0)+"px) scale("+(1+r.press*.025)+","+(1-r.press*.22)+")";
+            r.node.style.filter=target?"brightness(1.06)":"";
+        }
+        if(!prefersReducedMotion())d.frame=requestAnimationFrame(tick);
+    }
+    function cancel(){end(false)}
+    function escape(e){if(e.key==="Escape"){e.preventDefault();end(false)}}
+    function end(save){
+        if(!drag)return;
+        const d=drag;
+        cancelAnimationFrame(d.frame);
+        if(d.started && save)tick(performance.now());
+        if(drag!==d)return;
+        drag=null;cancelAnimationFrame(d.frame);
+        window.removeEventListener("blur",cancel);
+        document.removeEventListener("keydown",escape,true);
+        if(!d.started)return;
+        suppress=true;
+        const start=item.getBoundingClientRect();
+        for(const r of d.boxes){
+            r.node.style.transform="";r.node.style.filter="";r.node.classList.remove("force-up");
+        }
+        const moved=save && d.to>=0 && d.to!==d.from;
+        const result=moved?commit(d.from,d.to,d.boxes):item;
+        if(result?.isConnected&&!prefersReducedMotion()){
+            const final=result.getBoundingClientRect();
+            result.animate([{transform:"translate("+(start.left-final.left)+"px,"+(start.top-final.top)+"px) scale(1.015)"},{transform:"none"}],{duration:300,easing:"cubic-bezier(.34,1.3,.64,1)"});
+        }
+    }
+    handle.addEventListener("click",e=>{
+        if(suppress&&e.detail){e.stopImmediatePropagation();e.preventDefault()}
+        suppress=false;
+    },true);
+    handle.onpointerdown=e=>{
+        if(drag||!e.isPrimary||e.button!==0||e.target.closest("button") && !handle.contains(e.target.closest("button")))return;
+        suppress=false;
+        const boxes=getItems().filter(n=>!n.hidden&&n.offsetHeight).map((node,index)=>{
+            const {top,left,right,height}=node.getBoundingClientRect();
+            return {node,index,top,left,right,height,dy:0,v:0,press:0,gap:parseFloat(getComputedStyle(node.parentElement).rowGap)||0};
+        });
+        const from=boxes.findIndex(r=>r.node===item);
+        if(from<0)return;
+        handle.setPointerCapture(e.pointerId);
+        drag={id:e.pointerId,x0:e.clientX,y0:e.clientY,boxes,from,to:from,scroll:container.scrollTop};
+        window.addEventListener("blur",cancel);
+        document.addEventListener("keydown",escape,true);
+    };
+    handle.onpointermove=e=>{
+        const d=drag;if(!d||e.pointerId!==d.id)return;
+        d.x=e.clientX;d.y=e.clientY;
+        if(!d.started){
+            if(Math.hypot(d.x-d.x0,d.y-d.y0)<5)return;
+            d.started=true;item.classList.add("force-up");d.last=performance.now();
+            tick(d.last);
+        }else if(prefersReducedMotion())tick(performance.now());
+    };
+    handle.onpointerup=e=>{
+        if(drag&&e.pointerId===drag.id){drag.x=e.clientX;drag.y=e.clientY;end(true)}
+    };
+    handle.onlostpointercapture=handle.onpointercancel=cancel;
+}
 function renderMoves(list, visible, move, addLabel) {
-    let dragged = -1;
     visible.forEach((title,i)=>{
         const row = document.createElement("div");
         row.className = "bar";
-        row.draggable = true;
         addLabel(row,title);
-        row.ondragstart = e=>{ dragged=i; e.dataTransfer.setData("text/plain",title); e.dataTransfer.effectAllowed="move"; };
-        row.ondragover = e=>{ if (dragged>=0) { e.preventDefault(); row.classList.add("over"); } };
-        row.ondragleave = ()=>row.classList.remove("over");
-        row.ondragend = ()=>{ dragged=-1; list.querySelectorAll(".over").forEach(el=>el.classList.remove("over")); };
-        row.ondrop = e=>{ e.preventDefault(); row.classList.remove("over"); move(dragged,i); };
+        forceReorder(row.firstElementChild,row,list,()=>Array.from(list.children),(from,to)=>{
+            move(from,to);return list.children[to];
+        });
         for (const delta of [-1,1]) {
             const button = document.createElement("button");
             button.textContent = delta<0?"↑":"↓";
@@ -3432,95 +3645,14 @@ function installCardGrips(page) {
         grip.title="拖动调整「"+labels[index]+"」的位置，单击打开排序";
         grip.setAttribute("aria-label",grip.title);
         head.appendChild(grip);
-        let drag=null, moved=false;
-        grip.onclick=e=>{
-            e.preventDefault();
-            e.stopPropagation();
-            if(moved && e.detail) return;
-            openPageOrder(page);
-        };
-        function locate() {
-            const area=main.getBoundingClientRect();
-            const d=drag;
-            d.dest=-1;
-            d.line.hidden=true;
-            if(d.x<area.left || d.x>area.right || d.y<area.top || d.y>area.bottom) return;
-            const single=page!=="generate" || !window.matchMedia("(min-width:720px)").matches;
-            const candidates=nodes.filter(node=>{
-                if(node.hidden) return false;
-                const r=node.parentElement.getBoundingClientRect();
-                return single || (d.x>=r.left-6 && d.x<=r.right+6);
-            }).sort((a,b)=>a.getBoundingClientRect().top-b.getBoundingClientRect().top);
-            if(!candidates.length) return;
-            const before=candidates.find(node=>{
-                const r=node.getBoundingClientRect();
-                return d.y<r.top+r.height/2;
-            });
-            const target=before || candidates[candidates.length-1];
-            const rect=target.getBoundingClientRect();
-            const pos=order.indexOf(ids[nodes.indexOf(target)])+(before?0:1);
-            d.dest=pos-(pos>d.from?1:0);
-            if(d.dest===d.from) return;
-            const edge=before?rect.top-6:rect.bottom+4;
-            d.line.style.cssText="left:"+rect.left+"px;width:"+rect.width+"px;top:"+Math.max(area.top,Math.min(area.bottom-3,edge))+"px";
-            d.line.hidden=false;
-        }
-        function tick(){
-            const area=main.getBoundingClientRect();
-            const y=drag.y;
-            if(y>=area.top && y<=area.bottom){
-                const dy=Math.max(0,y-area.bottom+42)-Math.max(0,area.top+42-y);
-                if(dy) main.scrollTop+=Math.sign(dy)*Math.ceil(Math.abs(dy)/4);
-            }
-            locate();
-            drag.frame=requestAnimationFrame(tick);
-        }
-        function finish(commit) {
-            if(!drag) return;
-            const d=drag;
-            drag=null;
-            cancelAnimationFrame(d.frame);
-            d.line.remove();
-            card.classList.remove("moving-card");
-            window.removeEventListener("blur",cancel);
-            document.removeEventListener("keydown",escape);
-            if(commit && moved && d.dest>=0 && d.from!==d.dest) {
-                order.splice(d.dest,0,order.splice(d.from,1)[0]);
-                apply(true);
-                head.scrollIntoView({block:"nearest"});
-            }
-        }
-        function cancel(){finish(false);}
-        function escape(e){if(e.key==="Escape") cancel();}
-        grip.onpointerdown=e=>{
-            if(!e.isPrimary || e.button!==0 || drag) return;
-            moved=false;
-            grip.setPointerCapture(e.pointerId);
-            const line=document.createElement("div");
-            line.className="card-insert";
-            line.hidden=true;
-            document.body.appendChild(line);
-            drag={id:e.pointerId,x:e.clientX,y:e.clientY,from:order.indexOf(ids[index]),dest:-1,line};
-            window.addEventListener("blur",cancel);
-            document.addEventListener("keydown",escape);
-        };
-        grip.onpointermove=e=>{
-            if(!drag || e.pointerId!==drag.id) return;
-            if(!moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5) return;
-            drag.x=e.clientX;
-            drag.y=e.clientY;
-            if(!moved) {
-                moved=true;
-                card.classList.add("moving-card");
-                tick();
-            }
-        };
-        grip.onpointerup=e=>{
-            if(!drag || e.pointerId!==drag.id) return;
-            if(moved){ drag.x=e.clientX; drag.y=e.clientY; locate(); }
-            finish(true);
-        };
-        grip.onlostpointercapture=grip.onpointercancel=cancel;
+        grip.onclick=e=>{e.preventDefault();e.stopPropagation();openPageOrder(page)};
+        forceReorder(grip,card,main,()=>order.map(id=>nodes[ids.indexOf(id)]),(from,to,boxes)=>{
+            const positions=boxes.map(r=>order.indexOf(ids[nodes.indexOf(r.node)]));
+            const visible=positions.map(i=>order[i]);
+            visible.splice(to,0,visible.splice(from,1)[0]);
+            positions.forEach((pos,i)=>order[pos]=visible[i]);
+            apply(true);head.scrollIntoView({block:"nearest"});return card;
+        });
     });
 }
 installFolds();
@@ -3595,6 +3727,7 @@ function installAppleUX() {
     refreshFoldBadges();
 }
 installAppleUX();
+installPanelDesign();
 
 
 

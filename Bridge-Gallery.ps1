@@ -1,6 +1,6 @@
 ﻿$results = Join-Path $root 'results'
 $album = @{files=@();stamp='';selected='';latest='';busy=$false;pending='';nextScan=[datetime]::MinValue}
-$gallery = New-Object Windows.Forms.Panel
+$gallery = New-Object BridgeImagePage
 $gallery.Bounds = $workspace.Bounds
 $gallery.Anchor = $workspace.Anchor
 $gallery.BackColor = $theme.Canvas
@@ -13,7 +13,7 @@ $folderButton.Anchor = 'Top,Right'
 $previous = Add-Button '上一张' 24 70 90 $gallery
 $nextImage = Add-Button '下一张' 812 70 90 $gallery
 $nextImage.Anchor = 'Top,Right'
-$resultSelect = New-Object Windows.Forms.ComboBox
+$resultSelect = New-Object BridgeCombo
 $resultSelect.DropDownStyle = 'DropDownList'
 $resultSelect.FlatStyle = 'Flat'
 $resultSelect.SetBounds(126,75,674,30)
@@ -191,6 +191,7 @@ $viewOriginal.Add_Click({
 $picture.Add_DoubleClick({ $viewOriginal.PerformClick() })
 $copyMenu = New-Object Windows.Forms.ContextMenuStrip
 $copyMenu.Font = $form.Font
+[BridgeGlass]::Menu($copyMenu)
 foreach ($label in '复制图片','复制文件','复制路径','复制提示词') {
     $copyItem = $copyMenu.Items.Add($label)
     $copyItem.Add_Click({
@@ -299,8 +300,8 @@ function Show-RepeatDialog($entry) {
     $heading.Font = $displayFont
     [void](Add-Label '出图供应商' 24 63 240 24 $win)
     [void](Add-Label '参考方式' 288 63 268 24 $win)
-    $serviceBox = New-Object Windows.Forms.ComboBox
-    $modeBox = New-Object Windows.Forms.ComboBox
+    $serviceBox = New-Object BridgeCombo
+    $modeBox = New-Object BridgeCombo
     $serviceBox.SetBounds(24,92,250,30)
     $modeBox.SetBounds(288,92,272,30)
     foreach ($box in $serviceBox,$modeBox) { $box.DropDownStyle = 'DropDownList'; $win.Controls.Add($box) }
@@ -369,6 +370,7 @@ function Clear-AlbumCache($entry,[bool]$recycle) {
             if($progress.stage -ne 'done'){throw '仅已完成的成图可移入回收站。'}
             $mode=if($recycle){'1'}else{'keep-archive'}
             [IO.File]::WriteAllText((Join-Path $job 'evict-image-cache'),$mode)
+            [BridgeFeedback]::Recycled($gallery,'已提交清理请求')
             $notice.Text='已提交回收请求，稍后可在插件「连接 → 成图缓存」恢复。'
             return
         }
@@ -378,6 +380,7 @@ function Clear-AlbumCache($entry,[bool]$recycle) {
     if ($recycle) {
         Add-Type -AssemblyName Microsoft.VisualBasic
         [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($entry.FullName,'OnlyErrorDialogs','SendToRecycleBin','ThrowException')
+        [BridgeFeedback]::Recycled($gallery,'成图已移入回收站')
     }
     $notice.Text = if ($recycle) { '已清理缓存，成图已移到回收站。' } else { '已提交缓存清理，成图备份已保留。' }
 }

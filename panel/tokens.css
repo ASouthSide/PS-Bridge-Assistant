@@ -1,0 +1,92 @@
+/* Shared light palette. The Windows view reads these same named values. */
+:root {
+  --native-surface: #FFF9F2;
+  --native-inset: #F7EDE0;
+  --native-selected: #F6E3C7;
+  --native-hover: #F9EFDF;
+  --native-accent: #8C5418;
+  --atlas-surface: #F6FAFF;
+  --atlas-inset: #E9F1FC;
+  --atlas-selected: #D8E9FF;
+  --atlas-hover: #E4EFFF;
+  --atlas-accent: #105EB3;
+  --native-frost: #FFF8F1;
+  --native-bloom: #F8CC99;
+  --native-haze: #E9DDFD;
+  --native-cool: #BFE3DF;
+  --atlas-frost: #F3F8FF;
+  --atlas-bloom: #ABCFFF;
+  --atlas-haze: #D6CEFF;
+  --atlas-cool: #A9EAE4;
+  --native-canvas: #F4EEE6;
+  --native-well: #F7F1EA;
+  --native-line: #DCDCD8;
+  --native-ink: #111113;
+  --native-muted: #6E6E73;
+  --native-tertiary: #B4B4B9;
+  --native-tint: #B4791F;
+  --native-glow: #F2C97A;
+  --native-mist: #DCE5EB;
+  --native-glass: rgba(255,255,255,.72);
+  --native-clear: rgba(255,255,255,.50);
+  --native-rim: #FFFFFF;
+  --atlas-tint: #0A84FF;
+  --atlas-navy: #1A1F6E;
+  --atlas-indigo: #2A1E8C;
+  --atlas-crimson: #B3122E;
+  --atlas-red-end: #7E0C22;
+  --atlas-teal: #0E6B6B;
+  --atlas-teal-end: #0A4C57;
+  --atlas-live: #30B45A;
+  --atlas-canvas: #EAF3FF;
+  --atlas-well: #EFF5FD;
+  --atlas-chip: #F1F1F4;
+  --atlas-line: #E6E6EB;
+  --atlas-ink: #0B0B0F;
+  --atlas-text: #1C1C22;
+  --atlas-muted: #6E6E76;
+  --atlas-tertiary: #A2A2AA;
+  --atlas-control: #FFFFFF8C;
+  --atlas-nav: #F2F2F5D9;
+  --sheet-radius: 22px;
+  --passport-radius: 18px;
+  --tile-radius: 14px;
+  --native-panel: 26px;
+  --native-hero: 28px;
+  --native-tile: 24px;
+  --glass-blur: 24px;
+  --glass-shadow: 0 10px 30px rgba(17,17,19,.07);
+  --chrome-shadow: 0 4px 12px rgba(0,0,0,.08);
+  --dock-ink: #485064;
+  --dock-selected: #131A26;
+  --dock-fill: linear-gradient(155deg, #ffffffa8, #ffffff58 68%, #ffffff80);
+  --dock-rim: #ffffffcc;
+  --dock-sheen: #ffffff8c;
+  --dock-shadow: 0 4px 12px #27376116, 0 1px 3px #27376114;
+  --dock-pill: linear-gradient(155deg, #fff, #ffffffde);
+  --dock-pill-shadow: 0 2px 6px #17264a1a, inset 0 1px 1px #fff;
+  --tab-height: 62px;
+  --gutter: 16px;
+  --section-inset: 20px;
+  --number-font: "Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+}
+@media(max-width:330px){ :root { --gutter:10px; --section-inset:12px; --tab-height:54px; } }
+@media(prefers-color-scheme:dark) {
+  :root {
+    --native-surface:#302921; --native-inset:#3B312A; --native-selected:#55412C; --native-hover:#493929; --native-accent:#F1BA75;
+    --atlas-surface:#1D2634; --atlas-inset:#253247; --atlas-selected:#29496F; --atlas-hover:#273C5B; --atlas-accent:#89BFFF;
+    --dock-ink:#E2E5EC;
+    --dock-fill:linear-gradient(155deg, #292a30bc, #17181dbd 68%, #22232bac);
+    --dock-rim:#ffffff21;
+    --dock-sheen:#ffffff0d;
+    --dock-shadow:0 4px 12px #0004, 0 1px 3px #0003;
+    --dock-pill:linear-gradient(155deg, #fff, #eeeff3);
+    --dock-pill-shadow:0 2px 6px #0004, inset 0 1px 1px #fff;
+    --native-canvas:#0B0B0D; --native-well:#2A2A2E; --native-line:#303034; --native-ink:#F5F5F7;
+    --native-muted:#98989F; --native-tertiary:#4A4A50; --native-tint:#E9B45C; --native-glow:#F3CB84;
+    --native-mist:#141A20; --native-glass:rgba(44,44,48,.60); --native-clear:rgba(44,44,48,.40);
+    --native-rim:rgba(255,255,255,.18); --atlas-canvas:#111114; --atlas-well:#1C1C21;
+    --atlas-chip:#222228; --atlas-line:#2C2C33; --atlas-ink:#F5F5F7; --atlas-text:#E4E4E9;
+    --atlas-muted:#9A9AA3; --atlas-tertiary:#62626B; --atlas-control:#2A2A30B3; --atlas-nav:#1E1E24D9;
+  }
+}

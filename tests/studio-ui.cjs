@@ -4,7 +4,7 @@ const browser=await chromium.launch({executablePath:"C:/Program Files (x86)/Micr
 try{
 const page=await browser.newPage({viewport:{width:380,height:700}});
 const errors=[];page.on("pageerror",e=>errors.push(e.stack));
-await page.route("**/*",r=>r.request().url()==="https://example.invalid/"?r.fulfill({contentType:"text/html",body:fs.readFileSync("panel/index.html","utf8").replace(/<script src=.*?<\/script>/g,"")}):r.abort());
+await page.route("**/*",r=>["tokens.css","themes.css","shader-native.png","shader-atlas.png"].includes(new URL(r.request().url()).pathname.slice(1))?r.fulfill({path:"panel"+new URL(r.request().url()).pathname}):r.request().url()==="https://example.invalid/"?r.fulfill({contentType:"text/html",body:fs.readFileSync("panel/index.html","utf8").replace(/<script src=.*?<\/script>/g,"")}):r.abort());
 await page.goto("https://example.invalid/");
 await page.evaluate(()=>{
 const files=new Map();

@@ -1,0 +1,19 @@
+{
+  "name": "ps-bridge-background",
+  "private": true,
+  "scripts": {
+    "background": "node packaging/background.cjs"
+  },
+  "dependencies": {
+    "@react-three/fiber": "^9.8.2",
+    "@shadergradient/react": "^2.4.20",
+    "camera-controls": "^3.1.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "0.169.0",
+    "three-stdlib": "^2.36.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

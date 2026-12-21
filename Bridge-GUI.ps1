@@ -60,20 +60,44 @@ $panelEvents = New-Object 'System.Collections.Generic.Queue[string]'
 
 function Get-Color([string]$hex) { [Drawing.ColorTranslator]::FromHtml($hex) }
 $theme = @{
-    Canvas = Get-Color '#F5F6FA'
-    Navigation = Get-Color '#ECEFF5'
-    Selected = Get-Color '#DCEBFF'
+    Canvas = Get-Color '#F4F7FB'
+    Navigation = Get-Color '#EDF2F9'
+    Selected = Get-Color '#D5E7FF'
     Surface = Get-Color '#FFFFFF'
-    Inset = Get-Color '#F4F6FA'
-    Border = Get-Color '#D6DDE8'
-    Text = Get-Color '#1D1D1F'
-    Muted = Get-Color '#6E6E73'
-    Accent = Get-Color '#007AFF'
+    Inset = Get-Color '#EFF4FB'
+    Border = Get-Color '#CDD9EA'
+    Text = Get-Color '#172238'
+    Muted = Get-Color '#54647A'
+    Accent = Get-Color '#075FC5'
     Primary = Get-Color '#FFFFFF'
-    Hover = Get-Color '#E3E9F3'
-    Warning = Get-Color '#B26A00'
+    Hover = Get-Color '#E0EAF7'
+    Warning = Get-Color '#925200'
     Error = Get-Color '#D70015'
 }
+[BridgeGlass]::LoadDesign((Join-Path $PSScriptRoot 'panel'))
+$designFile=Join-Path $env:LOCALAPPDATA 'PS-GPT-Bridge\desktop-design.txt'
+function Set-BridgePalette([bool]$native) {
+    [BridgeGlass]::Native=$native
+    $theme.Canvas=[BridgeGlass]::Tone('canvas','#FFFFFF')
+    $theme.Navigation=[BridgeGlass]::Tone('well','#F5F5F8')
+    $theme.Border=[BridgeGlass]::Tone('line','#E6E6EB')
+    $theme.Text=[BridgeGlass]::Tone('ink','#0B0B0F')
+    $theme.Muted=[BridgeGlass]::Tone('muted','#6E6E76')
+    $theme.Accent=[BridgeGlass]::Accent
+    $theme.Surface=[BridgeGlass]::Paper
+    $theme.Inset=[BridgeGlass]::Inset
+    $theme.Selected=[BridgeGlass]::Wash
+    $theme.Hover=[BridgeGlass]::Tone('hover','#E4EFFF')
+}
+$nativeStartup=$false
+if([IO.File]::Exists($designFile)){
+    try {
+        $designLines=[IO.File]::ReadAllLines($designFile)
+        $nativeStartup=$designLines[0] -eq 'native'
+        [BridgeGlass]::Frost=$designLines[1] -ne 'off'
+    } catch {}
+}
+Set-BridgePalette $nativeStartup
 $form = if ($BridgeWindow) { $BridgeWindow } else { New-Object Windows.Forms.Form }
 $form.Text = 'PS Bridge'
 $form.Icon = [Drawing.Icon]::new((Join-Path $PSScriptRoot 'bridge.ico'),32,32)
@@ -83,16 +107,16 @@ $form.ClientSize = [Drawing.Size]::new(1114, 678)
 $form.MinimumSize = [Drawing.Size]::new(1004, 548)
 $form.BackColor = $theme.Navigation
 $form.ForeColor = $theme.Text
-$form.Font = [Drawing.Font]::new('Microsoft YaHei', 10)
-$headingFont = [Drawing.Font]::new('Microsoft YaHei', 11, [Drawing.FontStyle]::Bold)
-$displayFont = [Drawing.Font]::new('Microsoft YaHei', 16, [Drawing.FontStyle]::Bold)
-$smallFont = [Drawing.Font]::new('Microsoft YaHei', 9.5)
+$form.Font = [Drawing.Font]::new('Microsoft YaHei UI', 10)
+$headingFont = [Drawing.Font]::new('Microsoft YaHei UI', 11, [Drawing.FontStyle]::Bold)
+$displayFont = [Drawing.Font]::new('Microsoft YaHei UI', 16, [Drawing.FontStyle]::Bold)
+$smallFont = [Drawing.Font]::new('Microsoft YaHei UI', 9.5)
 
 $navigation = New-Object Windows.Forms.Panel
 $navigation.SetBounds(0, 0, 187, 678)
 $navigation.Anchor = 'Top, Bottom, Left'
 $form.Controls.Add($navigation)
-$workspace = New-Object Windows.Forms.Panel
+$workspace = New-Object BridgePage
 $workspace.SetBounds(188, 0, 926, 678)
 $workspace.Anchor = 'Top, Bottom, Left, Right'
 $workspace.BackColor = $theme.Canvas
@@ -109,25 +133,27 @@ function Add-Label($value, $x, $y, $width, $height, $parent = $workspace) {
 }
 
 function Add-Button($value, $x, $y, $width, $parent = $workspace, [switch]$Primary) {
-    $button = New-Object Windows.Forms.Button
+    $button = New-Object BridgeButton
     $button.Text = $value
     $button.SetBounds($x, $y, $width, 36)
     $button.FlatStyle = 'Flat'
     $button.FlatAppearance.BorderColor = $theme.Border
     $button.FlatAppearance.MouseOverBackColor = $theme.Hover
+    $button.FlatAppearance.MouseDownBackColor = $theme.Selected
     $button.BackColor = $theme.Surface
     $button.Cursor = [Windows.Forms.Cursors]::Hand
     if ($Primary) {
         $button.BackColor = $theme.Accent
         $button.ForeColor = $theme.Primary
         $button.FlatAppearance.BorderSize = 0
-        $button.FlatAppearance.MouseOverBackColor = Get-Color '#0066D6'
-        $button.FlatAppearance.MouseDownBackColor = Get-Color '#0055B8'
+        $button.FlatAppearance.MouseOverBackColor = $theme.Accent
+        $button.FlatAppearance.MouseDownBackColor = $theme.Accent
     }
     $parent.Controls.Add($button)
     $button
 }
 
+$navFont = [Drawing.Font]::new('Microsoft YaHei UI', 10.5)
 $script:navIcons = @{}
 function New-NavGlyphBitmap($glyph, $color) {
     $icon = [Drawing.Bitmap]::new(32, 22)
@@ -147,16 +173,19 @@ function New-NavGlyphBitmap($glyph, $color) {
 
 function Set-NavigationItem($button, $glyph, [switch]$Selected) {
     $button.Height = 42
+    $button.UseCompatibleTextRendering = $false
+    $button.Font = $navFont
     $button.TextAlign = 'MiddleLeft'
     $button.Padding = [Windows.Forms.Padding]::new(12,0,0,0)
     $button.FlatAppearance.BorderSize = 0
     $button.BackColor = if ($Selected) { $theme.Selected } else { $theme.Navigation }
     $button.FlatAppearance.MouseOverBackColor = $theme.Hover
+    $button.FlatAppearance.MouseDownBackColor = $theme.Selected
     $button.ImageAlign = 'MiddleLeft'
     $button.TextImageRelation = 'ImageBeforeText'
-    $normalIcon = New-NavGlyphBitmap $glyph (Get-Color '#555B66')
+    $normalIcon = New-NavGlyphBitmap $glyph (Get-Color '#475D7A')
     $activeIcon = New-NavGlyphBitmap $glyph $theme.Accent
-    $script:navIcons[$button] = @{ Normal = $normalIcon; Active = $activeIcon }
+    $script:navIcons[$button] = @{ Normal = $normalIcon; Active = $activeIcon; Glyph = $glyph }
     $button.Image = if ($Selected) { $activeIcon } else { $normalIcon }
 }
 
@@ -170,7 +199,8 @@ $logo.Add_Paint({
 })
 $navigation.Controls.Add($logo)
 $brand = Add-Label 'PS Bridge' 48 16 137 36 $navigation
-$brand.Font = $headingFont
+$brand.UseCompatibleTextRendering=$false
+$brand.Font = [Drawing.Font]::new('Microsoft YaHei UI', 12, [Drawing.FontStyle]::Bold)
 $overview = Add-Button '运行概览' 8 74 171 $navigation
 Set-NavigationItem $overview 0xE80F -Selected
 $overview.Add_Click({ Show-BridgePage $false; Refresh-BridgeWindow; Request-CodexUsageRefresh })
@@ -178,11 +208,12 @@ $selectionBar = New-Object Windows.Forms.Panel
 $selectionBar.SetBounds(1, 11, 3, 20)
 $selectionBar.BackColor = $theme.Accent
 $overview.Controls.Add($selectionBar)
-$navBold = [Drawing.Font]::new($form.Font,[Drawing.FontStyle]::Bold)
+$navLeaf=New-Object BridgeLeaf
+$navLeaf.Attach($overview,0)
 function Set-ActivePage($item,[bool]$active) {
     $item.BackColor = if ($active) { $theme.Selected } else { $theme.Navigation }
     $item.ForeColor = if ($active) { $theme.Accent } else { $theme.Text }
-    $item.Font = if ($active) { $navBold } else { $form.Font }
+    $item.Font = $navFont
     $item.FlatAppearance.MouseOverBackColor = if ($active) { $theme.Selected } else { $theme.Hover }
     if ($script:navIcons.ContainsKey($item)) {
         $pair = $script:navIcons[$item]
@@ -198,12 +229,15 @@ $apiButton = Add-Button 'API 设置' 8 622 171 $navigation
 Set-NavigationItem $apiButton 0xE713
 $apiButton.Anchor = 'Bottom, Left'
 
-$title = Add-Label '运行概览' 22 14 260 42
+$title = Add-Label '运行概览' 22 14 110 42
 $title.Font = $displayFont
 $detection = Add-Label '自动检测已开启' 724 20 178 32
 $detection.Anchor = 'Top, Right'
 $detection.TextAlign = 'MiddleRight'
 $detection.ForeColor = $theme.Muted
+$detection.Font = $smallFont
+$detection.AutoEllipsis = $true
+[BridgeGlass]::Indicator($detection)
 
 $cards = New-Object Windows.Forms.TableLayoutPanel
 $cards.SetBounds(24, 74, 878, 182)
@@ -222,8 +256,11 @@ function Add-DashboardCard($column, $titleText) {
     $panel.BackColor = $theme.Surface
     [BridgeGlass]::Surface($panel,$true)
     $cards.Controls.Add($panel, $column, 0)
-    $heading = Add-Label $titleText 16 10 ($panel.Width - 32) 28 $panel
+    [BridgeGlass]::MetricIcon($panel, $column)
+    $heading = Add-Label $titleText 48 9 ($panel.Width - 58) 28 $panel
     $heading.Anchor = 'Top, Left, Right'
+    $heading.AutoEllipsis = $true
+    if ($column -eq 2) { $heading.Width = $panel.Width - 118 }
     $heading.Font = $headingFont
     $panel
 }
@@ -233,26 +270,28 @@ $usageCard = Add-DashboardCard 1 'Codex 剩余用量'
 $geminiCard = Add-DashboardCard 2 'Gemini API'
 $geminiCard.Margin = [Windows.Forms.Padding]::new(6, 0, 0, 0)
 
-$status = Add-Label '' 16 42 ($bridgeCard.Width - 32) 36 $bridgeCard
+$status = Add-Label '' 16 44 ($bridgeCard.Width - 32) 36 $bridgeCard
 $status.Anchor = 'Top, Left, Right'
 $status.Font = $displayFont
-$details = Add-Label '' 16 78 ($bridgeCard.Width - 32) 44 $bridgeCard
-$panelLabel = Add-Label '' 16 125 ($bridgeCard.Width - 32) 48 $bridgeCard
+$details = Add-Label '' 16 82 ($bridgeCard.Width - 32) 40 $bridgeCard
+$panelLabel = Add-Label '' 16 124 ($bridgeCard.Width - 32) 48 $bridgeCard
 foreach ($line in $details, $panelLabel) {
     $line.Anchor = 'Top, Left, Right'
     $line.AutoEllipsis = $true
     $line.Font = $smallFont
     $line.ForeColor = $theme.Muted
 }
-$appUsage = Add-Button 'App 用量 ↗' ($geminiCard.Width - 106) 10 96 $geminiCard
+$appUsage = Add-Button 'App ↗' ($geminiCard.Width - 67) 9 57 $geminiCard
 $appUsage.Anchor = 'Top, Right'
 $appUsage.Height = 28
 $appUsage.Font = $smallFont
 $appUsage.ForeColor = $theme.Accent
+$appUsage.BackColor = $theme.Inset
+
 $appUsage.FlatAppearance.BorderSize = 0
 $geminiCost = Add-Label '' 16 42 ($geminiCard.Width - 32) 30 $geminiCard
 $geminiCost.Anchor = 'Top, Left, Right'
-$geminiCost.Font = $headingFont
+$geminiCost.Font = [Drawing.Font]::new('Microsoft YaHei UI',11.5,[Drawing.FontStyle]::Bold)
 $geminiCost.ForeColor = $theme.Accent
 $geminiQuota = Add-Label '' 16 72 ($geminiCard.Width - 32) 55 $geminiCard
 $geminiQuota.Anchor = 'Top, Left, Right'
@@ -286,14 +325,22 @@ $usageLabel.Anchor = 'Top, Left, Right'
 $usageLabel.ForeColor = $theme.Muted
 $usageRows = @(foreach ($top in 42, 108) {
     $width = $usageCard.Width - 32
-    $usageLine = Add-Label '' 16 $top $width 40 $usageCard
+    $usageLine = Add-Label '' 16 $top ($width - 72) 40 $usageCard
+    $usageLine.ForeColor = $theme.Muted
+    $percentValue = Add-Label '' ($usageCard.Width - 82) $top 66 28 $usageCard
+    $percentValue.Anchor = 'Top, Right'
+    $percentValue.Font = [Drawing.Font]::new('Microsoft YaHei UI',12,[Drawing.FontStyle]::Bold)
+    $percentValue.TextAlign = 'MiddleRight'
+    $percentValue.ForeColor = $theme.Accent
+    $percentValue.Visible = $false
     $usageLine.Anchor = 'Top, Left, Right'
     $usageLine.Font = $smallFont
+    $usageLine.AutoEllipsis = $true
     $usageLine.Visible = $false
     $track = New-Object Windows.Forms.Panel
-    $track.SetBounds(16, $top + 45, $width, 8)
+    $track.SetBounds(16, $top + 46, $width, 6)
     $track.Anchor = 'Top, Left, Right'
-    $track.BackColor = Get-Color '#E3E8F0'
+    $track.BackColor = $theme.Selected
     $track.Visible = $false
     $fill = New-Object Windows.Forms.Panel
     $fill.Dock = 'Left'
@@ -304,32 +351,57 @@ $usageRows = @(foreach ($top in 42, 108) {
         $sender.Controls[0].Width = [int]($sender.ClientSize.Width * [double]$sender.Tag / 100)
     })
     $usageCard.Controls.Add($track)
-    [pscustomobject]@{ Label = $usageLine; Track = $track; Fill = $fill }
+    [pscustomobject]@{ Label = $usageLine; Percent = $percentValue; Track = $track; Fill = $fill }
 })
 
 $startButton = Add-Button '启动助手' 24 274 108 -Primary
-$directoryLabel = Add-Label $root 146 275 756 34
+$directoryLabel = Add-Button $root 146 275 756
+$directoryLabel.Height = 36
+$directoryLabel.TextAlign = 'MiddleLeft'
+$directoryLabel.ImageAlign = 'MiddleLeft'
+$directoryLabel.TextImageRelation = 'ImageBeforeText'
+$directoryLabel.Padding = [Windows.Forms.Padding]::new(9,0,8,0)
+$directoryLabel.Image = New-NavGlyphBitmap 0xE8B7 $theme.Accent
+$directoryLabel.AccessibleName = "浏览交接目录 $root"
+$directoryLabel.UseMnemonic = $false
+$directoryLabel.Font = $smallFont
+$directoryLabel.FlatAppearance.BorderSize = 0
+$directoryLabel.BackColor = $theme.Surface
 $directoryLabel.Anchor = 'Top, Left, Right'
 $directoryLabel.AutoEllipsis = $true
 $directoryLabel.ForeColor = $theme.Muted
 $tooltip = New-Object Windows.Forms.ToolTip
-$tooltip.SetToolTip($directoryLabel, $root)
+$tooltip.SetToolTip($appUsage,'查看 Gemini App 用量')
+$tooltip.SetToolTip($directoryLabel, "浏览交接目录 · $root")
 $tooltip.SetToolTip($appUsage, '在 Gemini 的设置中查看用量限制')
-$logTitle = Add-Label '运行日志' 22 327 120 28
-$logTitle.Font = $headingFont
-$followLog = New-Object Windows.Forms.CheckBox
-$followLog.Text = '跟随最新日志'
-$followLog.Checked = $true
-$followLog.ForeColor = $theme.Muted
-$followLog.SetBounds(776, 327, 126, 28)
-$followLog.Anchor = 'Top, Right'
-$workspace.Controls.Add($followLog)
-$logFrame = New-Object Windows.Forms.Panel
-$logFrame.SetBounds(24, 366, 878, 288)
-$logFrame.Anchor = 'Top, Bottom, Left, Right'
-$logFrame.BackColor = $theme.Surface
-$logFrame.Padding = [Windows.Forms.Padding]::new(14,12,10,12)
-$workspace.Controls.Add($logFrame)
+# A single layout unit keeps the log header outside the scrolling text.
+$logArea = New-Object Windows.Forms.Panel
+$logArea.SetBounds(24,327,580,300)
+$logArea.BackColor='Transparent'
+$workspace.Controls.Add($logArea)
+$logHeader=New-Object Windows.Forms.Panel
+$logHeader.Dock='Top'
+$logHeader.Height=40
+$logHeader.BackColor='Transparent'
+$logHeader.Padding=[Windows.Forms.Padding]::new(0,0,0,8)
+$logTitle=Add-Label '运行日志' 0 0 116 32 $logHeader
+$logTitle.Font=$headingFont
+$logTitle.Dock='Left'
+$followLog=New-Object BridgeToggle
+$followLog.Text='跟随最新日志'
+$followLog.Checked=$true
+$followLog.ForeColor=$theme.Muted
+$followLog.Width=168
+$followLog.Dock='Right'
+$logHeader.Controls.Add($followLog)
+$logFrame=New-Object Windows.Forms.Panel
+$logFrame.Dock='Fill'
+$logFrame.BackColor=$theme.Surface
+$logFrame.Padding=[Windows.Forms.Padding]::new(14,12,10,12)
+$logArea.Controls.Add($logFrame)
+$logArea.Controls.Add($logHeader)
+[BridgeGlass]::EnableDoubleBuffer($logArea)
+[BridgeGlass]::EnableDoubleBuffer($logHeader)
 $logView = New-Object BridgeLogView
 $logView.AccessibleName = '运行日志'
 $logFrame.Controls.Add($logView)
@@ -341,7 +413,7 @@ foreach ($row in $usageRows) {
 
 function Show-UsageError {
     foreach ($row in $usageRows) {
-        $row.Label.Visible = $false
+        $row.Percent.Visible = $row.Label.Visible = $false
         $row.Track.Visible = $false
     }
     $usageLabel.Text = '暂时无法读取用量，稍后自动重试。'
@@ -366,7 +438,7 @@ function Update-CodexUsage {
             for ($i = 0; $i -lt $usageRows.Count; $i++) {
                 $row = $usageRows[$i]
                 $window = $windows[$i]
-                $row.Label.Visible = [bool]$window
+                $row.Percent.Visible = $row.Label.Visible = [bool]$window
                 $row.Track.Visible = [bool]$window
                 if (!$window) { continue }
                 $minutes = $window.durationMinutes
@@ -377,7 +449,11 @@ function Update-CodexUsage {
                 $reset = if ($window.resetsAt) {
                     [DateTimeOffset]::FromUnixTimeSeconds($window.resetsAt).ToLocalTime().ToString('MM-dd HH:mm') + ' 重置'
                 }
-                $row.Label.Text = "$duration · 剩余 $($window.remainingPercent)%`r`n$reset"
+                $row.Label.Text = "$duration`r`n$reset"
+                $row.Percent.Text = "$($window.remainingPercent)%"
+                $row.Percent.AccessibleName = "$duration 剩余 $($window.remainingPercent)%"
+                $row.Percent.ForeColor = if ($window.remainingPercent -le 10) { $theme.Warning } else { $theme.Accent }
+                $row.Fill.BackColor = $row.Percent.ForeColor
                 $row.Track.Tag = [double]$window.remainingPercent
                 $row.Fill.Width = [int]($row.Track.ClientSize.Width * $row.Track.Tag / 100)
             }
@@ -504,79 +580,70 @@ function Read-BridgeState {
 }
 
 $usageState = @{height=0;page=0;rows=@();stamp=''}
-$meterBack = Add-Button '‹' 522 18 36
-$meterPage = Add-Label '' 560 18 110 36
-$meterPage.TextAlign = 'MiddleCenter'
+$meterBack = New-Object BridgeMeterArrow
+$meterBack.Text = '‹'
+$meterBack.SetBounds(522,18,36,36)
+$meterBack.AccessibleName = '上一页服务用量'
+$meterPage = New-Object BridgeMeterCounter
+$meterPage.SetBounds(560,18,110,36)
 $meterPage.ForeColor = $theme.Muted
-$meterForward = Add-Button '›' 672 18 36
+$meterForward = New-Object BridgeMeterArrow
+$meterForward.Text = '›'
+$meterForward.SetBounds(672,18,36,36)
+$meterForward.AccessibleName = '下一页服务用量'
 foreach ($part in $meterBack,$meterPage,$meterForward) {
     $part.Anchor = 'Top,Right'
     $part.Visible = $false
+    $workspace.Controls.Add($part)
 }
-$meterBack.AccessibleName = '上一页服务用量'
-$meterForward.AccessibleName = '下一页服务用量'
-$meterForward.Font = $meterBack.Font = $displayFont
 $meterTiles = @(foreach ($i in 0..2) {
-    $tile = New-Object Windows.Forms.Panel
+    $tile = New-Object BridgeMeterCard
+    $tile.Name="meter-$i"
     $tile.SetBounds(24,74,280,116)
-    $tile.BackColor = $theme.Surface
-    $tile.Visible = $false
-    [BridgeGlass]::Surface($tile,$true)
+    $tile.Font=$smallFont
+    $tile.HeadingFont=$headingFont
+    $tile.Visible=$false
     $workspace.Controls.Add($tile)
-    $caption = Add-Label '' 16 8 248 26 $tile
-    $caption.Font = $headingFont
-    $balance = Add-Label '' 16 36 248 24 $tile
-    $balance.ForeColor = $theme.Accent
-    $totals = Add-Label '' 16 62 248 22 $tile
-    $tokenText = Add-Label '' 16 84 248 22 $tile
-    foreach ($part in $caption,$balance,$totals,$tokenText) {
-        $part.Anchor = 'Top,Left,Right'
-        $part.AutoEllipsis = $true
-    }
-    foreach ($part in $balance,$totals,$tokenText) { $part.Font = $smallFont }
-    $totals.ForeColor = $tokenText.ForeColor = $theme.Muted
-    [pscustomobject]@{Box=$tile;Caption=$caption;Balance=$balance;Totals=$totals;Tokens=$tokenText}
+    $tile
 })
 function Show-MeterTiles {
     $rows = $usageState.rows
     if ('meters' -notin $homeConfig.items) { $rows = @() }
-    $capacity = if ($workspace.Width -lt 900) { 2 } else { 3 }
+    $capacity = if ($workspace.Width -lt 900*($cards.Height/182.0)) { 2 } else { 3 }
     $pages = [Math]::Max(1,[int][Math]::Ceiling($rows.Count/$capacity))
     $usageState.page = [Math]::Max(0,[Math]::Min([int]$usageState.page,($pages-1)))
     $offset = $usageState.page*$capacity
     $count = [Math]::Min($capacity,($rows.Count-$offset))
-    $meterBack.Visible = $meterForward.Visible = $meterPage.Visible = $pages -gt 1
     $meterPage.Text = "用量  $($usageState.page+1) / $pages"
     $meterBack.Enabled = $usageState.page -gt 0
     $meterForward.Enabled = $usageState.page -lt ($pages-1)
+    $meterBack.Visible = $meterForward.Visible = $meterPage.Visible = $pages -gt 1
     $columns = [Math]::Max(1,[Math]::Min($capacity,$rows.Count))
-    $span = ($workspace.Width-36)/$columns
+    $gap=[int]($cards.Left/2)
+    $rowRight=Get-OverviewRight $meterTiles[0].Bottom
+    $span=($rowRight-$cards.Left+$gap)/$columns
     for ($i=0; $i -lt 3; $i++) {
         $tile = $meterTiles[$i]
-        if ($i -ge $count) { $tile.Box.Visible = $false; continue }
+        if ($i -ge $count) { $tile.Visible = $false; continue }
         $item = $rows[$i+$offset]
         $x = [int]($i*$span)
-        $tile.Box.SetBounds((24+$x),$tile.Box.Top,([int](($i+1)*$span)-$x-12),116)
-        $tile.Caption.Text = $item.name
+        $tile.SetBounds(($cards.Left+$x),$tile.Top,([int](($i+1)*$span)-$x-$gap),$tile.Height)
         $limits = @()
         if ($item.totalCap) { $limits += "总剩余 $($item.totalLeft)/$($item.totalCap) 次" }
         if ($item.cap) { $limits += "月剩余 $($item.left)/$($item.cap) 次" }
         if ($item.budget) { $limits += $item.budget }
         if ($item.quota -ne '平台额度未提供' -or !$limits.Count) { $limits += $item.quota }
-        $tile.Balance.Text = $limits -join ' · '
-        $tile.Balance.ForeColor = if ($tile.Balance.Text -eq '平台额度未提供') { $theme.Muted } else { $theme.Accent }
-        $tile.Totals.Text = if ($item.unavailable) { '本机统计不可用' } else { "本月 $($item.current) 次    ·    累计 $($item.total) 次" }
-        $tile.Tokens.Text = if ($item.reported) { '{0:N0} tokens  ·  {1} 次有数据' -f $item.tokens,$item.reported }
+        $balance = $limits -join ' · '
+        $totals = if ($item.unavailable) { '本机统计不可用' } else { "本月 $($item.current) 次    ·    累计 $($item.total) 次" }
+        $tokens = if ($item.reported) { '{0:N0} tokens  ·  {1} 次有数据' -f $item.tokens,$item.reported }
             elseif (!$item.unavailable) { '未提供 token 统计' } else { '' }
-        foreach ($part in $tile.Caption,$tile.Balance,$tile.Totals,$tile.Tokens) {
-            $tooltip.SetToolTip($part,$part.Text)
-        }
-        $tile.Box.Visible = $true
+        $tile.Bind($item.name,$balance,$totals,$tokens)
+        if ($tooltip.GetToolTip($tile) -ne $tile.AccessibleName) { $tooltip.SetToolTip($tile,$tile.AccessibleName) }
+        $tile.Visible = $true
     }
 }
 $meterBack.Add_Click({ $usageState.page--; Show-MeterTiles })
 $meterForward.Add_Click({ $usageState.page++; Show-MeterTiles })
-$workspace.Add_Resize({ Show-MeterTiles })
 function Update-ServiceUsage($rows) {
     $visibleRows = @($rows | Where-Object { $_.pinned })
     $key = ConvertTo-Json -InputObject $visibleRows -Compress -Depth 3
@@ -588,6 +655,7 @@ function Update-ServiceUsage($rows) {
 function Update-BridgeStatus {
     $state = Read-BridgeState
     Update-ServiceUsage $state.imageCapabilities.serviceUsage
+    Update-QuotaButton $state
     $usage = $state.imageCapabilities.geminiApiUsage
     $geminiCost.Text = if ($null -ne $usage.monthlyUsd) { '本月估算  ${0:F4}' -f $usage.monthlyUsd } else { '本月估算  —' }
     $budgetText = if ($usage.unavailable) { '本机费用记录不可用' }
@@ -618,15 +686,15 @@ function Update-BridgeStatus {
 
     $stateTitle = '已停止'
     $stateDetail = '点击「启动助手」后，回到 Photoshop 的桥接面板使用。'
-    $color = '#6E6E73'
+    $color = '#54647A'
     if ($locked -and $fresh -and $state.provider -eq 'codex') {
         $stateTitle = '运行中'
         $stateDetail = "$($state.message)  最近响应 $($updated.ToLocalTime().ToString('HH:mm:ss'))"
-        $color = if ($state.available) { '#248A3D' } else { '#B26A00' }
+        $color = if ($state.available) { '#127344' } else { '#925200' }
     } elseif ($locked -or $script:launchProcess) {
         $stateTitle = '等待助手响应'
         $stateDetail = '正在等待交接目录中的 Codex 后台更新状态。'
-        $color = '#B26A00'
+        $color = '#925200'
     } elseif ($script:launchError) {
         $stateTitle = '启动失败'
         $stateDetail = $script:launchError
@@ -635,10 +703,12 @@ function Update-BridgeStatus {
     $status.Text = $stateTitle
     $status.ForeColor = [Drawing.ColorTranslator]::FromHtml($color)
     $details.Text = $stateDetail
+    $wasEnabled = $startButton.Enabled
     $startButton.Enabled = !$locked -and !$script:launchProcess
     $startButton.Visible = $startButton.Enabled
+    if ($startButton.Enabled -ne $wasEnabled) { Update-HomeLayout }
     $directoryLabel.Left = if ($startButton.Enabled) { $startButton.Right + 14 } else { $cards.Left }
-    $directoryLabel.Width = $cards.Right - $directoryLabel.Left - [int][bool]$homeConfig.folder * 210
+    Set-OverviewPathBounds
 }
 
 $startButton.Add_Click({
@@ -679,6 +749,80 @@ $directoryLabel.Add_Click({ $openButton.PerformClick() })
 [BridgeGlass]::Round($workspace,18,$false)
 [BridgeGlass]::Round($gallery,18,$false)
 [BridgeGlass]::Round($selectionBar,2,$false)
+$styleButton=Add-Button '晴蓝  ⇄' 136 17 90
+$styleButton.AccessibleName='切换晴蓝和暖雾主题'
+$tooltip.SetToolTip($styleButton,'点击切换主题，Shift + 点击切换磨砂效果')
+function Save-BridgeDesign([bool]$native,[bool]$frost) {
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($designFile))
+    $name=if($native){'native'}else{'atlas'}
+    $glass=if($frost){'on'}else{'off'}
+    $tmp=$designFile+'.'+[guid]::NewGuid().ToString('N')
+    [IO.File]::WriteAllLines($tmp,[string[]]@($name,$glass))
+    if([IO.File]::Exists($designFile)){[IO.File]::Replace($tmp,$designFile,[NullString]::Value)}
+    else{[IO.File]::Move($tmp,$designFile)}
+}
+function Update-DesignView {
+    $native=[BridgeGlass]::Native
+    $styleButton.Text=if($native){'暖雾  ⇄'}else{'晴蓝  ⇄'}
+    $title.ForeColor=$theme.Text
+    $detection.ForeColor=$theme.Muted
+    $meterPage.ForeColor=$detection.ForeColor
+    $form.Invalidate($true)
+}
+function Update-DesignControls($container,$previous) {
+    foreach($part in $container.Controls){
+        $fg=$part.ForeColor.ToArgb(); $bg=$part.BackColor.ToArgb()
+        foreach($key in 'Text','Muted','Accent','Border','Selected','Navigation','Hover','Inset','Canvas','Surface'){
+            if($fg -eq $previous[$key].ToArgb()){$part.ForeColor=$theme[$key]}
+            if($bg -eq $previous[$key].ToArgb()){$part.BackColor=$theme[$key]}
+        }
+        if($part -is [Windows.Forms.Button]){
+            $part.FlatAppearance.BorderColor=$theme.Border
+            $part.FlatAppearance.MouseDownBackColor=if($part.BackColor -eq $theme.Accent){$theme.Accent}else{$theme.Selected}
+            $part.FlatAppearance.MouseOverBackColor=if($part.BackColor -eq $theme.Accent){$theme.Accent}else{$theme.Hover}
+        }
+        if($part.HasChildren){Update-DesignControls $part $previous}
+    }
+}
+$styleButton.Add_Click({
+    if([Windows.Forms.Control]::ModifierKeys -band [Windows.Forms.Keys]::Shift){
+        try {
+            $frost=![BridgeGlass]::Frost
+            Save-BridgeDesign ([BridgeGlass]::Native) $frost
+            [BridgeGlass]::Frost=$frost
+            $form.Invalidate($true)
+        } catch {
+            [void][Windows.Forms.MessageBox]::Show($form,$_.Exception.Message,'背景保存失败')
+        }
+        return
+    }
+    $next=![BridgeGlass]::Native
+    try {
+        Save-BridgeDesign $next ([BridgeGlass]::Frost)
+    } catch {
+        [void][Windows.Forms.MessageBox]::Show($form,$_.Exception.Message,'主题保存失败')
+        return
+    }
+    $oldPalette=$theme.Clone()
+    Set-BridgePalette $next
+    $form.BackColor=$theme.Navigation
+    $form.ForeColor=$theme.Text
+    $workspace.BackColor=$theme.Canvas
+    $oldDirectoryImage=$directoryLabel.Image
+    $directoryLabel.Image=New-NavGlyphBitmap 0xE8B7 $theme.Accent
+    if($oldDirectoryImage){$oldDirectoryImage.Dispose()}
+    Update-DesignControls $form $oldPalette
+    foreach($control in $script:navIcons.Keys) {
+        $icons=$script:navIcons[$control]
+        $active=$control.Image -eq $icons.Active
+        $oldIcon=$icons.Active
+        $icons.Active=New-NavGlyphBitmap $icons.Glyph $theme.Accent
+        Set-ActivePage $control $active
+        $oldIcon.Dispose()
+    }
+    Update-DesignView
+})
+Update-DesignView
 [BridgeGlass]::Style($form)
 
 Set-HomeModules
@@ -778,10 +922,6 @@ $timer.Add_Tick({
         if ((Test-Path -LiteralPath $heartbeat) -and $script:smokeTicks -ge 2) { Start-TrayAction 'Exit' }
         if ($script:smokeTicks -gt 12) { [Windows.Forms.Application]::Exit() }
     }
-    if ($script:quotaRequested -and ((Get-Date)-$script:quotaRequested).TotalSeconds -ge 5) {
-        $refreshMeters.Text='刷新额度'
-        $script:quotaRequested=$null
-    }
     if ($showWindowEvent.WaitOne(0)) {
         Show-BridgeWindow
     } else {
@@ -796,6 +936,7 @@ try {
     Refresh-BridgeWindow
     $trayMenu = New-Object Windows.Forms.ContextMenuStrip
     $trayMenu.Font = $form.Font
+    [BridgeGlass]::Menu($trayMenu)
     $showItem = $trayMenu.Items.Add('打开 PS Bridge')
     $directoryItem = $trayMenu.Items.Add('打开交接目录')
     $feedbackItem = $trayMenu.Items.Add('问题反馈')
@@ -857,7 +998,7 @@ try {
         if ($pair.Active) { $pair.Active.Dispose() }
     }
     $brandIcon.Dispose()
-    $navBold.Dispose()
+    $navFont.Dispose()
     $tooltip.Dispose()
     $form.Dispose()
 }

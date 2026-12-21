@@ -16,8 +16,8 @@ internal sealed class Deployment {
     readonly string[] links;
     internal readonly bool Upgrading;
     readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=64*1024*1024};
-    static readonly string[] panelFiles={"CSXS\\manifest.xml","main.js","index.html","photoshop.jsx","content-align.jsx","elements.js","pixels.js","studio.js","panel-small.png","panel-icon.png","PS Bridge Panel.exe"};
-    static readonly string[] localSettings={"api.json","layout-order.json","home.json","appearance.txt","codex-windows.json"};
+    static readonly string[] panelFiles={"CSXS\\manifest.xml","main.js","index.html","tokens.css","themes.css","gradient.js","shader-native.png","shader-atlas.png","photoshop.jsx","content-align.jsx","elements.js","pixels.js","studio.js","panel-small.png","panel-icon.png","PS Bridge Panel.exe"};
+    static readonly string[] localSettings={"api.json","layout-order.json","home.json","appearance.txt","desktop-design.txt","codex-windows.json"};
     static readonly string[] userSettings={"panel-settings.json","panel-settings.backup.json","exchange.txt","completion-sound","failure-sound","presets-before-import.json"};
     static string Special(Environment.SpecialFolder folder){return Environment.GetFolderPath(folder);}
     static string P(string dir,string name){return Path.Combine(dir,name);}
@@ -59,17 +59,36 @@ internal sealed class Deployment {
         if(Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())Directory.Delete(folder);
     }
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window,int attr,ref int value,int size);
+    static void RoundBounds(Control item,int preferred){
+        int width=item.Width,height=item.Height;
+        int d=Math.Min(Math.Min(width,height),preferred*2);
+        if(d<2)return;
+        using(var boundary=new System.Drawing.Drawing2D.GraphicsPath()){
+            boundary.AddArc(0,0,d,d,180,90);boundary.AddArc(width-d,0,d,d,270,90);
+            boundary.AddArc(width-d,height-d,d,d,0,90);boundary.AddArc(0,height-d,d,d,90,90);
+            boundary.CloseFigure();item.Region=new System.Drawing.Region(boundary);
+        }
+    }
     internal static void Style(Form win){
+        win.ControlAdded+=delegate(object sender,ControlEventArgs e){
+            var button=e.Control as Button;
+            if(button==null)return;
+            bool primary=button.FlatStyle==FlatStyle.Flat;
+            button.FlatStyle=FlatStyle.Flat;button.FlatAppearance.BorderSize=0;
+            if(!primary){
+                button.BackColor=System.Drawing.Color.FromArgb(227,237,252);
+                button.ForeColor=System.Drawing.Color.FromArgb(23,78,143);
+                button.FlatAppearance.MouseOverBackColor=System.Drawing.Color.FromArgb(213,231,253);
+            }
+            button.SizeChanged+=delegate{RoundBounds(button,Math.Max(10,button.Height/3));};
+            RoundBounds(button,Math.Max(10,button.Height/3));
+        };
         win.HandleCreated+=delegate{
             int rounded=2;
             try{if(DwmSetWindowAttribute(win.Handle,33,ref rounded,4)==0)return;}catch(DllNotFoundException){}
-            using(var boundary=new System.Drawing.Drawing2D.GraphicsPath()){
-                int w=win.Width,h=win.Height;
-                boundary.AddArc(0,0,22,22,180,90);boundary.AddArc(w-22,0,22,22,270,90);
-                boundary.AddArc(w-22,h-22,22,22,0,90);boundary.AddArc(0,h-22,22,22,90,90);
-                boundary.CloseFigure();win.Region=new System.Drawing.Region(boundary);
-            }
+            RoundBounds(win,16);
         };
+        win.SizeChanged+=delegate{if(win.IsHandleCreated && win.Region!=null)RoundBounds(win,16);};
     }
     internal static void CheckRunning(){
         Mutex instance;

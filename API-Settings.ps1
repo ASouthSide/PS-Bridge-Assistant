@@ -39,13 +39,14 @@
     $dialog.Controls.Add($sidebar)
     $caption = Add-Label 'AI 供应商' 17 16 138 34 $sidebar
     $caption.Font = $headingFont
-    $providerList = New-Object Windows.Forms.ListBox
+    $caption.ForeColor = $theme.Text
+    $providerList = New-Object BridgeOrderList
     $providerList.SetBounds(10,60,144,330)
     $providerList.IntegralHeight = $false
     $providerList.HorizontalScrollbar = $true
     $providerList.BorderStyle = 'None'
     $providerList.BackColor = $theme.Navigation
-    $providerList.Font = $owner.Font
+    $providerList.Font = $smallFont
     $providerList.AccessibleName = '选择供应商'
     $sidebar.Controls.Add($providerList)
     $providerUp = Add-Button '上移' 10 412 68 $sidebar
@@ -56,7 +57,11 @@
         if ($pos -lt 0 -or $dest -lt 0 -or $dest -ge $channels.Count) { return }
         $id = @($channels.Keys)[$pos]
         $ids = @($channels.Keys)
-        $ids[$pos],$ids[$dest] = $ids[$dest],$ids[$pos]
+        $ordered = [Collections.ArrayList]::new([object[]]$ids)
+        $moving = $ordered[$pos]
+        $ordered.RemoveAt($pos)
+        $ordered.Insert($dest,$moving)
+        $ids = $ordered.ToArray()
         try {
             Save-LayoutOrder 'providers' $ids
             $state.updating = $true
@@ -70,11 +75,15 @@
         } catch { $hint.Text = '排序失败。'+$_.Exception.Message }
         finally { $state.updating = $false }
     }
+    $providerList.MoveRow=[Action[int,int]]{param($from,$to) Move-Provider ($to-$from)}
     $providerUp.Add_Click({ Move-Provider -1 })
     $providerDown.Add_Click({ Move-Provider 1 })
     $addProvider = Add-Button '＋ 添加供应商' 10 462 144 $sidebar
     $removeProvider = Add-Button '删除供应商' 578 16 118 $dialog
     $removeProvider.ForeColor = $theme.Error
+    $removeProvider.BackColor = Get-Color '#FFF0F1'
+    $removeProvider.FlatAppearance.BorderSize = 0
+    $removeProvider.FlatAppearance.MouseOverBackColor = Get-Color '#FFE1E5'
     $nameLabel = Add-Label '显示名称' 188 16 76 34 $dialog
     $serviceName = New-Object Windows.Forms.TextBox
     $serviceName.SetBounds(268,21,296,30)
@@ -89,13 +98,13 @@
         $top = 64+65*[array]::IndexOf($fieldOrder,$rowIndex)
         $label = Add-Label $caption $left $top $width 22 $dialog
         $fieldLabels[$caption] = $label
-        $label.ForeColor = $theme.Muted
-        $box = New-Object "Windows.Forms.$type"
+        $label.ForeColor = $theme.Text
+        $box = if ($caption -eq 'API 密钥') { New-Object BridgeKeyField } elseif ($type -eq 'ComboBox') { New-Object BridgeCombo } else { New-Object "Windows.Forms.$type" }
         $box.AccessibleName = $caption
-        $box.SetBounds($left, ($top + 25), $width, 30)
+        $box.SetBounds($left, ($top + 28), $width, 30)
         $box.BackColor = $theme.Surface
         $box.ForeColor = $theme.Text
-        $box.Font = [Drawing.Font]::new('Microsoft YaHei', 10)
+        $box.Font = [Drawing.Font]::new('Microsoft YaHei UI', 10)
         if ($type -eq 'ComboBox') {
             $box.FlatStyle = 'Flat'
             $box.DropDownWidth = 480
@@ -109,7 +118,7 @@
     $key = Add-ApiField 'API 密钥' 129 'TextBox'
     $key.UseSystemPasswordChar = $true
     $chat = Add-ApiField '提示词优化模型' 194 'ComboBox'
-    $secret = New-Object Windows.Forms.TextBox
+    $secret = New-Object BridgeKeyField
     $secret.Bounds = $chat.Bounds
     $secret.Font = $chat.Font
     $secret.UseSystemPasswordChar = $true
@@ -129,16 +138,22 @@
     $close.Width = $save.Width = $detect.Width = 118
     Set-ButtonOrder 'apiActions' @($detect,$close,$save) @(190,450,578)
     foreach ($action in $detect,$close,$save) { $action.Top = 562 }
-    $showUsage = New-Object Windows.Forms.CheckBox
-    $showUsage.Text = '首页显示额度与累计用量'
-    $showUsage.SetBounds(190,446,228,32)
-    $dialog.Controls.Add($showUsage)
-    $limitLabel = Add-Label '月调用额度' 432 446 96 32 $dialog
+    # The usage controls have an opaque row, isolated from transparent form repaints.
+    $usageRow = New-Object Windows.Forms.Panel
+    $usageRow.SetBounds(188,440,508,44)
+    $usageRow.BackColor = $theme.Surface
+    $dialog.Controls.Add($usageRow)
+    [BridgeGlass]::Round($usageRow,11,$true)
+    $showUsage = New-Object BridgeToggle
+    $showUsage.Text = '在概览和插件中显示用量'
+    $showUsage.SetBounds(10,4,230,36)
+    $usageRow.Controls.Add($showUsage)
+    $limitLabel = Add-Label '月调用额度' 250 4 92 36 $usageRow
     $limitBox = New-Object Windows.Forms.NumericUpDown
     $limitBox.Maximum = 999999999
-    $limitBox.SetBounds(530,450,164,30)
-    $dialog.Controls.Add($limitBox)
-    $usageHint = Add-Label '0 表示不设本机月额度，仅统计，不限制调用。保存后显示于助手概览，在 PS「连接」页置顶。' 190 482 505 58 $dialog
+    $limitBox.SetBounds(348,10,148,26)
+    $usageRow.Controls.Add($limitBox)
+    $usageHint = Add-Label '填 0 仅统计用量，不限制调用。保存后可在助手概览和 PS「连接」页查看。' 190 488 505 54 $dialog
     $usageHint.ForeColor = $theme.Muted
     $appOptions = Add-Button '额度与用量' 10 516 144 $sidebar
     $displaySettings = @{}
@@ -152,7 +167,7 @@
         $captionText.Font = $headingFont
         $refreshQuota = Add-Button '刷新用量' 604 12 122 $popup
         [void](Add-Label '首页显示  /  服务' 22 58 194 26 $popup)
-        [void](Add-Label '平台额度与本机用量' 222 58 345 26 $popup)
+        [void](Add-Label '平台额度与本机用量' 222 58 330 26 $popup)
         [void](Add-Label '月 / 总额度（次）' 565 58 165 26 $popup)
         $table = New-Object Windows.Forms.Panel
         $table.SetBounds(20,90,712,368)
@@ -167,16 +182,16 @@
         $services['geminiApp'] = 'Gemini App'
         $tips = New-Object Windows.Forms.ToolTip
         foreach ($appId in $services.Keys) {
-            $box = New-Object Windows.Forms.CheckBox
+            $box = New-Object BridgeChip
             $box.Text = $services[$appId]
             $box.AutoEllipsis = $true
             $box.UseMnemonic = $false
             $box.Checked = [bool]$displaySettings[$appId].pinned
-            $box.SetBounds(10,($y+4),182,32)
+            $box.SetBounds(10,($y+3),182,29)
             $table.Controls.Add($box)
             $tips.SetToolTip($box,$box.Text)
             $kind = if ($appId -in 'codex','geminiApp') { '客户端' } else { 'API' }
-            $tag = Add-Label $kind 30 ($y+34) 156 24 $table
+            $tag = Add-Label $kind 30 ($y+34) 156 20 $table
             $tag.ForeColor = $theme.Muted
             $tag.Font = $smallFont
             $quotaInfo = Add-Label '' 202 ($y+4) 350 26 $table
@@ -196,15 +211,15 @@
             $tips.SetToolTip($capField,'本机月额度（次）')
             $tips.SetToolTip($totalField,'本机累计总额度（次）')
             $table.Controls.Add($totalField)
-            $tokenQuota = New-Object Windows.Forms.CheckBox
+            $tokenQuota = New-Object BridgeToggle
             $tokenQuota.Text = '查询 New API 额度'
-            $tokenQuota.SetBounds(12,($y+56),184,29)
+            $tokenQuota.SetBounds(12,($y+58),184,29)
             $tokenQuota.Visible = $appId -in 'momo','custom','jimengProxy' -or $appId -like 'svc_*'
             $tokenQuota.Checked = [bool]$displaySettings[$appId].tokenQuota
             $tips.SetToolTip($tokenQuota,'向已配置的同域 /api/usage/token/ 发送密钥查询余额，仅在确认供应商支持时开启。')
             $table.Controls.Add($tokenQuota)
             $quotaInfo.Height=42
-            $totals.Top=$y+45
+            $totals.Top=$y+48
             $totals.Height=42
             $table.Controls.Add($capField)
             $fieldsByApp[$appId] = @($box,$capField,$quotaInfo,$totals,$totalField,$tokenQuota)
@@ -311,6 +326,8 @@
         if ($secret.Parent -ne $dialog) { $secret.Parent.Visible = $official }
     }
     function Update-ApiFields($provider) {
+        [BridgeEye]::Conceal($key)
+        [BridgeEye]::Conceal($secret)
         Store-ApiFields
         $state.provider = $provider
         $showUsage.Enabled = $limitBox.Enabled = [bool]$provider
@@ -472,11 +489,14 @@
             $hint.Text = '设置已保存。下次任务会自动读取。'
         } catch { $hint.Text = '保存失败。请确认本地设置文件可写。' }
     })
+    $detectProgress=[BridgeFeedback]::Progress($dialog,$detect)
+    $detectProgress.Left=322
     $timer = New-Object Windows.Forms.Timer
     $timer.Interval = 250
     $timer.Add_Tick({
         if (!$state.child.HasExited -or !$state.output.IsCompleted) { return }
         $timer.Stop()
+        $detectProgress.Visible=$false
         try {
             $reply = $state.output.GetAwaiter().GetResult() | ConvertFrom-Json
             if ($reply.error) { $hint.Text = [string]$reply.error; return }
@@ -537,6 +557,7 @@
             $state.child.StandardInput.Close()
             $removeProvider.Enabled = $detect.Enabled = $sidebar.Enabled = $false
             $hint.Text = '正在请求模型列表…'
+            $detectProgress.Begin()
             $timer.Start()
         } catch { $hint.Text = '无法启动模型检测，请检查 Node.js。' }
     })
