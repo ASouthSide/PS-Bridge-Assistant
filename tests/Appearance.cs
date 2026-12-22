@@ -54,6 +54,34 @@ class AppearanceChecks {
             using(var timer=new Timer{Interval=150}){
                 owner.Show(); BridgeAppearance.RoundWindow(owner);
                 CheckKey(owner);
+                using(var gallery=new Panel{Size=new Size(280,200)}){
+                    owner.Controls.Add(gallery);
+                    BridgeFeedback.Recycled(gallery,"已提交清理请求");
+                    var first=gallery.Controls["CacheFeedback"];
+                    if(first==null||!first.Visible)throw new Exception("No cache feedback");
+                    BridgeFeedback.Recycled(gallery,"已提交清理请求");
+                    var current=gallery.Controls["CacheFeedback"];
+                    if(!first.IsDisposed||gallery.Controls.Count!=1||!current.Visible)throw new Exception("Feedback overlap");
+                    System.Threading.Thread.Sleep(250);
+                    Application.DoEvents();
+                    if(current.IsDisposed||!current.Visible)throw new Exception("Lost feedback after refresh");
+                    var frames=new HashSet<int>();
+                    for(int tick=0;tick<50;tick++){
+                        Application.DoEvents();
+                        using(var img=new Bitmap(current.Width,current.Height)){
+                            current.DrawToBitmap(img,current.ClientRectangle);
+                            int hash=1;
+                            for(int y=5;y<img.Height*3/4;y+=3)for(int x=5;x<img.Width;x+=3)
+                                hash=unchecked(hash*31+img.GetPixel(x,y).ToArgb());
+                            frames.Add(hash);
+                        }
+                        System.Threading.Thread.Sleep(22);
+                    }
+                    if(BridgeMotion.Active && frames.Count<4)throw new Exception("Static feedback");
+                    gallery.Hide();
+                    if(!current.IsDisposed)throw new Exception("Leaked feedback");
+                    Console.WriteLine("PASS centered cleanup feedback, restart, hide and "+frames.Count+" frames");
+                }
                 BridgeGlass.LoadDesign(Path.GetFullPath("panel"));
                 using(var font=new Font("Microsoft YaHei UI",10))
                 using(var menu=new ContextMenuStrip{Font=font}){

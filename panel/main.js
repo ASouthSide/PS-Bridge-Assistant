@@ -3,15 +3,20 @@ const disk = node.require("fs");
 const path = node.require("path");
 const buffers = node.require("buffer").Buffer;
 const formats = { binary: "binary" };
-const taskIdPattern = /^(?:ps bridge|psgpt)-\d{13}-[a-f0-9]+$/;
+const panelVersion = "1.0.0.6beta";
+const taskIdPattern = /^(?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$/;
 function newTaskId() {
-    return "ps bridge-" + Date.now() + "-" + node.require("crypto").randomBytes(8).toString("hex");
+    return "PSB-" + Date.now() + "-" + node.require("crypto").randomBytes(8).toString("hex");
 }
 function displayTaskName(name) {
     return name.replace(/\bpsgpt-(?=\d{13}-[a-f0-9]+\b)/g, "ps bridge-");
 }
 function newestTaskFirst(a, b) {
-    return displayTaskName(b.name).localeCompare(displayTaskName(a.name), "zh-CN", {numeric:true});
+    function time(name) {
+        const match = /^(?:PSB|ps bridge|psgpt)-(\d{13})-/.exec(name);
+        return match ? Number(match[1]) : 0;
+    }
+    return time(b.name) - time(a.name) || b.name.localeCompare(a.name);
 }
 function hideHostResizeGripper() {
     const runtime = node.require("process");
@@ -90,7 +95,7 @@ function photoshopCall(method, values) {
         'f.encoding="UTF-8";if(!f.open("r"))throw Error("无法读取 "+name);' +
         'var src;try{src=f.read();}finally{f.close();}eval(src);}' +
         'var g=$.global, name=' + JSON.stringify(method) + ';' +
-        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || g.PSGPT.selectionRevision!==14)load("photoshop.jsx");' +
+        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || g.PSGPT.selectionRevision!==15)load("photoshop.jsx");' +
         'return g.PSGPT[name](' + values.join(",") + ');' +
         '}catch(e){return "ERR|"+e.message+(e.line?"（JSX "+e.line+"）":"");}}())';
 }
@@ -123,7 +128,7 @@ function layerInfo(task, id) {
     return [id, task.presetName || "", task.providerName || task.provider || ""];
 }
 function placementOptions(repaired = false, tone = null) {
-    return { match: true, align: $("autoAlignBackground").checked,
+    return { match: true, smartObject: $("placeSmartObject").checked, align: $("autoAlignBackground").checked,
         mask: $("autoPlacementMask").checked ? $("placementMaskMode").value : "", repaired, tone,
         editable: tone?.kind==="channels" || !!$("editableTone")?.checked, skin: !!$("protectSkin")?.checked, colorSettings: matchSettings() };
 }
@@ -134,11 +139,13 @@ async function place(job, task, result, repaired = false, savedOptions = null) {
         throw Error("发起时的 Photoshop 文档已经关闭。");
     const session=context.sessionId;
     let tone = null, analysis;
-    if(task.documentId) try{
+    if(task.documentId && !task.transparentFx) try{
         analysis=await readPlacementAnalysis({job,task,result},repaired);
         tone=analysis.tone;
     }catch(_){tone={kind:"skip",reason:"无法验证原图基准"};}
     const options = savedOptions ? {...placementOptions(),...savedOptions,match:true,repaired,tone} : placementOptions(repaired,tone);
+    options.smartObject=$("placeSmartObject").checked;
+    options.transparentFx=task.transparentFx===true;
     delete options.subject;
     if(options.align && analysis && (task.kind==="layer"||task.kind==="selection")){
         try{
@@ -219,92 +226,201 @@ function setSourceControlsDisabled(disabled) {
 }
 const presetKey = "ps-gpt-presets-v1";
 const defaultCategories = ["人像", "场景", "道具", "特效", "我的"];
-const originalPresets = {
-    人像: {
-        "自然精修": "自然精修人物，保留身份、五官比例和皮肤纹理，局部均匀肤色、清理小瑕疵，保持原有光线与构图。",
-        "清理碎发": "清理遮挡五官和破坏轮廓的少量杂乱碎发，保持原有发型、发量、发际线和发丝质感。",
-        "精致妆容": "沿原有五官形状细化眼妆、睫毛、高光与唇妆，保留人物身份、肤质和原有光影。"
-    },
-    场景: {
-        "背景去杂": "清理背景里分散注意力的杂物，保持主体、原始构图、透视与光影，按周围纹理自然补全。",
-        "清空背景": "只编辑主体以外的背景。移除所有背景人物、物件、灯架、天花板、窗户、文字和场景结构，替换为干净、无物体、无图案的纯色摄影棚背景，底色取自原图背景主色。完整保留前景主体、发丝、饰品、手持道具、原始构图和主体光影，不要新增物件或改变主体。",
-        "去除路人": "去除主体身后的无关路人，保留主体和原有场景结构，合理恢复地面、墙面及遮挡区域。",
-        "去除灯架": "移除背景中穿帮的灯架、线材和柔光附件，连续补全被遮挡的材质与阴影。",
-        "人物融景": "保留人物与背景布局，细调接触阴影、局部色温和边缘反光，让人物自然融入场景。"
-    },
-    道具: {
-        "清理穿帮": "移除道具周围可见的支撑、固定胶带与线材，保留道具形状、材质、结构和原有反光。",
-        "材质增强": "细化道具材质及微小高光层次，保留原本结构、比例和颜色，避免过度锐化。"
-    },
-    特效: {
-        "景深氛围": "保持主体清晰，通过自然景深、空气透视和环境明暗增强空间层次，保留原有场景。",
-        "电影氛围": "保持构图与人物身份，细化电影感光影、空间层次和亮暗过渡，保留高光、暗部细节及肤质。",
-        "图像细化": "在保留构图和原始纹理的基础上适度增强真实细节与清晰度，避免伪纹理和过度锐化。"
-    }
-};
-// Prompt-only defaults, in the supplied category order. Keep earlier variants accessible.
-const starterPresets = {};
-for (const [category, name, prompt] of [
-    ["人像","磨皮修脸","严格保持五官，严格保持图片明暗，禁止生成皮肤油腻，使图中人物皮肤变光滑并变为影视CG质感."],
-    ["人像","飘动头发","他的长发被风吹起，向一侧飘动。头发并没有凌乱四散，而是保持着整齐的束状感。发量蓬松但结构清晰，每一缕头发都顺着风的方向延伸，展现出精致的CG渲染质感。保持原图光影不变，保持发型不变。"],
-    ["人像","飘动衣物","严格保持人物五官和姿态，保持构图，将人物的衣物裙摆和飘带修改为被微风轻轻吹动的自然飘扬状态，布料褶皱自然，保持衣物原本的颜色和材质纹理不变."],
-    ["人像","战损伤痕","将人物衣物修改为轻微的破损状态，布料边缘呈现被火焰灼烧后的焦黑和碳化质感，大量布料有撕裂，布料撕裂处自然露出下方的皮肤。在皮肤裸露处添加轻微的擦伤，在脸部几乎无伤痕。严格保持人物五官特征、发型结构和肢体动作."],
-    ["人像","人像去糊","修复此模糊人像的像素，并增强其纹理质感。重点提升皮肤毛孔、眉毛睫毛、嘴唇纹理以及头发丝的光泽与细节，让人物看起来清晰、生动且具有摄影棚级别的质感。避免塑料感或过度处理."],
-    ["人像","丰胸丰乳","将人物的胸部尺寸大幅度增大，乳沟清晰可见。严格保持衣物材质、纹理和装饰不变。"],
-    ["人像","皮肤抹油","在人物的皮肤上均匀地涂抹薄薄的一层婴儿油。"],
-    ["人像","换装JK","将人物的服装换成jk，jk的颜色样式参考人物原本的服装，严格保持人物的动作不变，保持图片的构图不变。"],
-    ["人像","自然感修容","保持原有构图、背景、光影与色彩（色相/饱和度/明度/伽马值）不变，不旋转拉伸画面。锁定五官位置与比例，保持人物动作与肤色不变。分析人种与角色，在保持原妆容前提下消除黑眼圈、眼袋、法令纹、鱼尾纹、唇纹、痘印、皱纹与面部杂发。柔和唇妆、腮红与修容。统一肤色，增加柔和补光，使皮肤水嫩细腻，光影过渡呈现影视棚拍级的高级质感。"],
-    ["人像","三维质感修容","将实拍原图转换为高精度3D写实游戏美术风格。保持姿势妆容构图，面部修正为韩式精致写实风。采用16K扫描皮肤纹理，展现逼真毛孔，肤色红润，强调高光。消除双下巴，强化清晰下颌线，减弱唇纹。移除所有独立杂发、枯燥发尾与披肩发，生成精细毛发材质。消除衣物多余褶皱。按写实路径追踪渲染重新打光，强化主光、辅助光与轮廓光，营造戏剧性阴影与电影感。"],
-    ["人像","厚涂质感修容","保持原有构图、背景、光影及各项色彩参数不变。锁定五官位置不变形。分析角色属性，添加精致手绘睫毛、眼妆、高光、修容及唇妆。消除各类面部衰老痕迹、瑕疵及多余碎发。使肤色过渡自然水润，呈现影视棚拍级光影，最终达到高级厚涂修图的精致感。"],
-    ["人像","面部特征重塑","在不改变人物原有表情、姿势、构图和服饰色彩的前提下，针对面部进行高精度重构。消除面部所有瑕疵与深重阴影，重塑清晰下颌线，柔化唇纹。赋予面部极其细腻真实的毛孔质感与自然高光，使肤色均匀一致，达到极致唯美写实的视觉效果。"],
-    ["人像","头发写实优化","将头发转化为高度写实风格，显著增强发丝精细度，增加单根发丝与自然碎发细节。发质呈现细腻、柔顺且富有弹性的真实质感，添加自然明暗交替与高光，强化体积感与层次。自然模拟发根生长走向，严格保持五官、发型结构与动作不变。"],
-    ["人像","全局去除碎发","彻底移除头部周围、头发内部、面部多余的杂乱碎发、过曝毛发与单根杂发。使头发明暗过渡柔和自然，移除打卷与枯燥发尾，使发尾收紧为一缕。移除所有散落在手臂与肩部的披发。保持画面原本色彩及明暗参数不变。"],
-    ["人像","发丝细节重绘","将整个头发区域视为一个整体，重建顺滑、统一且具有3D动态感的发丝结构。消除毛躁、断发、分叉及多余披发。在完美的三维结构之上，覆盖具有真实摄影质感的高频细节，模拟真实角蛋白纤维、自然透射光以及微小的环境光衰减，呈现高端商业摄影质感。"],
-    ["人像","胸部饱满优化","在不改动人物服饰款式、身体动作、视角及肤色的前提下，大幅增加胸部体积，呈现饱满浑圆的轮廓与清晰细节。光影过渡必须自然真实符合物理逻辑，衣服材质保持平整丝滑，紧绷感自然。肤色均匀细腻，反射轻薄的自然光泽。"],
-    ["人像","沙漏身材优化","优化模特身材比例，呈现丰满曲线与女性审美的沙漏型身材。微调腰腹臀腿线条，使腰线收紧，保持身体结构真实自然。使服装紧贴身体，展现高细节材质纹理。保持原有阴影与高光，移除不合理的布料堆积与褶皱。"],
-    ["人像","柔和马甲线","结合人物原有的体脂率，在腹部和腰部生成自然轻度的女性马甲线（11字腹肌）。肌肉线条柔和，隐藏在自然软组织之下，不过度发达或生硬。保持肤色光影及修身紧身衣物的材质质感不变。"],
-    ["人像","全身抹油光泽","保持动作、光影与材质参数不变。在全身暴露的皮肤表面均匀涂抹轻薄SPA润肤油，呈现自然丝缎般的水润光泽。减弱生硬的肌肉纹理，使皮肤光影过渡柔和细腻，避免局部油腻不均、夸张高光或塑料质感。"],
-    ["人像","丝袜质感替换","将腿部区域替换为半透明黑丝或白丝透肉质感。保留细腻的针织织物纹理，让真实肤色自然透出，避免厚重塑料或皮革反光。边缘过渡平滑，呈现高级商业摄影的柔和光影与圆柱状立体感。"],
-    ["人像","丝袜厚度调整","保持原有丝袜款式与图案不变，增加或减少材质的厚度（丹尼尔数）。增加厚度时提升材质重量感与遮盖力，减少肤色显露；减少厚度时提升轻薄透肉感。光影过渡自然，紧密贴合腿部解剖结构。"],
-    ["人像","旗袍透肉还原","精准移除旗袍高开叉处露出的白色内衬或不透明安全裤，替换为自然的裸露皮肤或半透明白丝质感。生成真实的室内暖光与周围肢体投射的遮蔽阴影，肤色过渡自然无缝，彻底消除材质断层。"],
-    ["人像","腿部光影磨皮","精准消除腿部、腰部及腹部皮肤上所有杂乱、不规则的深色阴影。对皮肤进行中性灰级别的磨皮处理，展现平滑细腻质感，肤色与周围身体高度统一。增添均匀的水光光泽，使腿部结构更加立体。"],
-    ["场景","漫展去杂","严格保持图片颜色，保持图片构图，去除图片主体人物背后大部分人物，去除图片主体人物背后黑色的灯架和柔光箱，去除图片中黑色的灯架和柔光箱，去除图片中大部分杂物。"],
-    ["场景","去除梯子","去除图片主体人物下方的梯子，保持人物自然。"],
-    ["场景","去除毯子","严格保持人物姿态和构图，去除人物下方的毯子、地垫或布料，用与周围地面一致的纹理自然填充，保持地面光影连贯。"],
-    ["场景","去除路人","严格保持主体人物和构图不变，去除背景中的其他行人和路人，用周围环境自然填充被移除区域，保持背景连贯完整。"],
-    ["场景","人物融景","保持图片角度，保持图片构图，将图中的人物光影的跟场景融合，生成自然的人物投影和反射，使人物光影与场景匹配。"],
-    ["场景","深度图","参考原图生成一张3D深度图 (depth map)。画面必须完全由黑白灰的渐变组成，不要有任何其他颜色、纹理或光影细节。距离镜头最近的物体是纯白色的，随着距离变远，物体的颜色逐渐变暗，最远的背景应当是纯黑色的，呈现出平滑的三维空间纵深感。"],
-    ["场景","语义分割图","参考原图生成一张计算机视觉语义分割图 (semantic segmentation map)。画面应当完全由没有光影、没有渐变、没有纹理的纯色色块拼接而成。请用极其鲜明且高饱和度、互不相同的纯颜色来区分不同类别的物体（例如：人物用一种亮色，武器用一种颜色，建筑用另一种纯色）。整体看起来像是一张扁平的标签色块图。"],
-    ["场景","法线贴图","参考原图生成一张关于3D法线贴图 (tangent space normal map)。画面不要呈现物体本来的颜色和光影，整体必须呈现出经典的蓝紫色调。请用青色、粉红色和明黄绿色的高光色彩来勾勒物体的边缘、衣服的褶皱和表面的凹凸起伏，以此来展现模型强烈的3D几何立体感和表面朝向。"],
-    ["场景","环境光遮蔽图","参考原图生成一张3D白膜渲染图 (white clay render)。画面中所有的物体（包括人物、衣服、道具和背景）都不要有任何色彩和纹理贴图，全部统一为干净的哑光纯白材质。请使用柔和的全局光照和细腻的环境光遮蔽阴影 (ambient occlusion shadows) 来凸显物体的体积感、边缘层次和轮廓线，整体看起来像是一个未上色的、极其精致的3D树脂素模。"],
-    ["场景","背景杂物清理","保持主模特、衣物及材质不变，不改变画面任何色彩与明度参数。彻底移除画面中主模特以外的所有摄影灯架、柔光箱、三脚架等摄影器材，移除背景中所有的杂乱物品、线缆以及路人。通过无缝背景延伸填补画面，做到完美融合。"],
-    ["场景","画质提升放大","将画面精度提升至4K或8K以上的极高清晰度。不改变原有图片的对比度、色彩及明度。智能判断并增强画面中不同物体的材质细节。人物皮肤毛孔保持细腻自然不过于密集，强化不同材质与物体边缘的清晰区分。"],
-    ["场景","伤感颓废氛围","在不改变画面主体结构与人物动作的前提下，为整个场景渲染出雨后阴云密布的光影效果。调整环境氛围，营造出带有颓废感与伤感气息的色调与阴影质感。"],
-    ["道具","道具金属","严格保持人物和构图不变，将图中人物手持或佩戴的道具材质修改为真实金属质感，表面呈现金属光泽和反射，添加细微的磨损划痕和高光，保持道具原本造型和颜色倾向，避免塑料感。"],
-    ["道具","道具转3D","严格保持物体纹理，保持角度，保持构图，将图中物体变为影视CG渲染质感，保持物体原本结构颜色。"],
-    ["道具","武器燃烧","严格保持人物和构图不变，在人物手持武器的刃部或顶端添加燃烧的火焰效果，火焰自然跳动呈橙红色，带有火星飞溅和热气扭曲效果，火光照亮武器表面和人物手部附近区域。"],
-    ["道具","溶图多图","将参考图中的道具自然地添加到主图人物的手中或身上，道具的光影与主图场景一致，透视角度匹配，道具与人物的接触部分自然衔接，保持人物姿态不变。"],
-    ["道具","FuFu玩偶","1.不能改变模特的动作，不能改变画面的构图，根据画面中人物当前的服装在画面中添加相同服饰的可爱fufu玩偶并让玩偶互相互动以增加画面的趣味性。2.请务必让Fufu玩偶呈现超写实的实体周边质感：头发和皮肤必须是细腻的微距毛绒与毛毡材质（Plush/Felt），面部五官必须是带有立体反光的精致刺绣工艺（Embroidery），身体和衣物需带有清晰的布料拼接接缝线。在逆光或侧光下，玩偶的边缘需要有细微的真实绒毛透光感。3.严格提取原图的环境光数据，在玩偶身上生成与原图完全一致的光源方向、色温、柔和接触投影和环境色反射，确保玩偶完美融入当前场景，且绝对不改变原画面的伽马值和对比度。"],
-    ["道具","去除衣物褶皱","彻底消除衣服、裤子、裙子、袖子或袜子上的所有不规则褶皱、折痕与挤压松垮感。使布料表面平整光滑、紧绷贴合。同时必须保留衣物原有的材质、颜色、图案及光泽细节，呈现出如同刚刚熨烫过的专业商业修图质感。"],
-    ["道具","衣物紧身贴合","收紧衣物多余的松弛与下垂部分，使其紧密贴合优化后的身体曲线。将内层衣物或下摆干净利落地扎入腰带中，保持织物张力自然。严禁改变服装的原始设计、颜色图案及配饰，保持缝线与材质细节完整。"],
-    ["道具","生成写实底座","在人物脚下精确沿绿色引导线生成写实影视级的底座道具。材质（金属、石材或木材）需呈现逼真纹理与厚重感。底座倾斜度与人物站立重心保持平衡自然。生成完毕后彻底擦除画面中所有的绿色引导线痕迹。"],
-    ["道具","圈定物品替换","将原图中绿色圆圈内的物品，完全替换为参考图中所指代的物品。1:1严格还原参考物的设计、材质与比例，透视调整自然。完美匹配原图的光影色彩。若含毛发需匹配原图发色。最终画面必须彻底清除所有绿色引导标记。"],
-    ["道具","二维转三维","将当前二维平面图片转化为Blender三维渲染风格素材。充分考虑映射光与能量粒子在场景中的配合，严格保持原图的基本轮廓与外貌特征。生成的素材需模拟出佳能EF35 f1.4镜头的真实景深与虚化效果。"],
-    ["特效","添加晨雾","严格保持人物清晰可见，在场景中添加轻柔的晨雾和薄雾效果，雾气在中远景逐渐浓厚，近景人物处雾气稀薄，营造仙境般的朦胧氛围，保持整体光影自然。"],
-    ["特效","火焰绿引","将绿色区域改变成燃烧的火焰特效，火焰自然跳动呈橙红色带有火星飞溅，特效发出的光也影响周围的物体和人物皮肤，保持其余区域的明暗和颜色不变。"],
-    ["特效","雷电绿引","将绿色区域改变成雷电特效，电弧呈亮蓝紫色带有分叉闪电和电火花，特效发出的光也影响周围的物体和人物皮肤，保持其余区域的明暗和颜色不变。"],
-    ["特效","按向生成飘发","严格按照画面中红色箭头指向的方向、弯曲度与形状，生成被微风轻轻吹起的飘动发丝。若箭头处原本无头发，则自然延展生成补充。发丝质感柔顺，不遮挡面部，无打结碎发。生成完美效果后自动移除红色箭头。"],
-    ["特效","补光与轮廓光","在不改变画面原始色相、饱和度与伽马值的前提下，在场景现有灯光的基础上，精准增添边缘轮廓光与暗部填充光。通过光影提升，更好地展现模特的服装材质、身体轮廓与人物边缘立体感。"],
-    ["人像","移除绿引","移除并填充画面中绿色画笔涂抹。"]
-]) {
-    if (!starterPresets[category]) starterPresets[category] = {};
-    starterPresets[category][name] = prompt;
+const defaultLibrary = [
+    ["人像","瓷感净肤","保留面部骨相、痣和表情，淡化零散痘印与鼻翼泛红。额头与脸颊呈柔和的瓷面漫反射，保留细小毛孔与原有明暗交界，避免蜡感、油亮和一片白。"],
+    ["人像","自然润颜","以原片肤色为准，局部均匀眼下、嘴角和脸颊色差，顺应现有光线轻提凹陷暗部。保留眼袋结构、细纹和皮肤颗粒，不改脸型、表情、发际线及背景。"],
+    ["人像","细描眼唇","沿原有眼型梳理睫毛和眼线，保留真实眼神光，唇峰与唇纹清晰。妆色延续原片，左右眼透视一致，不改变眼睛大小、眉形与面部轮廓。"],
+    ["人像","微风扬发","根据衣摆与环境判断风向，从发根到发梢逐步增加弧度。大束定形、少量细丝收尾，发饰和贴脸发根固定，保留原发色与逆光，不遮住眼睛。"],
+    ["人像","衣袂迎风","固定肩线、腰带和受力点，让宽松衣袖、披风或裙摆顺同一阵风展开。褶皱沿布料经纬延伸，保留图案、缝线与厚度，重建内侧阴影，姿势和镜头不变。"],
+    ["人像","轻度战损","在衣摆、护甲边缘和受力处增加少量磨损、焦边与灰尘，损伤尺度随透视递减。保留角色辨识度、服装完整覆盖和材质差异，不增加伤口或血迹。"],
+    ["人像","人像复焦","仅修复轻微失焦和拖影，优先恢复瞳孔边界、睫毛、唇纹与相邻发丝。以现有五官为依据，不虚构细节，保留背景虚化、镜头颗粒和人物身份。"],
+    ["人像","上衣塑形","只调整成年模特上衣的立体裁剪与受力关系，让胸前面料更贴合，顺着原有曲线整理接缝和明暗。保持身体比例、衣领与覆盖范围，避免拉伸印花和周围环境。"],
+    ["人像","柔润肤光","沿原主光方向，在受光皮肤的凸起处添加薄而连续的柔亮反射。高光随曲面衰减，保留毛孔、肤色与暗部层次，避开眼白、布料和头发。"],
+    ["人像","学院风换装","将服饰改为学院风衬衫、合身外套与百褶裙，提取原服装的主色和装饰元素。保持人物年龄、姿势、遮挡与背景不变，衣领、袖口和褶线符合人体结构。"],
+    ["人像","写实游戏人像","以原人物为建模依据，转为写实游戏过场风格。保留五官比例和神态，以皮肤次表面散射、分层发束和布料微纹理塑造体积，沿用原镜头与布光。"],
+    ["人像","厚涂肖像","沿面部结构组织大色块，在眼睑、唇缘与发梢保留精细笔触，暗部使用柔和边缘。延续原有配色与光比，保留身份、姿态和构图，避免大面积涂抹模糊。"],
+    ["人像","五官微调","依照用户指定的面部区域和角色参考，轻调整理五官转折与面部比例。保留原表情、视线、脸部朝向和辨识特征，发饰与耳朵轮廓连续，不改动其他人物。"],
+    ["人像","发丝重建","按原发型分区梳理发束，从发根生长方向延伸至发梢。重建粗细变化、叠压阴影与细长反光，保留发量、分缝、渐变色和发饰，避免塑料亮条与重复纹理。"],
+    ["人像","净理碎发","只移除横穿眼睛、嘴角及外轮廓突兀的零散乱发，按邻近皮肤和背景补齐遮挡。保留自然胎毛、鬓角和必要的逆光细丝，不削薄主体发量。"],
+    ["人像","腰身线条","以原有骨架和姿势为约束，细调腰侧衣料线条及明暗过渡，保持肩胯比例自然。检查手臂、腰带和背景直线，避免局部扭曲。"],
+    ["人像","腹部明暗","依照原姿势及肌肉走向，用低对比度明暗描绘腹部中线和两侧起伏，过渡随主光自然变化。保留肤色和真实纹理，不画硬线或夸大肌肉。"],
+    ["人像","织物透光","按指定颜色和厚度调整腿部织物，保留原有覆盖范围和花纹。膝盖与脚踝处体现拉伸后的纤维疏密，透光和反射随曲率变化，消除摩尔纹。"],
+    ["人像","旗袍衬里修整","整理旗袍开衩附近突兀的衬里边缘，用相邻面料的色泽、织纹和滚边衔接。维持原有衣物覆盖、开衩高度和姿态，保留自然内侧阴影。"],
+    ["人像","腿部匀光","平衡腿部零散光斑与不规则色差，保留膝盖、脚踝的骨点和肌肉转折。保留自然阴影、肤色与衣物投影，不拉长腿部或抹去全部皮肤纹理。"],
+    ["人像","消除绿标","仅清除人为画出的绿色引导笔迹，依照笔迹两侧的材质、结构与明暗补齐内容。保留场景里真实的绿色物体，边缘不留绿色溢色。"],
+    ["场景","展厅净场","清除主角身后的人群、摄影灯、柔光箱、摊位杂物和散落线缆。延续展厅地砖、墙面与天花板透视，保留主体、服装、道具、原有投影与色温，不更换场地。"],
+    ["场景","移除梯架","移除画面中的梯架及其投影，按周围纹理重建被遮挡的地面或墙面。仔细保留与梯架交叠的鞋底、衣摆、手指和道具，人物位置不变。"],
+    ["场景","地垫清除","去掉脚下的毯子、地垫及卷边阴影，沿周边地面铺装方向补回纹理。保留鞋底和裙摆轮廓，在接触点恢复自然投影，避免漂浮。"],
+    ["场景","路人消除","保留主角及与其互动的同伴，仅移除无关行人、残留肢体及对应倒影。用连续的地面、栏杆或墙面接回空缺，保持原景深、透视和光线。"],
+    ["场景","清除灯具","移除穿帮的灯架、反光板、柔光箱及相连电线，按环境补全遮挡。保留灯光已经形成的主体照明、眼神光和自然投影。"],
+    ["场景","人景融合","参照环境光方向、色温与远近雾化，修正人物边缘反光、脚底接触影和地面倒影。匹配背景颗粒与清晰度，保留人物身份、位置和背景结构，消除白边。"],
+    ["场景","灰阶景深图","按相机距离输出单通道观感的灰阶深度图，近白远黑。同一表面保持平滑的深度变化，轮廓处准确分离前后景，忽略物体原色、图案和光照，不加图例。"],
+    ["场景","分区色块图","按人物、头发、服装、道具、地面和背景划分可见区域，各类别使用互不相同的纯色平涂。轮廓严格对齐原图，无渐变、阴影、文字或描边。"],
+    ["场景","表面法线图","按可见表面朝向绘制切线空间法线贴图，正面平坦区域接近 RGB(128,128,255)。保留褶皱、倒角与曲面转折，去除材质本色、投影和高光。"],
+    ["场景","白模遮蔽","将画面还原为哑光白模，保留相机透视和物体轮廓。用灰阶表现缝隙、交叠、接触点的环境遮蔽，开阔表面保持干净，去掉色彩与直接光斑。"],
+    ["场景","背景净化","仅清理干扰主体的零散物品、垃圾与杂乱标识，保留场景的主要陈设、建筑和空间层次。补全重复纹理时避免克隆痕迹，保持人物和原片色调。"],
+    ["场景","纯色清场","准确分离主角、发丝、服饰与手持道具。将其余所有人物、物件、墙体和地面纹理替换为统一无图案的纯色，优先使用指定底色，否则取背景主色。不要留下场景结构或新增道具。"],
+    ["场景","高清细化","按所选输出尺寸恢复织物、发丝与建筑细节，减轻压缩块和锯齿。保留原构图、明暗、肤质、景深与自然颗粒，不新增文字、过锐光边或虚假纹理。"],
+    ["场景","雨后暮色","将背景光线调整为雨后阴天，远处降低对比度，地面保留少量湿润反射。暗部偏冷、暖光克制，肤色保持自然，保留主体动作和场景布局。"],
+    ["道具","金属反射","仅改变指定道具的表面材质，边缘形成窄亮的倒角反射，平面映出环境色，暗部保留拉丝细纹。保留道具比例、握持关系、雕刻和文字。"],
+    ["道具","道具精雕","保留道具的外形、图案和视角，把平淡的表面细化为影视级立体材质。区分金属、皮革和磨砂区域，按主光补足细小反光、磨损与接缝阴影。"],
+    ["道具","刃上流火","火焰紧贴武器刃口向上卷起，根部明黄、外缘橙红，少量火星顺气流散开。保留武器造型与握持姿势，在相邻表面留下克制的暖色反射，避开面部。"],
+    ["道具","道具合成","以第一张图为底，将后续参考里的指定道具按实际尺度放在手中或指定位置。对齐透视、握姿和遮挡，匹配色温、景深与接触影，不带入参考图的其他背景。"],
+    ["道具","同款绒偶","按主角的发型、服装和标志性配饰制作小型绒布玩偶，保持刺绣五官、短绒纹理和柔软体积。按指定数量分散摆放，彼此轮廓清楚，姿态各异，接地投影自然，不遮挡主角。"],
+    ["道具","衣料熨平","消除布料上零碎的挤压折痕，保留关节、腰部和受力点必要的结构褶皱。缝线、图案、纽扣与材质反光连续，维持衣物原有剪裁。"],
+    ["道具","衣装合体","沿肩线、袖口与腰侧整理多余的堆布，使衣料自然贴合原有体态。保留松量与活动空间，避免穿模，衣物覆盖、图案比例和身体轮廓不变。"],
+    ["道具","定制底座","沿绿色引导范围在脚下建立有实际厚度的展示底座，材质按角色风格选择石材或金属。顶面符合地面透视，鞋底接触影准确，清除绿色笔迹，保留人物比例。"],
+    ["道具","圈选替物","仅替换绿圈标注的物体，准确还原参考物的外形、色彩与标识。沿原物占位匹配透视、遮挡和接触影，清除标线及旧物残影，不改动圈外主体。"],
+    ["道具","平面立体化","将二维图案转换成立体渲染素材，保留原轮廓、配色和识别符号。为不同部件补足厚度、倒角和合理的前后关系，以柔光、接触影与环境反射呈现体积。"],
+    ["道具","隐去支撑","移除道具周围的透明支架、鱼线、固定胶带和夹具，重建被遮挡的边缘、纹理和阴影。保留道具本身的连接件、手指与反光，不改变原有位置。"],
+    ["特效","层叠晨雾","在中远景加入低密度晨雾，沿地形分层，光源方向呈淡淡透光。近景清透，雾气随距离渐浓，主体眼睛与面部不被遮挡，避免整幅泛白。"],
+    ["特效","轨迹火焰","沿绿色笔迹的走向与宽度布置火焰，火芯亮黄，边缘橙红，以疏密不同的火星收尾。火舌随气流弯曲，匹配前后遮挡，彻底移除引导色。"],
+    ["特效","轨迹雷光","以绿色引导线为主路径绘制冷白电弧，外围有窄幅蓝紫辉光，次级分支逐渐变细、衰减。保留清晰中轴和明暗层次，避免整幅过曝，不残留绿色。"],
+    ["特效","定向发流","以红箭头为风向和曲率参考，让发梢沿指示路径延展，发根与发饰保持稳定。发束由粗到细自然分离，光泽与原发色一致，清除所有箭头和标记。"],
+    ["特效","勾边柔光","根据环境主光，在背光侧的发丝、肩线与衣物边缘加入窄而柔和的轮廓光。暗面适度补光，保留原有光比和皮肤色相，不形成等宽白描边。"],
+    ["特效","镜头散景","保持焦平面内的人物和道具清晰，前后景按实际距离逐渐虚化。点光源形成自然散景，发丝边缘过渡准确，避免主体周围出现抠图光晕。"],
+    ["特效","电影光调","按原场景建立统一的冷暖关系，主光保留层次，暗部略收饱和度，高光平滑滚降。保持肤色、服饰关键配色与原画幅，不添加黑边、字幕或水印。"]
+];
+const renamedPresets = new Map([
+    ["磨皮修脸","瓷感净肤"],
+    ["自然精修","自然润颜"],
+    ["自然感修容","自然润颜"],
+    ["精致妆容","细描眼唇"],
+    ["飘动头发","微风扬发"],
+    ["飘动衣物","衣袂迎风"],
+    ["战损伤痕","轻度战损"],
+    ["人像去糊","人像复焦"],
+    ["丰胸丰乳","上衣塑形"],
+    ["胸部饱满优化","上衣塑形"],
+    ["皮肤抹油","柔润肤光"],
+    ["全身抹油光泽","柔润肤光"],
+    ["换装JK","学院风换装"],
+    ["三维质感修容","写实游戏人像"],
+    ["厚涂质感修容","厚涂肖像"],
+    ["面部特征重塑","五官微调"],
+    ["头发写实优化","发丝重建"],
+    ["发丝细节重绘","发丝重建"],
+    ["全局去除碎发","净理碎发"],
+    ["清理碎发","净理碎发"],
+    ["沙漏身材优化","腰身线条"],
+    ["柔和马甲线","腹部明暗"],
+    ["丝袜质感替换","织物透光"],
+    ["丝袜厚度调整","织物透光"],
+    ["旗袍透肉还原","旗袍衬里修整"],
+    ["腿部光影磨皮","腿部匀光"],
+    ["移除绿引","消除绿标"],
+    ["漫展去杂","展厅净场"],
+    ["去除梯子","移除梯架"],
+    ["去除毯子","地垫清除"],
+    ["去除路人","路人消除"],
+    ["去除路人（原版）","路人消除"],
+    ["去除灯架","清除灯具"],
+    ["人物融景","人景融合"],
+    ["人物融景（原版）","人景融合"],
+    ["深度图","灰阶景深图"],
+    ["语义分割图","分区色块图"],
+    ["法线贴图","表面法线图"],
+    ["环境光遮蔽图","白模遮蔽"],
+    ["背景杂物清理","背景净化"],
+    ["背景去杂","背景净化"],
+    ["清空背景","纯色清场"],
+    ["画质提升放大","高清细化"],
+    ["图像细化","高清细化"],
+    ["伤感颓废氛围","雨后暮色"],
+    ["道具金属","金属反射"],
+    ["道具转3D","道具精雕"],
+    ["材质增强","道具精雕"],
+    ["武器燃烧","刃上流火"],
+    ["溶图多图","道具合成"],
+    ["FuFu玩偶","同款绒偶"],
+    ["去除衣物褶皱","衣料熨平"],
+    ["衣物紧身贴合","衣装合体"],
+    ["生成写实底座","定制底座"],
+    ["圈定物品替换","圈选替物"],
+    ["二维转三维","平面立体化"],
+    ["清理穿帮","隐去支撑"],
+    ["添加晨雾","层叠晨雾"],
+    ["火焰绿引","轨迹火焰"],
+    ["雷电绿引","轨迹雷光"],
+    ["按向生成飘发","定向发流"],
+    ["补光与轮廓光","勾边柔光"],
+    ["景深氛围","镜头散景"],
+    ["电影氛围","电影光调"]
+]);
+const originalDigests = new Map([
+    ["磨皮修脸","f8c052e8426503af5cffb241e59d2e8711f07ed41670b602df2d186164dc4499"],
+    ["飘动头发","0771e4e7ab1de8d3c9987e3a5f65f1c469aa5652b2805bb37f58c5902169a9e8"],
+    ["飘动衣物","a7159fd0d29082c3974be2d1a4e69d72f1a8b591b9d4a19fe40bb356a1eac367"],
+    ["战损伤痕","0d4c6b86841f166f0f08a279ca1f7dd9d436a3cf1bfbfaea2ded2a0d8bdd50d4"],
+    ["人像去糊","8dc8fb34a04d7d6b9ed623ded773e7646a2a4c8417f25f47c14abb50603c4416"],
+    ["丰胸丰乳","98b8d4264299558e3614716e79a7a0c0283fa0f19aee92b27eb8c139a8d5434f"],
+    ["皮肤抹油","8349b827ded1b0fab1231ed01dc639a9251e7f26096e09fac81fc247f6792272"],
+    ["换装JK","93bffcdf34f217fcdb6b99cf804ee160e99be3706bf06fe80431dc9af9e1e697"],
+    ["自然感修容","895e2e73c3df66c07d398dd14a98a84527bcf139356a79d1211bca3e7bd8e822"],
+    ["三维质感修容","771236c7b1454584b53d330063274d4503b6b33751b11602f78f8790c0270bda"],
+    ["厚涂质感修容","890980126c6dc03812d0e19b8b21d1867b38a9c0a7dc854129be00dd5d3fd41d"],
+    ["面部特征重塑","25f518ec6f8e7bdf727793dff1d756840565d30739bd12a30de6a61e91168c58"],
+    ["头发写实优化","f15965276b9ef82e1574c4871a03bbce0eb665048fa2535bf006a17c3b746e72"],
+    ["全局去除碎发","361862abaf84eec39d63427a3c89555f8f9030a8bb8afa2ee5b7d468a0b490e1"],
+    ["发丝细节重绘","0badeeb9eed3cef7bdd800346b5bdd7d13665fc12b02e86181c35d23dfa70ee7"],
+    ["胸部饱满优化","2b689618744e75e6fdfba63f0fe81b61f52011a7b75dff55ed628ec618cb56cd"],
+    ["沙漏身材优化","ffdf21be2a6cbe5e63cd0e90bfe974531df8e09e3673b8f23616356485e94e6c"],
+    ["柔和马甲线","8f339091226cddec5792384fde5dbef239f696a6b06eb222284da46445cb2ef6"],
+    ["全身抹油光泽","05a1db6adcee11cca864d04461d05daece50528459529da2d4bf91f135195693"],
+    ["丝袜质感替换","89ce148e0d6c42eaf72ef78638b71a1841e9c7ca62158dace364c68ac6caff17"],
+    ["丝袜厚度调整","2217defd5e449f2f17e578da3be7e5f654d28f4d467888b8aa6c406107c57f4d"],
+    ["旗袍透肉还原","b9200614b5332031a2ed753bf2501f92f8cb12e6a85169bc69fd3d0aa989a3d7"],
+    ["腿部光影磨皮","d640d7dc0471e08978ddf75372bdcacc51104640266ec729208e94f8cf7255db"],
+    ["移除绿引","e157416995ffb55921e93ddbdb79b4eab1b0a645220b6d73ee375709e445d3f0"],
+    ["自然精修","d83670823452b15929498a779579c642c4466af7b8ca6ada4ff5b6d54e86c7b7"],
+    ["清理碎发","f269614f612f33de1bc338f658bed82ba91fd655e5eeed6f43aa6dc4f0fc753d"],
+    ["精致妆容","6401ef3836dee8ee7dfe4432b8abdf9caeb48e20deddfa326be7ca4697291cf5"],
+    ["漫展去杂","e7674160f3e5efc8a6788f0cb93c28967f3a39d751b53250e357a730ecff3837"],
+    ["去除梯子","e04b83cfea78d59adf0793ef827b6a53df077ab568e4c925f5bf1751edffd76f"],
+    ["去除毯子","17743c325b8f17cd7db908ec86e4d04bc06573f2d726b240fd9b9ec406271a51"],
+    ["去除路人","641b32fa4472f166e8c161a1f68f24aa39526762304635053d3d44e8c2487cd1"],
+    ["人物融景","f9022ebaf6bec15200074a5ed793fdaf02f3033886fa8e4e489d30a8c5f1b2c7"],
+    ["深度图","5c67191e4c46869213443d00ffae4ed6891b1e9dea27390667bd0906c01d47ef"],
+    ["语义分割图","08c326bbaf6c1d81cbda1fb552042c618d114d043a8e9c33212e0f2062739913"],
+    ["法线贴图","e3bd7ec27952ae79d072a86552d560eb1c2e874cacafa8d0ad4e5d9c4ca8a2b0"],
+    ["环境光遮蔽图","9e8c6218b914a054961e3edd8e7054fab1081c9f09bacc673e0cb67c878f4ae8"],
+    ["背景杂物清理","d40b175cdc83e77bdd4776f7e1c3ddc638689d901ec3d4079df709d87ee6ea5b"],
+    ["画质提升放大","9dd96e13c6af5e5796df1f5647a8be19b9a79f4fadbedb2fa1034f5ca6f849e8"],
+    ["伤感颓废氛围","709fb07640575cd82a4b28b1b7acc2a9267a9b1515cc2250761cfa25d5daec0a"],
+    ["背景去杂","13aead5e44f22dfa55781ec3de6ca48e79bb665af614d3ea9d221f08fbe7d45e"],
+    ["清空背景","39036d369b16b5f99b3db53386cba950b47a82168dadfd2d55ed4688e5fcf57a"],
+    ["去除路人（原版）","d5be1048e58fbbc798d067c9b1e9e769366f2881bcd0394313168effa361521b"],
+    ["去除灯架","b96e1a97773ba3d000bca56efbca85de16f4fd99cc7ab5c5e958a4fedec41c65"],
+    ["人物融景（原版）","a16dc4fc0abb3c466fabb3bd8e8f931e36dd37cabeb3268768fa35f78d85fc4d"],
+    ["道具金属","0ce74ece97edfe9ec76c2f6d3683d8882fe16c3ac6bd2eea920918b77a9b8d3d"],
+    ["道具转3D","dcd1006e1e91f607942b7f173c2192b7c5ef2101f4f0402f35fe4b1e9178404a"],
+    ["武器燃烧","3b8e45ed579333c187518bf6d580f2e208c4faa6803e12839672213156f2235e"],
+    ["溶图多图","34982938a94532b55ac3b4c9721a72eddb5f67cb569b6b8c47e74f862376ffcb"],
+    ["FuFu玩偶","866d54d9421952435592993baae8551c034b4bd2d9eaec8cd21f1b1d748a1f1a"],
+    ["去除衣物褶皱","15b9a904010a56a374d9b9c0dcd93db9e780ac784819a35c8e89d37853a6d5d9"],
+    ["衣物紧身贴合","75a27ba86f9b1e67e6be2731842f908798a33d4657205276fc8d8837ebdf2a91"],
+    ["生成写实底座","704552f9b5c1df1016f2bc9a9693908ece9d177141541274d982697f7923d427"],
+    ["圈定物品替换","7def68290b09406181b86d9082294be7602234a06888131c24923cd606bc3fc7"],
+    ["二维转三维","edaf18cb01ccb08c8336e4b0291b4af3cf87d0b8db456ca2f712a57117a0bb54"],
+    ["清理穿帮","7700d076ad81d18ea10c49b19ac2c6e3ea85a3ae015a8b579ea38238e9eb81eb"],
+    ["材质增强","8451d24d4b79fb94a3ed52bd04c067519f2414d233697f7153771914cd368ebc"],
+    ["添加晨雾","c06037a78c88f9bccfc10e13aeae5d56b618946ae3e77fda7de80ae96a9a37fd"],
+    ["火焰绿引","789f6d0591a206916ef547ce2f9bb8c17c33bd94b9e9ff58cf44875b7cecde14"],
+    ["雷电绿引","6edd65a758c08c7d4286beef244ed582975542029ade01ab610da9d1d4dc4ac2"],
+    ["按向生成飘发","ae293684dfc70a3e5243b9aa3b95cd06d0afc9da0816554856c8e381fe157519"],
+    ["补光与轮廓光","a397b25a630af4190b1b734e7b789deaea1b920be7a7d5d4d7300ea4e74fcade"],
+    ["景深氛围","f7bb9c36c86189c4aa53a48ccfccd55395d7b26bbf12e5359ae82e8d6de57d00"],
+    ["电影氛围","9c14693dbdbc915d555a2aaa7da0fdfa4f30d3f703ba543a1dd716bdf357ad02"],
+    ["图像细化","e82c89ae495886ca119f3300ea3cf61ee529592e6cdee2b812c7a93ed51822f2"]
+]);
+// Migrate only byte-identical copies of the shipped defaults. Leave edited text and user presets alone.
+function isStockCopy(item){
+    if(!item.promptOnly||!originalDigests.has(item.name))return false;
+    return node.require("crypto").createHash("sha256").update(item.prompt).digest("hex")===originalDigests.get(item.name);
 }
-for (const [category, group] of Object.entries(originalPresets)) {
-    for (const [name, prompt] of Object.entries(group)) {
-        const target = starterPresets[category];
-        target[target[name] ? name + "（原版）" : name] = prompt;
-    }
+function currentPresetName(name){
+    if(presets.some(p=>p.name===name))return name;
+    return renamedPresets.get(name)||name;
 }
 let activePresetCategory = "场景";
 let activePresetCard = "";
@@ -560,8 +676,8 @@ function renderRoleMode() {
 function restoreDraft() {
     if (draft.upscaleTarget === undefined && draft.upscale4k === true) draft.upscaleTarget = "4K";
     if (presetCategories.includes(draft.category)) activePresetCategory = draft.category;
-    appliedPreset = typeof draft.appliedPreset === "string" ? draft.appliedPreset : "";
-    activePresetCard = appliedPreset && typeof draft.presetCard === "string" ? draft.presetCard : "";
+    appliedPreset = typeof draft.appliedPreset === "string" ? currentPresetName(draft.appliedPreset) : "";
+    activePresetCard = appliedPreset && typeof draft.presetCard === "string" ? activePresetCategory+":"+appliedPreset : "";
     if (Array.isArray(draft.referencePaths)) references = draft.referencePaths.filter(file =>
         typeof file === "string" && path.isAbsolute(file) && referenceTypes.includes(path.extname(file).slice(1).toLowerCase()));
     for (const id of draftFields) {
@@ -732,6 +848,7 @@ function syncTabIndicator(instant = false) {
 }
 function installPanelDesign(){
     const html=document.documentElement;
+    $("panelVersion").textContent=$("aboutVersion").textContent="v"+panelVersion;
     const theme=$("themeSwitch");
     function updateHint(){
         const next=html.dataset.design==="atlas"?"暖雾":"晴蓝";
@@ -970,7 +1087,7 @@ const categoryOrigins = Object.fromEntries(defaultCategories.map(name => [name,
     categoryNames.includes(savedCategories.origins?.[name]) ? savedCategories.origins[name] :
     categoryNames.includes(name) ? name : presetCategories[0]]));
 if (!presetCategories.includes(activePresetCategory)) activePresetCategory = categoryOrigins["场景"];
-let presets = readPresets();
+let presets = readPresets().filter(item=>!isStockCopy(item));
 for (const item of presets) if (!categoryNames.includes(item.category)) item.category = categoryOrigins["我的"];
 function storeCategories() {
     preferences.setItem(categoryKey, JSON.stringify({names:categoryNames, order:presetCategories, origins:categoryOrigins}));
@@ -981,15 +1098,17 @@ function fillCategories(selected) {
     $("presetCategory").value = presetCategories.includes(selected) ? selected : presetCategories[0];
 }
 const hiddenPresetKey = "ps-gpt-hidden-presets-v1";
-const hiddenPresets = new Set(readPreference(hiddenPresetKey, []));
-const builtinPresets = Object.entries(starterPresets).flatMap(([category, group]) =>
-    Object.entries(group).map(([name, prompt]) => ({ name, prompt, category:categoryOrigins[category], promptOnly:true, builtin:true })));
+const hiddenPresets = new Set(readPreference(hiddenPresetKey, []).map(name=>renamedPresets.get(name)||name));
+const builtinPresets = defaultLibrary.map(([category,name,prompt])=>
+    ({name,prompt,category:categoryOrigins[category],promptOnly:true,builtin:true}));
 function hideBuiltin(name) {
+    name=renamedPresets.get(name)||name;
     if (builtinPresets.some(item => item.name === name)) hiddenPresets.add(name);
 }
 function allPresets() {
     const names = new Set(presets.map(p => p.name));
-    return presets.concat(builtinPresets.filter(p => !hiddenPresets.has(p.name) && !names.has(p.name)));
+    const copies=new Set(presets.filter(p=>p.promptOnly).map(p=>p.prompt.trim()));
+    return presets.concat(builtinPresets.filter(p=>!hiddenPresets.has(p.name)&&!names.has(p.name)&&!copies.has(p.prompt)));
 }
 
 function readPresets() {
@@ -1529,7 +1648,7 @@ async function reportPanelStatus() {
         const temporary = target + ".tmp";
         disk.writeFileSync(temporary, JSON.stringify({
             updatedAt: new Date().toISOString(),
-            photoshopVersion: hostInfo.appVersion, panelBuild:"1.0.0.5beta", sourceCombinations:true, sortHandles:document.querySelectorAll("main .card-grip").length
+            photoshopVersion: hostInfo.appVersion, panelBuild:panelVersion, sourceCombinations:true, sortHandles:document.querySelectorAll("main .card-grip").length
         }), "utf8");
         disk.renameSync(temporary, target);
     } catch (_) {
@@ -1748,7 +1867,7 @@ async function viewExchangeFile(relative) {
     const ext = path.extname(file).toLowerCase();
     const mime = {".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".bmp":"image/bmp"}[ext];
     if (mime && (stat.size <= 64*1024*1024 ||
-        (/^results[\\/](?:ps bridge|psgpt)-\d{13}-[a-f0-9]+\.png$/i.test(relative) && stat.size <= 180*1024*1024))) {
+        (/^results[\\/](?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+\.png$/i.test(relative) && stat.size <= 180*1024*1024))) {
         const data = await disk.promises.readFile(file);
         if (exchangeFile !== file) return;
         exchangeBlob = URL.createObjectURL(new Blob([data], {type:mime}));
@@ -1796,7 +1915,7 @@ async function viewExchangeFile(relative) {
                     } else {
                         if(recipe?.kind==="edit")throw Error("原任务选区已清理，请从待置入恢复原任务。");
                         const receipt=await host("placeArchive",[file,image.naturalWidth,image.naturalHeight,"",recipe?.documentId||0,recipe?.documentWidth||0,recipe?.documentHeight||0,
-                            "text","",...layerInfo(recipe,id),{...(recipe?.placementOptions||placementOptions()),session:recipe?.photoshopSession,series:recipe?.series}]);
+                            "text","",...layerInfo(recipe,id),{...(recipe?.placementOptions||placementOptions()),smartObject:$("placeSmartObject").checked,transparentFx:!!recipe?.transparentFx,session:recipe?.photoshopSession,series:recipe?.series}]);
                         warning=receipt.split("|").slice(3,5).filter(Boolean).join(" · ");
                     }
                     $("exchangeView").close();
@@ -2121,7 +2240,7 @@ bind("import", async () => {
     if (Array.isArray(packet.hiddenPresets)) packet.hiddenPresets.forEach(hideBuiltin);
     const deleted=new Set(readPreference("ps-gpt-deleted-uids",[]));
     for(const value of imported){
-        if(deleted.has(value.uid)){kept++;continue}
+        if(isStockCopy(value)||deleted.has(value.uid)){kept++;continue}
         const current=presets.find(v=>v.name===value.name||value.uid&&v.uid===value.uid);
         if(current){
             // Only fast-forward a previously imported, unchanged record.
@@ -2143,7 +2262,7 @@ function presetDigest(v){
     return node.require("crypto").createHash("sha256").update(JSON.stringify([v.name,v.category,!!v.promptOnly,...fields.map(k=>v[k]||"")])).digest("hex");
 }
 bind("export", async () => {
-    const file = await fs.getFileForSaving("ps bridge-presets.json", { types: ["json"] });
+    const file = await fs.getFileForSaving("PSB-presets.json", { types: ["json"] });
     if(file){
         for(const p of presets)if(!p.uid)p.uid=newTaskId();
         persist($("preset").value);
@@ -2568,7 +2687,7 @@ function previewPlacement(entries, action = "") {
         const repaired = hasRepair(entry);
         const file = color ? colorFile : mask && repaired ? "repair-mask.png" : repaired ? "repair-result.png" : "result.png";
         repairView.hidden = !repaired;
-        repairBox.hidden = !(aiMode.checked && !repaired && !optedOut.has(entry.job.name) && entry.task.provider && entry.task.provider !== "jimeng");
+        repairBox.hidden = !!entry.task.transparentFx || !(aiMode.checked && !repaired && !optedOut.has(entry.job.name) && entry.task.provider && entry.task.provider !== "jimeng");
         $("repairConsentDetails").textContent = "将成图发送至 " + (entry.task.providerName || entry.task.provider) +
             " 修复穿帮。这是额外一次 AI 请求，可能计费。";
         if(mask && repaired) $("previewDimensions").textContent = "白色：实际修改区域 · 黑色：保留原图";
@@ -2617,7 +2736,7 @@ function previewPlacement(entries, action = "") {
         later.onclick = async () => {
             setBusy(true);
             try {
-                if(disk.existsSync(path.join(currentEntry().job.nativePath,"keep-cache"))) throw Error("请先在「连接 → 成图缓存」解锁。");
+                if(disk.existsSync(path.join(currentEntry().job.nativePath,"keep-cache"))) throw Error("请先在连接页的成图缓存中取消锁定。");
                 if(!window.confirm("将此项和对应蒙版移到回收站？"))return;
                 await write(currentEntry().job,"evict-image-cache","1");
                 outcome = "abandoned";
@@ -3734,3 +3853,35 @@ installPanelDesign();
 
 
 
+
+// CEP has a small native grip. Extend its hit area for dynamic fields too.
+(function(){
+    let drag=null;
+    function grip(e){
+        const field=e.target;
+        if(field.tagName!=="TEXTAREA"||field.disabled)return false;
+        const rect=field.getBoundingClientRect();
+        return rect.bottom-e.clientY<=30 && rect.right-e.clientX<=30;
+    }
+    document.addEventListener("pointerdown",e=>{
+        if(drag||e.button!==0||!grip(e))return;
+        e.preventDefault();
+        const field=e.target;
+        drag={field,id:e.pointerId,y:e.clientY,height:field.offsetHeight};
+        field.setPointerCapture(e.pointerId);
+    },true);
+    document.addEventListener("pointermove",e=>{
+        if(drag&&drag.id===e.pointerId){
+            drag.field.style.height=Math.max(48,drag.height+e.clientY-drag.y)+"px";
+        }else if(e.target.tagName==="TEXTAREA"){
+            e.target.toggleAttribute("data-grip",grip(e));
+        }
+    },true);
+    for(const name of ["pointerup","pointercancel","lostpointercapture"])
+        document.addEventListener(name,e=>{
+            if(drag&&drag.id===e.pointerId){
+                drag.field.removeAttribute("data-grip");
+                drag=null;
+            }
+        },true);
+})();

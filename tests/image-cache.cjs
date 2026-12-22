@@ -26,7 +26,7 @@ const {maintain} = require("../Image-Cache");
             await put(path.join(id,"repair-mask.png"),["repair"]);
         }
         // A newer archive must survive eviction even though its prefix sorts before the legacy one.
-        const newer = "ps bridge-1790000000003-d";
+        const newer = "PSB-1790000000003-d";
         await put("results/"+newer+".png", ["keep"]);
         await put("results/"+newer+".json", {id:newer});
         await put("results/personal-picture.png",["keep"]);
@@ -60,6 +60,23 @@ const {maintain} = require("../Image-Cache");
         assert.ok(await exists("results/"+pending+".png"));
         await put(pending+"/evict-image-cache",1);
         await maintain(root,new Set(),()=>{});assert.ok(await exists(pending));
+        await fs.unlink(path.join(root,pending,"keep-cache"));
+        await maintain(root,new Set(),()=>{});
+        assert.equal(await exists(pending),false);
+        for(const stage of ["error","cancelled","running"]){
+            const id="PSB-1790000000004-"+stage.length;
+            await fs.mkdir(path.join(root,id));
+            await put(id+"/task.json",{id});
+            await put(id+"/status.json",{stage});
+            await put(id+"/keep-cache",1);
+            const info=(await maintain(root,new Set(),()=>{})).inventory.find(x=>x.id===id);
+            assert.ok(info.locked);
+            assert.equal(!!info.blocked,stage==="running");
+            await fs.unlink(path.join(root,id,"keep-cache"));
+            await put(id+"/evict-image-cache",1);
+            await maintain(root,new Set(),()=>{});
+            assert.equal(await exists(id),stage==="running");
+        }
         assert.ok(await exists("results/personal-picture.png"));
         console.log("PASS oldest-first eviction, active preview and pending masks, manual deletion, and unrelated file preservation");
     } finally {

@@ -38,7 +38,7 @@ $notice = Add-Label '' 24 552 878 48 $gallery
 $notice.Anchor = 'Bottom,Left,Right'
 $notice.ForeColor = $theme.Accent
 $notice.AutoEllipsis = $true
-$copyButton = Add-Button '复制  ▾' 24 616 104 $gallery
+$copyButton = Add-Button '复制选项' 24 616 104 $gallery
 $viewOriginal = Add-Button '查看原图' 140 616 110 $gallery
 $clearButton = Add-Button '删除缓存' 262 616 110 $gallery
 $clearButton.ForeColor = $theme.Error
@@ -71,7 +71,7 @@ function Get-AlbumRecord($file) {
     try { [IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { $null }
 }
 function Get-Recipe($entry) {
-    if (!$entry -or $entry.BaseName -cnotmatch '^(?:ps bridge|psgpt)-\d{13}-[a-f0-9]+$') { return }
+    if (!$entry -or $entry.BaseName -cnotmatch '^(?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$') { return }
     foreach ($file in @((Join-Path $root ($entry.BaseName + '\task.json')),[IO.Path]::ChangeExtension($entry.FullName,'.json'))) {
         $record = Get-AlbumRecord $file
         if ($record.id -ceq $entry.BaseName) { return $record }
@@ -100,7 +100,7 @@ function Get-AlbumTitlePart($value,$fallback) {
     return $part.Substring(0,[Math]::Min(60,$part.Length))
 }
 function Get-AlbumDisplayTitle($entry) {
-    if ($entry.BaseName -cnotmatch '^(?:ps bridge|psgpt)-\d{13}-[a-f0-9]+$') { return $entry.BaseName }
+    if ($entry.BaseName -cnotmatch '^(?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$') { return $entry.BaseName }
     $recipe = Get-Recipe $entry
     $service = $recipe.providerName
     if (!$service) {
@@ -111,7 +111,8 @@ function Get-AlbumDisplayTitle($entry) {
     }
     $preset = Get-AlbumTitlePart $recipe.presetName '自定义'
     $service = Get-AlbumTitlePart $service '未知渠道'
-    return 'AI插件生成_{0}_{1}_{2}_{3}' -f $preset,(Get-AlbumImageSize $entry),$service,($entry.BaseName -replace '^(?:ps bridge|psgpt)-','')
+    $prefix=if($entry.BaseName -cmatch '^PSB-'){'PSB'}else{'AI插件生成'}
+    return ($prefix+'_{0}_{1}_{2}_{3}') -f $preset,(Get-AlbumImageSize $entry),$service,($entry.BaseName -replace '^(?:PSB|ps bridge|psgpt)-','')
 }
 function Set-PreviewImage($box,$entry,$limit) {
     $old = $box.Image
@@ -241,14 +242,14 @@ function Test-ReferenceFile($path) {
 }
 function Submit-RepeatTask($entry,$recipe,$provider,$content,$mode) {
     if (!$content.Trim()) { throw '请填写提示词。' }
-    $id = 'ps bridge-' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + '-' + [guid]::NewGuid().ToString('N')
+    $id = 'PSB-' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + '-' + [guid]::NewGuid().ToString('N')
     $job = Join-Path $root $id
     $task = [ordered]@{id=$id;provider=$provider;providerName=$services[$provider];presetName=$recipe.presetName;prompt=$content.Trim();kind='text';model='default';attachments=@();confirmPlacement=$true}
     $files = @{}
     if ($recipe) {
         $task.series = if($recipe.series){$recipe.series}else{$entry.BaseName}
         $task.sourceTask = $entry.BaseName
-        foreach ($key in 'size','quality','background','documentId','documentWidth','documentHeight','placementOptions','project','role','photoshopSession') { $task[$key] = $recipe.$key }
+        foreach ($key in 'size','quality','background','generationStrength','transparentFx','documentId','documentWidth','documentHeight','placementOptions','project','role','photoshopSession') { $task[$key] = $recipe.$key }
         if ($recipe.provider -ceq $provider) {
             foreach ($key in 'openaiModel','openaiQuality','codexModel','codexThinking','geminiModel','geminiThinking','runningHubModel','resolution','upscale4k','upscaleTarget','model') {
                 $task[$key] = $recipe.$key
@@ -360,18 +361,18 @@ $retryButton.Add_Click({
     finally { $album.busy = $false }
 })
 function Clear-AlbumCache($entry,[bool]$recycle) {
-    if ($entry.BaseName -cmatch '^(?:ps bridge|psgpt)-\d{13}-[a-f0-9]+$') {
+    if ($entry.BaseName -cmatch '^(?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$') {
         $job = Join-Path $root $entry.BaseName
         if ([IO.Directory]::Exists($job)) {
             if ((Get-Item -LiteralPath $job).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '任务目录异常。' }
             $progress = Get-AlbumRecord (Join-Path $job 'status.json')
             if ($progress.stage -notin 'done','error','cancelled') { throw '任务正在处理中，请稍后重试。' }
-            if(Test-Path -LiteralPath (Join-Path $job 'keep-cache')){throw '请先在插件「连接 → 成图缓存」解锁。'}
+            if(Test-Path -LiteralPath (Join-Path $job 'keep-cache')){throw '请先在插件的连接页中打开成图缓存，取消锁定。'}
             if($progress.stage -ne 'done'){throw '仅已完成的成图可移入回收站。'}
             $mode=if($recycle){'1'}else{'keep-archive'}
             [IO.File]::WriteAllText((Join-Path $job 'evict-image-cache'),$mode)
             [BridgeFeedback]::Recycled($gallery,'已提交清理请求')
-            $notice.Text='已提交回收请求，稍后可在插件「连接 → 成图缓存」恢复。'
+            $notice.Text='已提交回收请求，可在插件连接页的成图缓存中恢复。'
             return
         }
         $sidecar = [IO.Path]::ChangeExtension($entry.FullName,'.json')
@@ -387,6 +388,19 @@ function Clear-AlbumCache($entry,[bool]$recycle) {
 $clearButton.Add_Click({
     $album.busy = $true
     try {
+        $id=$album.selected.BaseName
+        if($id -cmatch '^(?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$'){
+            $job=Join-Path $root $id
+            $lockPathForImage=Join-Path $job 'keep-cache'
+            if([IO.File]::Exists($lockPathForImage)){
+                if(((Get-Item -LiteralPath $job).Attributes -bor (Get-Item -LiteralPath $lockPathForImage).Attributes) -band [IO.FileAttributes]::ReparsePoint){throw '任务目录异常。'}
+                $answer=[Windows.Forms.MessageBox]::Show($form,'当前成图已锁定。是否取消锁定并继续选择删除范围？','取消锁定','YesNo','Question','Button2')
+                if($answer -eq 'Yes'){
+                    [IO.File]::Delete($lockPathForImage)
+                    $notice.Text='已取消锁定。'
+                } else { return }
+            }
+        }
         $tip = "将清理当前任务的参考图和提示词，取消该图待置入状态。是否同时将成图备份移到回收站？"
         $tip += [Environment]::NewLine + '是：同时移走成图    否：只清缓存    取消：不做更改'
         $answer = [Windows.Forms.MessageBox]::Show($form,$tip,'删除当前成图缓存','YesNoCancel','Warning','Button3')

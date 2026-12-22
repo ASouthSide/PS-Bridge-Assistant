@@ -1,6 +1,19 @@
 # PS Bridge
 
-[下载 1.0.0.5beta 安装包 · Windows x64](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.5beta/PS-Bridge-1.0.0.5beta-win-x64.exe) · [版本说明与 SHA256 校验](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.5beta)
+[下载 1.0.0.6beta 安装包 · Windows x64](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.6beta/PS-Bridge-1.0.0.6beta-win-x64.exe) · [版本说明与 SHA256 校验](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.6beta)
+
+### 1.0.0.6beta · 生成强度、透明特效与照片追色
+
+升级前请先保存工作，关闭 Photoshop，并从系统托盘退出 PS Bridge，避免面板辅助程序占用安装文件。运行安装包，沿用原程序位置和交接目录，即可保留已有配置。
+
+- 「生成 → 输出设置」新增 0–100 生成强度，支持拖动和滚轮微调。50 保持原提示词，其他数值通过生成指令控制，效果取决于所用模型。
+- 开启「生成透明特效图层」后，光丝、烟雾等素材按原画幅置入单层。已有透明度会保留，黑底图在本机提取透明度。深色实体和投影不适用。
+- 「生成 → 图层调整 → AI 追色」可选择参考照片，本地预览后按需进行 AI 分析。经确认后才向所选服务发送两张缩略图，可能计费。确认应用后生成剪贴曲线。
+- 内置 53 条精修预设，兼容旧名称和拼音搜索。保留已有自定义预设。
+
+- 默认生成可直接擦除的像素图层，在「生成」的「图层调整」中可选「置入为智能对象」。
+- 可编辑校色只创建剪贴调整层，生成内容只保留一份。不会自动修改旧 PSD 中的图层。
+- Gemini 月预算仅在 Gemini 供应商下显示。成图缓存支持取消锁定，改进了多行输入框的缩放手柄与桌面清理动画。
 
 ### 1.0.0.5beta · 界面与安装更新
 
@@ -11,7 +24,7 @@
 
 ### 2026-12-18 同版本更新 · 人物主体对齐
 
-已安装早期 1.0.0.5beta 的用户，请重新下载上方安装包并覆盖安装。版本号保持不变，可通过发布页的 SHA256 区分安装包。
+[查看 1.0.0.5beta 历史版本与校验文件](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.5beta)
 
 - 在「生成 → 图层调整」开启「自动对齐 · 优先人物主体」，以图层或选区为参考生成时，自动校正位置、大小和轻微旋转。修复了有选区时变换可能没有应用到新图层的问题。
 - 已有成图可在「校色与对齐」选择「人物主体对齐」，也可框选人物以减少背景干扰。姿态变化较大时，使用「人物两点对齐」指定两组对应点，预览后确认生成副本。[查看操作步骤](操作指南.md#人物主体对齐)

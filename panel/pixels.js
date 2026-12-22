@@ -1,5 +1,41 @@
 // Pure local operations, also exercised by tests/studio.cjs.
 const PSPixels=(()=>{
+// Keep the original prompt in the recipe. Each provider receives the same direction once.
+function generationRequest(task){
+    const fx=task.transparentFx===true;
+    const n=task.generationStrength??50;
+    if(task.kind==="optimize"||task.internalRepair)return task;
+    if(!Number.isInteger(n)||n<0||n>100)throw Error("生成强度应为 0 到 100 的整数。");
+    if(!fx&&n===50)return task;
+    const parts=[task.prompt];
+    if(n!==50)parts.push("生成强度 "+n+"/100。"+(n<50?
+        "轻微、克制地呈现指定变化，尽量保留原有结构与细节。":
+        "突出指定变化，增强效果的可见度与细节，不扩大编辑区域。")+"数值仅用于调节效果，不在画面中写字。");
+    if(fx)parts.push("输出独立特效素材。仅绘制所要求的光、烟雾、粒子等特效，背景纯黑 RGB(0,0,0)。参考图只用于构图、大小、遮挡和方向，原人物、服装、场景及其余区域全部留黑。保持参考图原比例及特效在画布中的位置，边缘自然衰减至黑色。禁止棋盘格、文字或边框。");
+    return {...task,prompt:parts.join("\n"),background:fx?"pure black":task.background};
+}
+// Convert an emissive plate to straight alpha, keeping colour when composited on black.
+function effectAlpha(data){
+    const error="未获得可分离的特效，请在任务目录检查原图。";
+    let clear=0,black=0,lit=0;
+    for(let i=0;i<data.length;i+=4){
+        const a=data[i+3],m=Math.max(data[i],data[i+1],data[i+2]);
+        if(a<8)clear++;
+        if(m<10)black++;
+        if(a>8&&m>16)lit++;
+    }
+    const count=data.length/4;
+    if(!lit)throw Error(error);
+    if(clear>=count*.02)return "native";
+    if(black<count*.03)throw Error(error);
+    for(let i=0;i<data.length;i+=4){
+        const peak=Math.max(data[i],data[i+1],data[i+2]);
+        if(peak<9){data.fill(0,i,i+4);continue}
+        data[i+3]=Math.round(data[i+3]*peak/255);
+        for(let k=i;k<i+3;k++)data[k]=Math.round(data[k]*255/peak);
+    }
+    return "black";
+}
 function limit(provider,count,bytes,opt){
     if(!opt&&provider==="runninghub"&&count>14)return "RunningHub 最多 14 张，当前 "+count+" 张。请返回减少参考图。";
     if(!opt&&provider==="gemini"&&bytes>14*1048576)return "Gemini 内联图片合计超过 14 MB，请减少或压缩参考图。";
@@ -311,6 +347,57 @@ function channelPlan(src,ref,power=1){
     });
     return {kind:"channels",channels,coverage:Math.round(stable/count*100)};
 }
+// Percentile matching compares different scenes without pairing spatial coordinates.
+const anchors=[0,32,64,128,192,224,255];
+function traceBaseline(source,reference){
+    function samples(pixels){
+        const bins=[0,1,2].map(()=>new Uint32Array(256));
+        let n=0;
+        for(let i=0;i<pixels.length;i+=4)if(pixels[i+3]>=128){
+            n++;
+            for(let c=0;c<3;c++)bins[c][pixels[i+c]]++;
+        }
+        if(!n)throw Error("取样为空，请选择包含照片的图层。");
+        return bins.map(bin=>{
+            let k=0,total=bin[0];
+            return [.05,.25,.5,.75,.95].map(q=>{
+                while(k<255&&total<n*q)total+=bin[++k];
+                return k;
+            });
+        });
+    }
+    const a=samples(source),b=samples(reference);
+    return a.map((v,c)=>anchors.map(x=>{
+        let delta=0,total=0;
+        for(let k=0;k<v.length;k++){
+            const weight=1/(1024+(x-v[k])**2);
+            total+=weight;delta+=weight*(b[c][k]-v[k]);
+        }
+        const cap=x===0||x===255?14:48;
+        return Math.round(Math.max(0,Math.min(255,x+Math.max(-cap,Math.min(cap,delta/total)))));
+    }));
+}
+function traceResponse(text){
+    const invalid=()=>Error("模型没有返回有效的 RGB 曲线。可使用本地追色，或更换支持图片的模型。");
+    let channels;
+    try{channels=JSON.parse(text.trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"")).channels}catch(_){throw invalid()}
+    if(!Array.isArray(channels)||channels.length!==3||channels.some(row=>!Array.isArray(row)||row.length!==anchors.length||
+        row.some(x=>!Number.isFinite(x)||x<0||x>255)))throw invalid();
+    return channels;
+}
+function tracePlan(values,amount){
+    const power=Math.max(0,Math.min(1,amount/100));
+    return {kind:"channels",trace:true,channels:values.map(row=>{
+        let previous=-1;
+        return anchors.map((x,i)=>{
+            const cap=i===0||i===6?22:70;
+            const delta=Math.max(-cap,Math.min(cap,row[i]-x));
+            const y=Math.min(255-(6-i),Math.max(previous+1,Math.round(x+delta*power)));
+            previous=y;
+            return [x,y];
+        });
+    })};
+}
 function curves(src,channels){
     const table=channels.map(pts=>{
         let j=1;
@@ -388,7 +475,7 @@ function cube(text,src,power){
     }
     return out;
 }
-return {subjectFit,subjectPlan,subjectAnchors,edge,limit,initials,intent,mesh,frame,restoreFrame,patches,channelPlan,curves,hybrid,cube};
+return {traceBaseline,traceResponse,tracePlan,generationRequest,effectAlpha,subjectFit,subjectPlan,subjectAnchors,edge,limit,initials,intent,mesh,frame,restoreFrame,patches,channelPlan,curves,hybrid,cube};
 })();
 if(typeof module!=="undefined"&&module.exports)module.exports=PSPixels;
 

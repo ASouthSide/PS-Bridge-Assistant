@@ -2,7 +2,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
-const taskName = /^(?:ps bridge|psgpt)-\d{13}-[a-f0-9]+$/;
+const taskName = /^(?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$/;
 const leaseName = /^preview-[a-f0-9]+\.lease$/;
 const imageName = /^(?:reference|selection|result|placement-original|placement-color-preview|repair-mask|repair-result|app-result|attachment-[1-9]\d*|element-[1-9]\d*)\.(?:png|jpe?g|bmp)$/i;
 const controlNames = ["task.json","status.json","placed.json","pending-placement","evict-image-cache"];
@@ -90,6 +90,11 @@ async function removeRecord(root,record,now) {
     }
     try{
         if(await hasPreview(job,now) || (job && await stat(path.join(job,"keep-cache"))))return false;
+        if(job){
+            const status=await read(path.join(job,"status.json"));
+            if(!["done","error","cancelled"].includes(status?.stage))return false;
+            for(const flag of ["placing.json","workflow-hold","recover-remote"])if(await stat(path.join(job,flag)))return false;
+        }
         await transfer(root,record.id,false,record.keepArchive);
         return true;
     }finally{if(marker)await unlink(marker);}
@@ -138,19 +143,25 @@ async function maintain(root,known,log) {
             const links=[task.sourceTask,task.series,...(Array.isArray(task.manifest)?task.manifest.map(x=>x?.sourceTask):[])];
             for(const link of links)if(taskName.test(link)&&link!==item.name)referenced.add(link);
         }
-        if (status?.stage !== "done" || task?.id !== item.name) {
+        record.locked=!!(await stat(path.join(job,"keep-cache")));
+        if (!["done","error","cancelled"].includes(status?.stage) || task?.id !== item.name) {
+            record.blocked="任务进行中或记录不完整";
             record.protected = true;
             record.bytes=await diskUsage(job)+record.bytes;
             records.set(item.name,record);
             continue;
         }
         record.job = job;
-        record.pending = !Number.isFinite((await read(path.join(job,"placed.json")))?.placedAt);
+        record.pending = status.stage==="done" && !Number.isFinite((await read(path.join(job,"placed.json")))?.placedAt);
         record.explicit = (await stat(path.join(job,"evict-image-cache")))?.isFile();
-        record.locked=!!(await stat(path.join(job,"keep-cache")));
         record.keepArchive=record.explicit && (await fs.readFile(path.join(job,"evict-image-cache"),"utf8"))==="keep-archive";
-        record.protected = record.locked || !!await stat(path.join(job,"workflow-hold")) ||
-            !!await stat(path.join(job,"placing.json")) || await hasPreview(job,now) || (record.pending && !record.explicit);
+        // Pending and failed jobs need explicit consent. Active jobs cannot be recycled.
+        if(await stat(path.join(job,"workflow-hold")))record.blocked="工作流使用中";
+        else if(await stat(path.join(job,"placing.json")))record.blocked="正在置入";
+        else if(await stat(path.join(job,"recover-remote")))record.blocked="正在恢复任务";
+        else if(await hasPreview(job,now))record.blocked="请先关闭预览";
+        record.heldOther = !!record.blocked || ((record.pending || status.stage!=="done") && !record.explicit);
+        record.protected=record.locked||record.heldOther;
         record.previewBytes=0;record.sourceBytes=0;
         for (const file of await fs.readdir(job,{withFileTypes:true})) {
             if(file.isFile()&&imageName.test(file.name)){
@@ -161,10 +172,13 @@ async function maintain(root,known,log) {
         }
         records.set(item.name,record);
     }
-    for(const id of referenced)if(records.has(id))records.get(id).protected=true;
+    for(const id of referenced)if(records.has(id)){
+        const linked=records.get(id);
+        linked.blocked="其他任务正在引用";
+        linked.heldOther=linked.protected=true;
+    }
     let bytes = [...records.values()].reduce((total,item)=>total+item.bytes,0);
     let removed = 0;
-    const inventory=[...records.values()].map(({id,bytes,protected:held,locked,previewBytes,sourceBytes})=>({id,bytes,held,locked,previewBytes,sourceBytes}));
     const candidates=[];
     let projected=bytes;
     for (const record of [...records.values()].sort((a,b)=>Number(a.id.split("-")[1]) - Number(b.id.split("-")[1]))) {
@@ -184,6 +198,8 @@ async function maintain(root,known,log) {
         }
     }
     if (removed) log("INFO","已清理 "+removed+" 项成图缓存。");
+    const inventory=[...records.values()].map(({id,bytes,protected:held,heldOther,locked,previewBytes,sourceBytes,blocked,pending})=>
+        ({id,bytes,held,heldOther,locked,previewBytes,sourceBytes,blocked:blocked||"",pending}));
     return {bytes,inventory,candidates,trashBytes:(await stat(bin))?.isDirectory()?await diskUsage(bin):0,protectedBytes:[...records.values()].reduce((sum,item)=>sum+(item.protected?item.bytes:0),0)};
 }
 

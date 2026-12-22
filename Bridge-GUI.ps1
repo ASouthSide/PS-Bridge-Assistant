@@ -102,7 +102,7 @@ $form = if ($BridgeWindow) { $BridgeWindow } else { New-Object Windows.Forms.For
 $form.Text = 'PS Bridge'
 $form.Icon = [Drawing.Icon]::new((Join-Path $PSScriptRoot 'bridge.ico'),32,32)
 $form.StartPosition = 'CenterScreen'
-$form.AutoScaleMode = 'Dpi'
+$form.AutoScaleMode = 'None'
 $form.ClientSize = [Drawing.Size]::new(1114, 678)
 $form.MinimumSize = [Drawing.Size]::new(1004, 548)
 $form.BackColor = $theme.Navigation
@@ -156,7 +156,9 @@ function Add-Button($value, $x, $y, $width, $parent = $workspace, [switch]$Prima
 $navFont = [Drawing.Font]::new('Microsoft YaHei UI', 10.5)
 $script:navIcons = @{}
 function New-NavGlyphBitmap($glyph, $color) {
-    $icon = [Drawing.Bitmap]::new(32, 22)
+    $dpi = [BridgeGlass]::Density
+    $icon = [Drawing.Bitmap]::new([int](32*$dpi),[int](22*$dpi))
+    $icon.SetResolution((96*$dpi),(96*$dpi))
     $graphics = [Drawing.Graphics]::FromImage($icon)
     $font = [Drawing.Font]::new('Segoe MDL2 Assets', 12)
     $brush = [Drawing.SolidBrush]::new($color)
@@ -173,7 +175,7 @@ function New-NavGlyphBitmap($glyph, $color) {
 
 function Set-NavigationItem($button, $glyph, [switch]$Selected) {
     $button.Height = 42
-    $button.UseCompatibleTextRendering = $false
+    $button.ForeColor = if($Selected){$theme.Accent}else{$theme.Muted}
     $button.Font = $navFont
     $button.TextAlign = 'MiddleLeft'
     $button.Padding = [Windows.Forms.Padding]::new(12,0,0,0)
@@ -198,8 +200,11 @@ $logo.Add_Paint({
     $eventArgs.Graphics.DrawIcon($brandIcon, $sender.ClientRectangle)
 })
 $navigation.Controls.Add($logo)
-$brand = Add-Label 'PS Bridge' 48 16 137 36 $navigation
-$brand.UseCompatibleTextRendering=$false
+$bridgeVersion = if ($BridgeWindow) { [Windows.Forms.Application]::ProductVersion } else { '1.0.0.6beta' }
+$brand = Add-Label 'PS Bridge' 48 12 137 25 $navigation
+$brandVersion = Add-Label ("v"+$bridgeVersion) 48 37 137 20 $navigation
+$brandVersion.Font = $smallFont
+$brandVersion.ForeColor = $theme.Muted
 $brand.Font = [Drawing.Font]::new('Microsoft YaHei UI', 12, [Drawing.FontStyle]::Bold)
 $overview = Add-Button '运行概览' 8 74 171 $navigation
 Set-NavigationItem $overview 0xE80F -Selected
@@ -212,7 +217,7 @@ $navLeaf=New-Object BridgeLeaf
 $navLeaf.Attach($overview,0)
 function Set-ActivePage($item,[bool]$active) {
     $item.BackColor = if ($active) { $theme.Selected } else { $theme.Navigation }
-    $item.ForeColor = if ($active) { $theme.Accent } else { $theme.Text }
+    $item.ForeColor = if ($active) { $theme.Accent } else { $theme.Muted }
     $item.Font = $navFont
     $item.FlatAppearance.MouseOverBackColor = if ($active) { $theme.Selected } else { $theme.Hover }
     if ($script:navIcons.ContainsKey($item)) {
@@ -281,7 +286,7 @@ foreach ($line in $details, $panelLabel) {
     $line.Font = $smallFont
     $line.ForeColor = $theme.Muted
 }
-$appUsage = Add-Button 'App ↗' ($geminiCard.Width - 67) 9 57 $geminiCard
+$appUsage = Add-Button 'App' ($geminiCard.Width - 67) 9 57 $geminiCard
 $appUsage.Anchor = 'Top, Right'
 $appUsage.Height = 28
 $appUsage.Font = $smallFont
@@ -600,7 +605,7 @@ $meterTiles = @(foreach ($i in 0..2) {
     $tile = New-Object BridgeMeterCard
     $tile.Name="meter-$i"
     $tile.SetBounds(24,74,280,116)
-    $tile.Font=$smallFont
+    $tile.Font=$navFont
     $tile.HeadingFont=$headingFont
     $tile.Visible=$false
     $workspace.Controls.Add($tile)
@@ -634,8 +639,8 @@ function Show-MeterTiles {
         if ($item.budget) { $limits += $item.budget }
         if ($item.quota -ne '平台额度未提供' -or !$limits.Count) { $limits += $item.quota }
         $balance = $limits -join ' · '
-        $totals = if ($item.unavailable) { '本机统计不可用' } else { "本月 $($item.current) 次    ·    累计 $($item.total) 次" }
-        $tokens = if ($item.reported) { '{0:N0} tokens  ·  {1} 次有数据' -f $item.tokens,$item.reported }
+        $totals = if ($item.unavailable) { '本机统计不可用' } else { "本月 $($item.current) 次  ·  累计 $($item.total) 次" }
+        $tokens = if ($item.reported) { '{0:N0} tokens · {1} 次记录' -f $item.tokens,$item.reported }
             elseif (!$item.unavailable) { '未提供 token 统计' } else { '' }
         $tile.Bind($item.name,$balance,$totals,$tokens)
         if ($tooltip.GetToolTip($tile) -ne $tile.AccessibleName) { $tooltip.SetToolTip($tile,$tile.AccessibleName) }
@@ -750,7 +755,7 @@ $directoryLabel.Add_Click({ $openButton.PerformClick() })
 [BridgeGlass]::Round($workspace,18,$false)
 [BridgeGlass]::Round($gallery,18,$false)
 [BridgeGlass]::Round($selectionBar,2,$false)
-$styleButton=Add-Button '晴蓝  ⇄' 136 17 90
+$styleButton=Add-Button '晴蓝' 136 17 90
 $styleButton.AccessibleName='切换晴蓝和暖雾主题'
 $tooltip.SetToolTip($styleButton,'点击切换主题，Shift + 点击切换磨砂效果')
 function Save-BridgeDesign([bool]$native,[bool]$frost) {
@@ -764,8 +769,9 @@ function Save-BridgeDesign([bool]$native,[bool]$frost) {
 }
 function Update-DesignView {
     $native=[BridgeGlass]::Native
-    $styleButton.Text=if($native){'暖雾  ⇄'}else{'晴蓝  ⇄'}
+    $styleButton.Text=if($native){'暖雾'}else{'晴蓝'}
     $title.ForeColor=$theme.Text
+    $brandVersion.ForeColor=$theme.Muted
     $detection.ForeColor=$theme.Muted
     $meterPage.ForeColor=$detection.ForeColor
     $form.Invalidate($true)

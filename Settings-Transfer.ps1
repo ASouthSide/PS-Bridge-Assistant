@@ -97,7 +97,7 @@ function Show-SettingsTransfer($owner,[bool]$loading) {
                 $box.UseWaitCursor=$false
                 if([Windows.Forms.MessageBox]::Show($box,$question,'确认导入','YesNo','Warning','Button2') -ne 'Yes'){$tip.Text='已取消，配置未更改。';return}
                 if(Get-Process -Name 'PS Bridge Panel' -ErrorAction SilentlyContinue){$tip.Text='请先关闭 Photoshop 中的 PS Bridge 面板。';return}
-                foreach($task in Get-ChildItem -LiteralPath $root -Directory | Where-Object {$_.Name -match '^(ps bridge|psgpt)-\d{13}-[a-f0-9]+$'}){
+                foreach($task in Get-ChildItem -LiteralPath $root -Directory | Where-Object {$_.Name -match '^(PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$'}){
                     $stateFile=Join-Path $task.FullName 'status.json'
                     if((Test-Path -LiteralPath (Join-Path $task.FullName 'ready')) -and (!(Test-Path -LiteralPath $stateFile) -or ([IO.File]::ReadAllText($stateFile)|ConvertFrom-Json).stage -notin 'done','error','cancelled')){
                         $tip.Text='有生成任务正在处理，完成后请重试。';return

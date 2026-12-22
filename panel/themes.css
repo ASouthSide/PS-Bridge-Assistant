@@ -39,9 +39,10 @@ input:not([type=range]):not([type=checkbox]):focus,select:focus,textarea:focus,#
 input::placeholder,textarea::placeholder {color:var(--muted)}
 .sheet-head {display:flex;align-items:center;gap:6px;padding:8px var(--gutter)}
 .sheet-head button {padding:0;min-height:32px;width:32px;border-radius:50%;background:var(--surface);font-size:12px}
+#panelVersion {color:var(--muted);font-size:12px;line-height:1.5;white-space:nowrap;flex:none;margin-right:4px}
 #themeSwitch {margin-right:auto;width:auto;gap:5px;border-radius:99px;padding-inline:10px}
 .sheet-head button svg {width:16px;height:16px;stroke:currentColor;stroke-width:1.6;fill:none}
-#bridgeBadge {font-weight:650;color:var(--accent)}
+#bridgeBadge {font-weight:600;color:var(--accent)}
 .run-context{gap:8px;margin:0 var(--gutter) 10px}
 .run-context button {color:var(--ink);padding:0 10px;background:var(--inset);font-size:13px;min-height:36px;border-radius:12px}
 .run-context svg{color:var(--ink)}
@@ -115,7 +116,7 @@ footer {margin:4px var(--gutter) 6px;padding:6px;border:0;background:var(--surfa
   display:flex;align-items:flex-start;justify-content:center;
 }
 .lt-seg button,.lt-seg button:hover:enabled {
-  height:100%;min-height:0;flex-direction:column;font:600 12px var(--ui-font);background:transparent;gap:3px;
+  height:100%;min-height:0;flex-direction:column;font:400 12px var(--ui-font);background:transparent;gap:3px;
   color:var(--dock-ink);transition:color .3s;padding:0;border-radius:var(--r-pill);
 }
 .lt-seg button:hover:enabled{color:var(--ink)}
@@ -154,11 +155,16 @@ footer {margin:4px var(--gutter) 6px;padding:6px;border:0;background:var(--surfa
 .mode-switch input[type=checkbox]:checked::before{left:31.5px;transform:scale(6.32)}
 .mode-switch input[type=checkbox]:checked::after{left:31.5px;background-color:var(--accent);box-shadow:-30px 0 0 -8px var(--accent)}
 /* Tilt Slider keeps the range track and keyboard semantics. */
-#studioBody .ts {display:grid;grid-template-columns:auto minmax(96px,1fr);align-items:end;column-gap:12px;padding:6px 1px;line-height:30px}
+#studioBody .ts, #strengthControl .ts {display:grid;grid-template-columns:auto minmax(96px,1fr);align-items:end;column-gap:12px;padding:6px 1px;line-height:30px}
+.ts-track input[type=range]:is(:hover,:focus,:active){background:transparent;border:none;box-shadow:none}
+#strengthControl .ts-track input[type=range],#studioBody .ts-track input[type=range]{padding:0;min-height:30px;border:0;background:transparent;box-shadow:none}
+#studioBody .trace-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#studioBody .trace-pair canvas{display:block;width:100%;height:min(14vh,96px);object-fit:contain;border-radius:var(--r-control);background:var(--inset)}
+#studioBody .trace-preview{display:block;max-height:24vh;width:100%;object-fit:contain;border-radius:var(--r-control);background:var(--inset);touch-action:none}
 .ts-track {position:relative;min-width:0;padding-top:28px}
 .ts-track input[type=range]{display:block;appearance:none;-webkit-appearance:none;width:100%;height:30px;cursor:pointer;background:transparent;margin:0}
 .ts-track input::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--accent) var(--pos),var(--selected) var(--pos));box-shadow:0 0 0 1px #9997}
-.ts-track input::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:22px;height:22px;margin-top:-8px;background:white;border-radius:50%;box-shadow:0 3px 8px #0006}
+.ts-track input::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:22px;height:22px;margin-top:-8px;background:var(--accent);border-radius:50%;box-shadow:0 2px 6px #0003}
 .ts-bub {position:absolute;top:0;left:clamp(18px,var(--pos),calc(100% - 18px));min-width:32px;padding:4px 6px;
   border-radius:8px;background:var(--selected);box-shadow:none;color:var(--accent);font:700 11px/1.3 var(--ui-font);
   transform-origin:50% 140%;transform:translateX(-50%) rotate(var(--lean,0deg));text-align:center;pointer-events:none;font-variant-numeric:tabular-nums}
@@ -304,3 +310,20 @@ html[data-design] main button:not(.card-grip):not(.fold-toggle):not(.preset-card
 html[data-design] button:is(.link,.card-grip,.fold-toggle){border-radius:12px}
 html[data-design] .preset-card {border-radius:var(--tile-radius)}
 html[data-design] :is(button,summary):focus-visible {outline-offset:-3px}
+
+/* Match all editable controls, generated dialogs and text previews. */
+html[data-design] :is(body,button,input,select,textarea,option,output,dialog,summary,pre,code,kbd) {
+  font-family:var(--ui-font);
+  text-rendering:auto;
+  font-synthesis:none;
+  letter-spacing:normal;
+}
+html[data-design] textarea:is(#prompt,textarea),html[data-design] textarea:is(#prompt,textarea):focus {
+  padding-bottom:26px;
+  background-image:linear-gradient(135deg,transparent 40%,var(--muted) 41% 47%,transparent 48% 59%,var(--muted) 60% 66%,transparent 67%);
+  background-repeat:no-repeat;
+  background-size:16px 16px;
+  background-position:calc(100% - 7px) calc(100% - 7px);
+}
+textarea::-webkit-resizer {background:transparent}
+textarea[data-grip] {cursor:ns-resize}

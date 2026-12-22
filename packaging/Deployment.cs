@@ -9,7 +9,7 @@ using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
 internal sealed class Deployment {
-    internal const string Version="1.0.0.5beta", Name="PS Bridge", Id="local.ps.gpt.bridge.cep", Record="psgpt-install-state.json";
+    internal const string Version="1.0.0.6beta", Name="PS Bridge", Id="local.ps.gpt.bridge.cep", Record="psgpt-install-state.json";
     internal const string App="PS Bridge.exe", RemoveExe="Uninstall.exe", Inventory="installed-files.txt";
     internal string Home;
     string installedHome;
@@ -17,7 +17,7 @@ internal sealed class Deployment {
     readonly string[] links;
     internal readonly bool Upgrading;
     readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=64*1024*1024};
-    static readonly string[] panelFiles={"CSXS\\manifest.xml","main.js","index.html","tokens.css","themes.css","gradient.js","shader-native.png","shader-atlas.png","photoshop.jsx","content-align.jsx","elements.js","pixels.js","studio.js","panel-small.png","panel-icon.png","PS Bridge Panel.exe"};
+    static readonly string[] panelFiles={"CSXS\\manifest.xml","main.js","index.html","tokens.css","themes.css","gradient.js","shader-native.png","shader-atlas.png","photoshop.jsx","content-align.jsx","elements.js","pixels.js","studio.js","panel-small.png","panel-small_x2.png","panel-small@2X.png","panel-icon.png","PS Bridge Panel.exe"};
     static readonly string[] localSettings={"api.json","layout-order.json","home.json","appearance.txt","desktop-design.txt","codex-windows.json"};
     static readonly string[] userSettings={"panel-settings.json","panel-settings.backup.json","exchange.txt","completion-sound","failure-sound","presets-before-import.json"};
     static string Special(Environment.SpecialFolder folder){return Environment.GetFolderPath(folder);}

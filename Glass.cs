@@ -6,8 +6,13 @@ using System.Runtime.InteropServices;
 
 public sealed class BridgeLabel : Label {
     public BridgeLabel() {
-        UseCompatibleTextRendering=false;
+        UseCompatibleTextRendering=true;
+        UseMnemonic=false;
         SetStyle(ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint|ControlStyles.ResizeRedraw,true);
+    }
+    protected override void OnPaint(PaintEventArgs e){
+        e.Graphics.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAlias;
+        base.OnPaint(e);
     }
     protected override void OnTextChanged(EventArgs e){
         base.OnTextChanged(e);
@@ -62,8 +67,6 @@ public sealed class BridgeImagePage : BridgePage {
 public sealed class BridgeMeterCard : Control {
     static readonly int[] full={8,26,36,24,62,22,84,22};
     static readonly int[] dense={4,22,27,20,48,20,69,20};
-    const TextFormatFlags flags=TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|
-        TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.PreserveGraphicsClipping;
     string[] lines={"","","",""};
     bool missing,compact;
     public Font HeadingFont {get;set;}
@@ -94,7 +97,7 @@ public sealed class BridgeMeterCard : Control {
             var area=new Rectangle(pad,(int)Math.Round(metrics[i*2]*scale),Math.Max(1,Width-2*pad),
                 (int)Math.Round(metrics[i*2+1]*scale));
             var color=i==0?BridgeGlass.Ink:i==1 && !missing?BridgeGlass.Accent:muted;
-            TextRenderer.DrawText(g,lines[i],i==0?HeadingFont??Font:Font,area,color,flags);
+            BridgeGlass.DrawLine(g,lines[i],i==0?HeadingFont??Font:Font,area,color);
         }
     }
 }
@@ -109,8 +112,7 @@ public sealed class BridgeMeterCounter : Control {
     protected override void OnTextChanged(EventArgs e){base.OnTextChanged(e);Invalidate();}
     protected override void OnPaint(PaintEventArgs e){
         e.Graphics.Clear(BridgeGlass.Paper);
-        TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,ForeColor,
-            TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+        BridgeGlass.DrawLine(e.Graphics,Text,Font,ClientRectangle,ForeColor,true);
     }
 }
 
@@ -199,6 +201,11 @@ public sealed class BridgeRefreshButton : Button {
 }
 
 public sealed class BridgeButton : Button {
+    public BridgeButton(){UseCompatibleTextRendering=true;}
+    protected override void OnPaint(PaintEventArgs e){
+        e.Graphics.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAlias;
+        base.OnPaint(e);
+    }
     protected override bool ShowFocusCues { get { return false; } }
 }
 
@@ -221,7 +228,7 @@ public sealed class BridgeCombo : ComboBox {
 
 public sealed class BridgeLogView : RichTextBox {
     static readonly System.Text.RegularExpressions.Regex Header = new System.Text.RegularExpressions.Regex(
-        @"^(?:\[\d{4}-\d\d-\d\d [^\]]+\]\s*)?\[(ERROR|SUCCESS|INFO)\]\s*(?:(?:ps bridge|psgpt)-\d+-[a-f0-9]+\s*·\s*)?",
+        @"^(?:\[\d{4}-\d\d-\d\d [^\]]+\]\s*)?\[(ERROR|SUCCESS|INFO)\]\s*(?:(?:PSB|ps bridge|psgpt)-\d+-[a-f0-9]+\s*·\s*)?",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     static readonly System.Text.RegularExpressions.Regex Completed = new System.Text.RegularExpressions.Regex(
         @"^(?:Codex 后台桥接已启动|Codex 已用 ChatGPT 登录|Photoshop 插件已连接|成图已保留|已收到成图|提示词优化完成|角色识别完成|角色提示词编写完成|半合成提示词编写完成|Gemini App 提示词已回传|已置入 Photoshop|(?:生成|登录|连接|置入|保存|导出|操作|任务)?成功)(?:$|[（。 ·：:，])");
@@ -638,8 +645,7 @@ public sealed class BridgeDrag : Control {
                 if(up)using(var mark=new SolidBrush(BridgeGlass.Accent))g.FillRectangle(mark,r.Left+2,r.Top+6,3,r.Height-12);
             }
             r.Inflate(-10,0);
-            TextRenderer.DrawText(g,list.GetItemText(list.Items[i]),Font,r,up?BridgeGlass.Accent:BridgeGlass.Ink,
-                TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
+            BridgeGlass.DrawLine(g,list.GetItemText(list.Items[i]),Font,r,up?BridgeGlass.Accent:BridgeGlass.Ink);
         }
     }
     protected override void Dispose(bool disposing){if(disposing)timer.Dispose();base.Dispose(disposing);}
@@ -690,8 +696,7 @@ public sealed class BridgeChecklist : CheckedListBox {
             g.Restore(state);
         }
         r.X=x+h+8;r.Width=Width-r.X-12;
-        TextRenderer.DrawText(g,GetItemText(Items[e.Index]),Font,r,ForeColor,
-            TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+        BridgeGlass.DrawLine(g,GetItemText(Items[e.Index]),Font,r,ForeColor);
         if(Focused && (e.State&DrawItemState.Focus)!=0)e.DrawFocusRectangle();
     }
     protected override void Dispose(bool disposing){if(disposing)timer.Dispose();base.Dispose(disposing);}
@@ -737,7 +742,7 @@ public sealed class BridgeChip : CheckBox {
             g.Restore(s);
         }
         r.X+=12+pad;r.Width-=22+pad;
-        TextRenderer.DrawText(g,Text,Font,r,ink,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+        BridgeGlass.DrawLine(g,Text,Font,r,ink);
     }
     protected override void Dispose(bool disposing){if(disposing)clock.Dispose();base.Dispose(disposing);}
 }
@@ -768,8 +773,7 @@ public sealed class BridgeToggle : CheckBox {
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
         // CheckBox uses custom painting. Erase its entire buffer before every animation frame.
-        if(Parent==null || Parent.BackColor.A!=255)base.OnPaintBackground(e);
-        else g.Clear(Parent.BackColor);
+        base.OnPaintBackground(e);
         float z=Math.Min(g.DpiX/96f,Height/24f);
         int w=(int)(53*z),h=(int)(24*z),y=(Height-h)/2;
         g.SmoothingMode=SmoothingMode.AntiAlias;
@@ -788,8 +792,7 @@ public sealed class BridgeToggle : CheckBox {
             g.Restore(state);
         }
         int inset=w+(int)(7*z);
-        TextRenderer.DrawText(g,Text,Font,new Rectangle(inset,0,Width-inset,Height),Enabled?ForeColor:SystemColors.GrayText,
-            TextFormatFlags.PreserveGraphicsClipping|TextFormatFlags.PreserveGraphicsTranslateTransform|TextFormatFlags.NoPadding|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+        BridgeGlass.DrawLine(g,Text,Font,new Rectangle(inset,0,Width-inset,Height),Enabled?ForeColor:SystemColors.GrayText);
         if(Focused && ShowFocusCues)using(var focus=new SolidBrush(BridgeGlass.Accent))g.FillRectangle(focus,4,Height-2,Math.Max(1,Width-8),2);
     }
 }
@@ -845,6 +848,7 @@ public sealed class BridgeSlider : TrackBar {
         using(var bubble=BridgeGlass.Shape(new Rectangle(-17,-40,34,20),7)){
             g.FillPath(b,bubble);g.FillPolygon(b,new[]{new Point(-4,-21),new Point(4,-21),new Point(0,-16)});
         }
+        g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         using(var f=new Font("Microsoft YaHei UI",11,FontStyle.Bold,GraphicsUnit.Pixel))
         using(var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center})
             g.DrawString(Value.ToString(),f,Brushes.White,new RectangleF(-17,-40,34,20),fmt);
@@ -857,11 +861,17 @@ public sealed class BridgeFeedback : Control {
     readonly Timer timer=new Timer { Interval=16 };
     readonly System.Diagnostics.Stopwatch time=new System.Diagnostics.Stopwatch();
     readonly bool trash;
+    double animationMs;
     BridgeFeedback(bool bin){
         trash=bin;DoubleBuffered=true;TabStop=false;
         BackColor=BridgeGlass.Accent;ForeColor=Color.White;
         timer.Tick+=delegate{
-            if(trash && time.ElapsedMilliseconds>=3000){Dispose();return;}
+            if(trash){
+                // A gallery refresh can block the UI thread. Never skip the entire animation.
+                animationMs+=Math.Min(64,time.Elapsed.TotalMilliseconds);
+                time.Restart();
+                if(animationMs>=3000){Dispose();return;}
+            }
             if(!Visible || (!trash&&!BridgeMotion.Active))timer.Stop();
             Invalidate();
         };
@@ -875,14 +885,17 @@ public sealed class BridgeFeedback : Control {
         c.SetBounds(action.Left+action.Width+10,action.Top+4,94,28);
         parent.Controls.Add(c);BridgeGlass.Round(c,8,false);c.BringToFront();return c;
     }
-    public void Begin(){time.Restart();Visible=true;BringToFront();Invalidate();}
+    public void Begin(){animationMs=0;time.Restart();Visible=true;BringToFront();Refresh();}
     public static void Recycled(Control parent,string message){
         if(!parent.Visible)return;
         var prev=parent.Controls["CacheFeedback"];if(prev!=null)prev.Dispose();
         var c=new BridgeFeedback(true){Name="CacheFeedback",Text=message,Visible=false};
-        int w=(int)Math.Round(176*parent.Font.SizeInPoints/10),h=w*136/176;
+        int w=Math.Min(parent.ClientSize.Width,(int)Math.Round(176*parent.Font.Height/17.0)),h=w*136/176;
         c.SetBounds((parent.ClientSize.Width-w)/2,(parent.ClientSize.Height-h)/2,w,h);
         c.Anchor=AnchorStyles.None;
+        EventHandler dismiss=delegate{if(!parent.Visible && !c.IsDisposed)c.Dispose();};
+        parent.VisibleChanged+=dismiss;
+        c.Disposed+=delegate{parent.VisibleChanged-=dismiss;};
         parent.Controls.Add(c);BridgeGlass.Round(c,22,false);c.Begin();
     }
     static float Sample(double t,params double[] keys){
@@ -906,7 +919,7 @@ public sealed class BridgeFeedback : Control {
             }
             return;
         }
-        double t=BridgeMotion.Active?ms/30:100;
+        double t=BridgeMotion.Active?animationMs/30:100;
         g.ScaleTransform(Width/176f,Height/136f);
         g.TranslateTransform(88,12);
         if(t<54){
@@ -929,9 +942,9 @@ public sealed class BridgeFeedback : Control {
         g.TranslateTransform(-21,-42);g.RotateTransform(Sample(t,24,0,34,-42,47,-42,55,5,60,0));
         using(var lid=BridgeGlass.Shape(new Rectangle(0,-6,42,6),3))g.FillPath(Brushes.WhiteSmoke,lid);
         g.DrawRectangle(Pens.WhiteSmoke,15,-9,12,4);g.Restore(bin);
-        using(var font=new Font("Microsoft YaHei UI",13,GraphicsUnit.Pixel))
-        using(var fmt=new StringFormat{Alignment=StringAlignment.Center})
-            g.DrawString(Text,font,Brushes.White,new RectangleF(-86,89,172,27),fmt);
+        g.ResetTransform();
+        BridgeGlass.DrawLine(g,Text,Font,new Rectangle(4,Height*101/136,Width-8,Height*31/136),
+            Color.White,true);
     }
     protected override void Dispose(bool disposing){if(disposing)timer.Dispose();base.Dispose(disposing);}
 }
@@ -986,7 +999,7 @@ public static class BridgeGlass {
             var color=!e.Item.Enabled?Tone("muted","#637083"):e.Item.Selected?Accent:Ink;
             if(SystemInformation.HighContrast)
                 color=!e.Item.Enabled?SystemColors.GrayText:e.Item.Selected?SystemColors.HighlightText:SystemColors.MenuText;
-            TextRenderer.DrawText(e.Graphics,e.Text,e.TextFont,e.TextRectangle,color,e.TextFormat|TextFormatFlags.PreserveGraphicsClipping);
+            DrawLine(e.Graphics,e.Text,e.TextFont,e.TextRectangle,color);
         }
     }
     static string shaderFolder;
@@ -1153,7 +1166,7 @@ public static class BridgeGlass {
             var g=e.Graphics;
             int w=label.Width,h=label.Height;
             bool icon=w>=120 && h>=112;
-            int baseline=(h-22)/2 + (icon?24:0);
+            int baseline=(h-label.Font.Height-4)/2 + (icon?24:0);
             if(icon) {
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 int x=w/2-22,y=baseline-54;
@@ -1166,8 +1179,7 @@ public static class BridgeGlass {
                     g.DrawLines(p,new Point[]{new Point(x+11,y+28),new Point(x+17,y+23),new Point(x+21,y+26),new Point(x+27,y+20),new Point(x+34,y+26)});
                 }
             }
-            TextRenderer.DrawText(g,"生成后在此预览",label.Font,new Rectangle(0,baseline,w,22),label.ForeColor,
-                TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+            BridgeGlass.DrawLine(g,"生成后在此预览",label.Font,new Rectangle(0,baseline,w,label.Font.Height+4),label.ForeColor,true);
         };
     }
 
@@ -1189,11 +1201,25 @@ public static class BridgeGlass {
                 e.Graphics.FillPath(ab, accent);
         }
         r.Inflate(-11, 0);
-        TextRenderer.DrawText(e.Graphics, list.GetItemText(list.Items[e.Index]), list.Font, r,
-            selected ? Accent : Tone("ink","#172238"),
-            TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        BridgeGlass.DrawLine(e.Graphics, list.GetItemText(list.Items[e.Index]), list.Font, r,
+            selected ? Accent : Tone("ink","#172238"));
     }
 
+    public static void DrawLine(Graphics g,string text,Font font,Rectangle bounds,Color color,bool center=false){
+        g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        using(var brush=new SolidBrush(color))
+        using(var format=new StringFormat(StringFormatFlags.NoWrap)){
+            if(center)format.Alignment=StringAlignment.Center;
+            format.LineAlignment=StringAlignment.Center;
+            format.Trimming=StringTrimming.EllipsisCharacter;
+            g.DrawString(text,font,brush,bounds,format);
+        }
+    }
+    // Layout constants are in 96-DPI units. Point fonts already use device DPI.
+    public static readonly float Density = ScreenDensity();
+    static float ScreenDensity(){
+        using(var g=Graphics.FromHwnd(IntPtr.Zero))return g.DpiX/96f;
+    }
     public static void Style(Control container) {
         if(container is Form){
             BridgeAppearance.RoundWindow((Form)container);
@@ -1242,7 +1268,7 @@ public static class BridgeGlass {
                 Round(c, 12, !primary);
             } else if (c is Label || c is CheckBox || c is TableLayoutPanel) {
                 EnableDoubleBuffer(c);
-                c.BackColor = c is BridgeLabel && container.BackColor.ToArgb()==Paper.ToArgb()?Paper:Color.Transparent;
+                c.BackColor = Color.Transparent;
             } else if (c is PictureBox) {
                 Round(c, 14, true);
             } else if (c is ListBox) {
@@ -1252,7 +1278,7 @@ public static class BridgeGlass {
                     var list = (ListBox)c;
                     list.HorizontalScrollbar = false;
                     list.DrawMode = DrawMode.OwnerDrawFixed;
-                    list.ItemHeight = 40;
+                    list.ItemHeight = (int)Math.Round(40*Density);
                     list.DrawItem += DrawService;
                 }
                 Round(c, 12, false);
@@ -1262,6 +1288,7 @@ public static class BridgeGlass {
                 var frame = new Panel();
                 // A native ComboBox can acquire its final font and item height only after reparenting.
                 int fieldHeight=box==null ? Math.Max(c.Height,((ComboBox)c).PreferredHeight) : c.Height;
+                if(box==null || !box.Multiline)fieldHeight=(int)Math.Round(fieldHeight/Density);
                 frame.SetBounds(c.Left, c.Top - 4, c.Width, fieldHeight + 8);
                 c.ForeColor=Ink;
                 c.BackColor=frame.BackColor=Paper;
@@ -1273,13 +1300,14 @@ public static class BridgeGlass {
                 int inset = box == null ? 6 : 9;
                 c.SetBounds(inset, (frame.Height - c.Height) / 2, frame.Width - 2 * inset, c.Height);
                 c.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
-                if(box==null){
+                if(box==null || !box.Multiline){
                     EventHandler center=delegate {
                         if(frame.IsDisposed || c.IsDisposed)return;
-                        if(frame.Height<c.Height+6)frame.Height=c.Height+6;
+                        if(frame.Height<c.Height+6 && Density==1f)frame.Height=c.Height+6;
                         c.Top=(frame.ClientSize.Height-c.Height)/2;
                     };
                     c.HandleCreated+=center;
+                    c.LocationChanged+=center;
                     c.SizeChanged+=center;
                     frame.SizeChanged+=center;
                     center(c,EventArgs.Empty);
@@ -1293,6 +1321,10 @@ public static class BridgeGlass {
                 Round(frame, 10, true);
             }
             if (c.HasChildren && !(c is ComboBox)) Style(c);
+        }
+        if(container is Form && Density!=1f){
+            ((Form)container).AutoScaleMode=AutoScaleMode.None;
+            container.Scale(new SizeF(Density,Density));
         }
     }
 }
@@ -1386,7 +1418,7 @@ public static class BridgeAppearance {
     public static void Edit(Form owner){
         var saved=source;var oldColor=color;var oldMode=effect;var oldStrength=strength;
         using(var win=new Form{Text="背景与效果",Font=owner.Font,Icon=owner.Icon,ClientSize=new Size(430,370),StartPosition=FormStartPosition.CenterParent,
-            MinimizeBox=false,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog,AutoScaleMode=AutoScaleMode.Dpi}){
+            MinimizeBox=false,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog,AutoScaleMode=AutoScaleMode.None}){
             var preview=new Panel();preview.SetBounds(22,20,386,125);BridgeGlass.Surface(preview,false);BridgeGlass.Round(preview,14,true);
             var pick=new BridgeButton{Text="本地图片"};pick.SetBounds(22,158,117,38);
             var tint=new BridgeButton{Text="选择底色"};tint.SetBounds(149,158,117,38);

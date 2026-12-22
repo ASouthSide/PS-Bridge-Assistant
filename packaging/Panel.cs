@@ -6,9 +6,9 @@ using System.Text.RegularExpressions;
 
 [assembly:System.Reflection.AssemblyProduct("PS Bridge")]
 [assembly:System.Reflection.AssemblyTitle("PS Bridge")]
-[assembly:System.Reflection.AssemblyVersion("1.0.0.5")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.0.5")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.0.0.5beta")]
+[assembly:System.Reflection.AssemblyVersion("1.0.0.6")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.0.6")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.0.0.6beta")]
 class PanelWatcher {
     static void Main(string[] args) {
         int id;

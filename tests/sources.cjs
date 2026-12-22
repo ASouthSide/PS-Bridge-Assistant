@@ -3,6 +3,18 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const source = fs.readFileSync("panel/main.js", "utf8");
 const slice = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
+const naming = vm.runInNewContext(slice("const taskIdPattern =", "function hideHostResizeGripper(") +
+    "({taskIdPattern,newTaskId,newestTaskFirst})", {node:{require}});
+const current = naming.newTaskId();
+assert.match(current, /^PSB-\d{13}-[a-f0-9]{16}$/);
+const ids = [current, "ps bridge-1700000000001-ab", "psgpt-1700000000000-a"];
+for(const id of ids) assert.ok(naming.taskIdPattern.test(id));
+assert.ok(!naming.taskIdPattern.test("../"+current));
+assert.deepEqual(ids.slice().reverse().map(id=>({name:id+".png"})).sort(naming.newestTaskFirst).map(f=>f.name),ids.map(id=>id+".png"));
+const jsx = fs.readFileSync("panel/photoshop.jsx","utf8");
+const layer = vm.runInNewContext(jsx.slice(jsx.indexOf("function generatedLayerName("),jsx.indexOf("function visibleBackground("))+";generatedLayerName");
+assert.equal(layer(current,"背景去杂","grs",2048,1024),"PSB_背景去杂_2048×1024_GRS API_"+current.slice(4));
+assert.equal(layer(ids[1],"","gemini",1024,768),"AI插件生成_自定义_1024×768_Gemini API_1700000000001-ab");
 const materials = slice("function sourceMaterials(", "function syncSourceControls(");
 const taskSource = slice("function newTaskId(", "function displayTaskName(") +
     slice("async function generateTask(", "const taskButtons =");
@@ -96,7 +108,7 @@ async function exercise(mask, optimizing = false, redraw = false, approved = tru
         return;
     }
     assert.ok(task);
-    assert.match(task.id, /^ps bridge-\d{13}-[a-f0-9]+$/);
+    assert.match(task.id, /^PSB-\d{13}-[a-f0-9]+$/);
     if(optimizing && completed && action!=="identify"){
         assert.equal(history.after,"根据图片写出的提示词");
         const hasDoc=!["empty","unavailable"].includes(scenario);

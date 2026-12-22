@@ -5,11 +5,11 @@ using System.Windows.Forms;
 using System.Drawing;
 using System.Threading;
 [assembly:System.Reflection.AssemblyProduct("PS Bridge")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.0.0.5beta")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.0.0.6beta")]
 [assembly:System.Reflection.AssemblyTitle("卸载 PS Bridge")]
 [assembly:System.Reflection.AssemblyCompany("南城pp")]
-[assembly:System.Reflection.AssemblyVersion("1.0.0.5")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.0.5")]
+[assembly:System.Reflection.AssemblyVersion("1.0.0.6")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.0.6")]
 
 sealed class Uninstall : Form {
     readonly CheckBox keep=new CheckBox{Text="保留本机设置（建议）",Checked=true};
@@ -20,12 +20,12 @@ sealed class Uninstall : Form {
     public Uninstall(Deployment deployment){
         Deployment.Style(this);
         app=deployment;
-        Text="卸载 PS Bridge";Font=new Font("Microsoft YaHei",10);
+        Text="卸载 PS Bridge";Font=new Font("Microsoft YaHei UI",10);
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         AutoScaleMode=AutoScaleMode.Dpi;StartPosition=FormStartPosition.CenterScreen;
         ClientSize=new Size(526,339);FormBorderStyle=FormBorderStyle.FixedDialog;MinimizeBox=MaximizeBox=false;
         BackColor=Color.FromArgb(245,246,250);ForeColor=Color.FromArgb(29,29,31);
-        Label title=new Label{Text="卸载 PS Bridge？",Font=new Font("Microsoft YaHei",16,FontStyle.Bold)};
+        Label title=new Label{Text="卸载 PS Bridge？",Font=new Font("Microsoft YaHei UI",16,FontStyle.Bold)};
         Label message=new Label{Text="将移除桌面助手、Photoshop 面板和快捷方式。\r\n交接目录、成图、PSD 和任务记录都会保留。"};
         title.SetBounds(26,24,470,42);message.SetBounds(28,76,470,60);
         keep.SetBounds(30,143,458,34);hint.SetBounds(29,184,465,70);

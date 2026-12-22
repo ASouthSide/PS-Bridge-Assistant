@@ -184,7 +184,6 @@ function Show-BridgePage([bool]$showGallery,[switch]$Exchange) {
     $motion.page = if ($Exchange) { $exchangePage } elseif ($showGallery) { $gallery } else { $workspace }
     Set-ActivePage $motion.target $false
     $motion.target = $target
-    $navLeaf.Attach($target,$(if($Exchange){2}elseif($showGallery){1}else{0}))
     Set-ActivePage $target $true
     $form.SuspendLayout()
     try {
@@ -193,6 +192,7 @@ function Show-BridgePage([bool]$showGallery,[switch]$Exchange) {
         }
         $motion.page.Reveal()
     } finally { $form.ResumeLayout($true) }
+    $navLeaf.Attach($target,$(if($Exchange){2}elseif($showGallery){1}else{0}))
     if ([BridgeMotion]::Active) {
         $navigation.Controls.Add($selectionBar)
         $selectionBar.BringToFront()
@@ -213,7 +213,7 @@ function Show-HomeSettings {
         Fill-Choices $pending
     })
     $heading.Font = $displayFont
-    $help = Add-Label '区内用上下按钮排序，跨区请选「自定义排序 → 主页区域」。额度卡片按 API 设置中勾选的服务显示。' 24 58 458 50 $win
+    $help = Add-Label '区内用上下按钮排序，跨区请选「自定义排序 → 主页区域」。额度卡片按 API 设置中勾选的服务显示。' 24 58 458 46 $win
     $help.ForeColor = $theme.Muted
     $choices = New-Object BridgeChecklist
     $choices.SetBounds(24,108,316,164)

@@ -106,6 +106,28 @@ function(B,folder){
             if(!Number(fields[1])||fields[3]||!fields[4])throw Error(res);
             ids.push(Number(fields[1]));return fields[4];
         }
+        test("single editable base",function(){
+            var mark=doc.activeHistoryState;
+            try{
+                for(var smart=0;smart<2;smart++){
+                    var before=doc.layers.length;
+                    var r=ok(B.placeRetained(folder,doc.id,300,200,"text","",120,80,"check-type-"+smart,"test","mock",
+                        {match:true,smartObject:!!smart,editable:true,mask:"white",tone:{kind:"curves",points:[[0,0],[128,137],[255,255]],balance:[2,1,0]}}));
+                    var image=doc.activeLayer;
+                    if(image.id!==Number(r.split("|")[1])||image.kind!==(smart?LayerKind.SMARTOBJECT:LayerKind.NORMAL))throw Error("incorrect active type "+r);
+                    if(doc.layers.length!==before+3)throw Error("unexpected correction stack "+r);
+                    var stack=doc.layers,idx=0;
+                    while(idx<stack.length&&stack[idx].id!==image.id)idx++;
+                    if(idx<2||image.grouped||!stack[idx-2].grouped||!stack[idx-1].grouped||stack[idx-2].kind===LayerKind.NORMAL||stack[idx-1].kind===LayerKind.NORMAL)throw Error("detached correction "+idx+" "+r);
+                    if(smart&&stack[idx+1].id!==priorTop)throw Error("previous adjustment moved");
+                    var priorTop=stack[idx-2].id;
+                    if(!smart){
+                        doc.selection.selectAll();doc.selection.clear();doc.selection.deselect();
+                        if(image.bounds[2].as("px")!==0)throw Error("erase failed");
+                    }
+                }
+            }finally{doc.activeHistoryState=mark;}
+        });
         test("curves",function(){return insert("a",{kind:"curves",points:[[0,0],[128,142],[255,255]],balance:[3,2,1]},false);});
         test("levels",function(){return insert("b",{kind:"levels",gamma:1.1},false);});
         test("skin",function(){return insert("c",{kind:"balance",balance:[3,-2,1]},true);});

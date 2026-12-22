@@ -287,7 +287,9 @@ try {
         "请优化下面的图像生成或编辑提示词。结合已上传的参考图，保留原意和限制，只返回可直接使用的提示词。`n`n" + $task.prompt
     } else {
         $resolution = if ($task.resolution) { "目标分辨率：$($task.resolution)" }
-        (@('请生成或编辑一张图片。',$task.prompt,$task.size,$task.quality,$task.background,$resolution) | Where-Object {$_}) -join "`n"
+        $direction=if(Test-Path -LiteralPath $preparedPrompt){Get-Content -LiteralPath $preparedPrompt -Raw -Encoding UTF8}else{$task.prompt}
+        $background=if($task.transparentFx){'纯黑背景'}else{$task.background}
+        (@('请生成或编辑一张图片。',$direction,$task.size,$task.quality,$background,$resolution) | Where-Object {$_}) -join "`n"
     }
     $composer.GetCurrentPattern($value).SetValue($prompt)
     [void](Wait-Gemini {

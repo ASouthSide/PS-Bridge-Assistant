@@ -22,6 +22,8 @@ for(const [width,height] of [[300,400],[320,520],[380,660],[600,820]]){
     const issues=[],screens=[],seen=new Set();
     const d=document,root=d.documentElement;
     if(root.dataset.design!==theme)$("themeSwitch").click();
+    if(!$("panelVersion").offsetWidth || $("panelVersion").textContent!=="v"+panelVersion ||
+       $("aboutVersion").textContent!==$("panelVersion").textContent)throw Error("missing panel version");
     const wait=ms=>new Promise(r=>setTimeout(r,ms));
     const visible=e=>e.getClientRects().length&&e.offsetWidth&&e.offsetHeight;
     const name=e=>e.id||e.className||e.tagName;

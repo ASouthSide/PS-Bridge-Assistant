@@ -60,8 +60,9 @@ body {
   color: var(--ink);
   font: 13px/1.5 var(--ui-font);
   letter-spacing: normal;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: auto;
+  font-synthesis: none;
+  text-rendering: auto;
 }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -99,7 +100,7 @@ button {
   border: 1px solid var(--line);
   border-radius: var(--r-control);
   color: var(--ink);
-  font-weight: 500;
+  font-weight: 400;
   box-shadow: var(--shadow-control);
   transition:
     background-color 160ms var(--ease-apple),
@@ -170,7 +171,7 @@ button:disabled { opacity: 0.58; cursor: default; box-shadow: none; }
   color: var(--accent);
   min-height: 26px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
   padding: 2px 7px;
   border-radius: 7px;
 }
@@ -228,7 +229,7 @@ button:disabled { opacity: 0.58; cursor: default; box-shadow: none; }
   box-shadow: none;
   color: var(--muted);
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 400;
   border-radius: 10px;
   white-space: nowrap;
 }
@@ -341,7 +342,7 @@ label {
   min-width: 0;
   color: var(--ink-secondary);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
 }
 input:not([type="range"]):not([type="checkbox"]), select, textarea {
   display: block;
@@ -403,7 +404,7 @@ input { accent-color: var(--accent); }
   cursor: pointer;
   min-height: 32px;
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--ink);
   user-select: none;
 }
@@ -427,7 +428,7 @@ input { accent-color: var(--accent); }
   background: var(--inset);
   color: var(--muted);
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 .card.folded .fold-badge:not(:empty) { display: inline-block; }
@@ -539,7 +540,7 @@ details.studio[open] {
 details.studio > summary {
   min-height: 22px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--muted);
 }
 details.studio[open] > summary {
@@ -651,7 +652,7 @@ main .card button.primary:active:enabled { background: #cce1fa; }
   box-shadow: none;
   border-radius: 8px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
 }
 .preset-categories button:hover:enabled {
   background: rgba(255, 255, 255, 0.55);
@@ -674,7 +675,7 @@ main .card button.primary:active:enabled { background: #cce1fa; }
   background: rgba(255, 255, 255, 0.85);
 }
 .preset-card:hover:enabled {
-  transform: translateY(-1.5px);
+  transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
   border-color: rgba(0, 122, 255, 0.28);
 }
@@ -705,7 +706,7 @@ button[aria-pressed="true"]:not(.preset-categories button) {
   border: 1.5px solid transparent;
   color: var(--ink);
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 400;
   cursor: pointer;
   transition:
     background-color 170ms var(--ease-apple),
@@ -830,14 +831,14 @@ textarea,input[type="text"] {user-select:text;-webkit-user-select:text}
 #serviceUsage article {
   padding: 10px 12px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.85);
+  background: var(--surface);
   border: 1px solid var(--line);
-  font-size: 12px;
-  line-height: 1.72;
+  font-size: 14px;
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
-#serviceUsage strong { font-size: 13px; color: var(--ink); font-weight: 600; }
-#serviceUsage small { font-size: 12px; color: var(--muted); }
+#serviceUsage strong { font-size: 15px; color: var(--ink); font-weight: 600; }
+#serviceUsage small { font-size: 14px; color: var(--muted); }
 #geminiCost, #geminiRemaining {
   display: block;
   margin-top: 2px;
@@ -878,7 +879,7 @@ footer {
 #status:empty { display: none; }
 
 .progress { margin-top: 9px; }
-.progress-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px; font-size: 12px; font-weight: 500; }
+.progress-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px; font-size: 12px; font-weight: 400; }
 #progressDetail { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .progress-track { position: relative; height: 6px; border-radius: 99px; overflow: hidden; background: rgba(118, 118, 128, 0.16); }
 .progress-fill { width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #075fc5, #32a0ff); transition: width 280ms var(--ease-apple); }
@@ -928,7 +929,7 @@ dialog[open]::backdrop { animation: apple-dim-in 200ms ease-out; }
   transition: transform 160ms var(--ease-apple), box-shadow 160ms ease;
 }
 #orderList .bar:hover { box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06); }
-#orderList span { flex: 1; overflow-wrap: anywhere; font-weight: 500; }
+#orderList span { flex: 1; overflow-wrap: anywhere; font-weight: 400; }
 #orderList button { min-width: 32px; padding: 4px; }
 #orderList .over, #categoryList .over { box-shadow: inset 0 0 0 2px var(--accent); background: rgba(0, 122, 255, 0.06); }
 
@@ -1054,7 +1055,7 @@ dialog[open]::backdrop { animation: apple-dim-in 200ms ease-out; }
 #studioBody input[type="checkbox"] { flex: 0 0 auto; }
 #studioBody label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 #studioBody input[type="range"] { flex: 1; }
-#studioNote { color: var(--warning); font-weight: 500; overflow-wrap: anywhere; margin-top: 8px; }
+#studioNote { color: var(--warning); font-weight: 400; overflow-wrap: anywhere; margin-top: 8px; }
 
 /* ── Animations ── */
 @keyframes progress-sweep { from { transform: translateX(-100%); } to { transform: translateX(310%); } }
@@ -1149,6 +1150,7 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
 <main id="panelContent">
   <div class="sheet-head" role="group" aria-label="面板工具">
     <button type="button" id="themeSwitch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18" fill="currentColor"/></svg><span>晴蓝</span></button>
+    <span id="panelVersion" aria-label="插件版本"></span>
     <button type="button" id="layoutOptions" aria-label="自定义排序" title="自定义排序"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m5 0h8M3 17h10m5 0h3"/><circle cx="10.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg></button>
     <button type="button" id="bridgeBadge" aria-label="查看桥接状态" title="查看桥接状态">PS</button>
   </div>
@@ -1202,7 +1204,8 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
     <div class="card">
       <h2>图层调整</h2>
       <div class="stack" id="layerPlacementHome">
-<div class="tools"><button id="matchTool">校色与对齐</button><button id="matteTool">蒙版精修</button><button id="zones">部位与选区库</button></div>
+<div class="tools"><button id="matchTool">校色与对齐</button><button id="colorTrace">AI 追色</button><button id="matteTool">蒙版精修</button><button id="zones">部位与选区库</button></div>
+<label class="mode-switch"><input type="checkbox" id="placeSmartObject">置入为智能对象</label>
 <label class="mode-switch"><input type="checkbox" id="editableTone">可编辑剪贴校色</label><label class="mode-switch"><input type="checkbox" id="protectSkin">校色时保护肤色</label>
         <div class="stack" id="layerPlacementSettings">
           <strong>成图置入设置</strong>
@@ -1257,7 +1260,10 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
           <select id="upscaleTarget" aria-describedby="upscaleHint"><option value="">关闭</option><option value="4K">4K · 约 US$0.113</option><option value="8K">8K · 约 US$0.3402</option></select>
           <small id="upscaleHint" class="help">价格为单次图像输出。8K 需官方 API，小图会先放大至 2K，输入和中间档另计。</small>
         </label>
-        <label>背景<input id="background" placeholder="例如 透明或纯白"></label>
+        <div id="strengthControl"></div>
+        <label class="mode-switch"><input type="checkbox" id="transparentFx" role="switch" aria-describedby="fxHint">生成透明特效图层</label>
+        <small class="help" id="fxHint" hidden>只生成光效、烟雾等特效，黑底在本地转为透明。深色实体不适用。</small>
+        <label id="backgroundField">背景<input id="background" placeholder="例如 透明或纯白"></label>
       </div>
     </details>
     </div>
@@ -1326,19 +1332,19 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
       <div id="serviceUsage">等待助手同步…</div>
     </div>
     <div class="card stack">
-      <div class="bar"><h2>Gemini API</h2><button class="link" id="geminiAppLimits" title="设置 → 用量限制">App 用量 ↗</button></div>
+      <div class="bar"><h2>Gemini API</h2><button class="link" id="geminiAppLimits" title="设置中的用量限制">App 用量</button></div>
       <div class="grid">
         <div><p class="help">本月预估费用</p><strong id="geminiCost">—</strong></div>
         <div><p class="help">本月预算剩余</p><strong id="geminiRemaining">—</strong></div>
       </div>
       <p class="help" id="geminiQuota" role="status">等待 PS Bridge 同步…</p>
-      <div class="row"><button id="geminiApiLimits">限额 ↗</button><button id="geminiBilling">余额 ↗</button><button id="geminiSpend">账单 ↗</button></div>
+      <div class="row"><button id="geminiApiLimits">限额</button><button id="geminiBilling">余额</button><button id="geminiSpend">账单</button></div>
     </div>
     <div class="card stack">
       <div class="bar"><h2>反馈与帮助</h2><img src="panel-icon.png" width="28" height="28" alt=""></div>
-      <p class="help">PS Bridge 1.0.0.5beta · 制作人 南城pp</p>
-      <div class="row"><button id="surveyLink" class="accent">反馈问卷 ↗</button><button id="copyGroup">复制 QQ 群号 894822156</button></div>
-      <div class="row"><button id="mailLink">2170224306@qq.com ↗</button><button id="projectLink">GitHub ↗</button></div>
+      <p class="help">PS Bridge <span id="aboutVersion"></span> · 制作人 南城pp</p>
+      <div class="row"><button id="surveyLink" class="accent">反馈问卷</button><button id="copyGroup">复制 QQ 群号 894822156</button></div>
+      <div class="row"><button id="mailLink">2170224306@qq.com</button><button id="projectLink">GitHub</button></div>
     </div>
     <details class="card sound-card" open>
       <summary>完成提示音</summary>
@@ -1485,7 +1491,7 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
 </dialog>
 <dialog id="studioDialog"><div class="bar"><h2 id="studioTitle"></h2><button id="studioClose">关闭</button></div><div id="studioBody"></div><p id="studioNote" role="status"></p></dialog>
 <script src="elements.js?v=2"></script>
-<script src="main.js?v=1.0.0.5beta-frost"></script><script src="pixels.js?v=subject1"></script><script src="studio.js?v=compact2"></script>
+<script src="main.js?v=1.0.0.6beta-trace"></script><script src="pixels.js?v=trace2"></script><script src="studio.js?v=trace2"></script>
 <script src="gradient.js" defer></script>
 </body>
 </html>

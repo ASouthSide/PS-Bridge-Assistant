@@ -16,6 +16,7 @@ task.json
 status.json
 psgpt-*/
 ps bridge-*/
+PSB-*/
 .ps-bridge-trash/
 image-cache-*.json
 results/

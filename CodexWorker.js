@@ -13,14 +13,14 @@ const imageCache = require("./Image-Cache");
 const root = process.argv[2] && path.resolve(process.argv[2]);
 const codex = process.argv[3] || "codex.exe";
 const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
-const taskName = /^(?:ps bridge|psgpt)-[0-9]{13}-[a-f0-9]+$/;
+const taskName = /^(?:PSB|ps bridge|psgpt)-[0-9]{13}-[a-f0-9]+$/;
 const attachmentName = /^attachment-[1-9]\d*\.(png|jpe?g|bmp)$/;
 const placementElementName = /^element-[1-9]\d*\.png$/;
 const threadId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 const generatedName = /^exec-[\da-f-]+\.png$/i;
 const terminal = new Set(["done", "error", "cancelled"]);
 const cleanNames = new Set(["task.json","ready","cancel","status.json","status.json.tmp",
-    "reference.png","selection.png","result.png","result.tmp","optimized.txt","app-prompt.txt","app-result.png","app-status.txt","app-submitted","pending-placement","cleanup",
+    "reference.png","selection.png","result.png","result.tmp","effect.tmp","optimized.txt","app-prompt.txt","app-result.png","app-status.txt","app-submitted","pending-placement","cleanup",
     "mask.raw","mask.json","placement-original.png","placement-color-preview.png","repair-mask.png","repair-result.png","placed.json","auto-placement-attempted","remote.json","recover-remote","placing.json"]);
 const cancelled = Symbol("cancelled");
 let stopping = false;
@@ -167,7 +167,7 @@ function imagePrompt(task, count) {
         String(task.prompt)
     ];
     if (count) instructions.push("Number of attached reference images: " + count + ".");
-    if (task.kind === "edit") instructions.push("Reference 1 is the original Photoshop crop. Preserve its framing, proportions and unchanged details.");
+    if (task.kind === "edit" && !task.transparentFx) instructions.push("Reference 1 is the original Photoshop crop. Preserve its framing, proportions and unchanged details.");
     for (const [key,label] of [["size","Size or ratio"],["quality","Quality"],["background","Background"]]) {
         if (task[key]) instructions.push(label + ": " + task[key]);
     }
@@ -393,9 +393,10 @@ async function run(job, name, recovery=null) {
     log("INFO", `${name} · 已收到 Photoshop 任务。`);
     try {
         if (await exists(path.join(job,"cancel"))) throw cancelled;
-        const task = await readJson(path.join(job,"task.json"));
-        if (!task || task.id !== name || !["text","layer","selection","edit","optimize"].includes(task.kind)
-            || typeof task.prompt !== "string") throw Error("任务文件无效。");
+        const recipe = await readJson(path.join(job,"task.json"));
+        if (!recipe || recipe.id !== name || !["text","layer","selection","edit","optimize"].includes(recipe.kind)
+            || typeof recipe.prompt !== "string") throw Error("任务文件无效。");
+        const task=require("./panel/pixels").generationRequest(recipe);
         if (task.probe==="connection") {
             if(task.provider==="codex"){if(!auth.available)throw Error(auth.message);await state("done","Codex 已登录，尚未验证推理");return;}
             const models=await api.probe(task.provider);
@@ -447,7 +448,7 @@ async function run(job, name, recovery=null) {
         if (!task.prompt.trim() && !(optimizing && files.length) && task.roleAction !== "write") throw Error("任务文件无效。");
         phase=recovery?"retrieving":"submitting";
         const operation = linked ? (task.roleAction ? "选区技能与半合成提示词融合" : "选区技能与提示词融合")
-            : roleTasks[task.roleAction] || "提示词优化";
+            : task.traceColor?"AI 追色":roleTasks[task.roleAction] || "提示词优化";
         async function finishText(text) {
             const optimizedPrompt = task.roleAction === "identify" ? text.trim().replace(/\s+/g, " ").slice(0, 120) : text;
             const message = operation + "完成";
@@ -462,6 +463,7 @@ async function run(job, name, recovery=null) {
         let image;
         if (provider === "geminiApp") {
             if (!optimizing && task.resolution && task.resolution !== "1K") throw Error("当前 Gemini App 自动回传仅支持 1K。");
+            if (!optimizing && task!==recipe) await fs.writeFile(path.join(job,"app-prompt.txt"),task.prompt,"utf8");
             if (optimizing && (task.analysisSource || task.roleAction || task.conversation)) await fs.writeFile(path.join(job, "app-prompt.txt"), clientInstructions, "utf8");
             await runApi(job, signal => runGeminiApp(job, signal));
             await require("./Service-Usage").record(provider);
@@ -609,6 +611,19 @@ async function run(job, name, recovery=null) {
             image={...image,width:crop.width,height:crop.height,chartChannels:crop.channels};
             if(task.frame.bar&&!crop.channels)log("WARN",name+" · 色卡已被改变，改用稳定区域校色。");
         }
+        if(task.transparentFx===true && !task.internalRepair){
+            await state("generating","正在提取透明特效图层");
+            const file=path.join(job,"result.png"),temp=path.join(job,"effect.tmp");
+            if(image.width*image.height>40000000)throw Error("透明特效超出 4000 万像素，请降低分辨率。");
+            const {PNG}=require("./vendor/playwright-core/lib/utilsBundle");
+            const plate=PNG.sync.read(await fs.readFile(file));
+            const method=require("./panel/pixels").effectAlpha(plate.data);
+            if(method!=="native"){
+                await fs.writeFile(temp,PNG.sync.write(plate));
+                await fs.rename(temp,file);
+            }
+            image.transparentFx=true;
+        }
         const archive = path.join(root, "results");
         const archivedImage = path.join(archive, name + ".png");
         if (!task.internalRepair) try {
@@ -617,12 +632,12 @@ async function run(job, name, recovery=null) {
             await fs.copyFile(path.join(job, "result.png"), temporary);
             await fs.rename(temporary, archivedImage);
             // Preserve the recipe only, never credentials or duplicate references.
-            const keys = ["id", "series", "sourceTask", "project", "role", "studioModel", "photoshopSession", "batchId", "placementOptions", "provider", "providerName", "presetName", "prompt", "kind", "attachments", "model", "bounds",
+            const keys = ["id", "generationStrength","transparentFx","series", "sourceTask", "project", "role", "studioModel", "photoshopSession", "batchId", "placementOptions", "provider", "providerName", "presetName", "prompt", "kind", "attachments", "model", "bounds",
                 "documentId", "documentWidth", "documentHeight", "size", "quality", "background",
                 "openaiModel", "openaiQuality", "codexModel", "codexThinking", "runningHubModel", "resolution",
                 "geminiModel", "geminiThinking", "upscale4k", "upscaleTarget"];
             await writeJson(path.join(archive, name + ".json"),
-                Object.fromEntries(keys.map(key => [key, task[key]])))
+                Object.fromEntries(keys.map(key => [key, recipe[key]])))
                 .catch(() => log("WARN", name + " · 未能保存重生成参数。"));
             log("INFO", `${name} · 成图已保留：${archivedImage}`);
         } catch (error) {

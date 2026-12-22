@@ -13,9 +13,9 @@ using System.Collections.Generic;
 [assembly: AssemblyTitle("PS Bridge")]
 [assembly: AssemblyProduct("PS Bridge")]
 [assembly: AssemblyCompany("南城pp")]
-[assembly: AssemblyVersion("1.0.0.5")]
-[assembly: AssemblyFileVersion("1.0.0.5")]
-[assembly: AssemblyInformationalVersion("1.0.0.5beta")]
+[assembly: AssemblyVersion("1.0.0.6")]
+[assembly: AssemblyFileVersion("1.0.0.6")]
+[assembly: AssemblyInformationalVersion("1.0.0.6beta")]
 
 public sealed class BridgeApplication : Form {
     static readonly string Home=AppDomain.CurrentDomain.BaseDirectory;
@@ -91,13 +91,18 @@ public sealed class BridgeApplication : Form {
             return 0;
         }catch{return 1;}
     }
-    // Let Windows render GDI text at display resolution while preserving the 96-DPI form layout.
+    // Use the system DPI. BridgeGlass scales layout once, fonts stay in points.
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [STAThread] static int Main(string[] args) {
         if(args.Length==1 && args[0]=="--worker-vault")return ReadVault();
         bool test=args.Length==1 && args[0]=="--self-test";
-        try { SetProcessDpiAwarenessContext(new IntPtr(-5)); } catch(EntryPointNotFoundException) {}
+        try {
+            var systemAware=new IntPtr(-2);
+            if(!SetProcessDpiAwarenessContext(systemAware))SetThreadDpiAwarenessContext(systemAware);
+        } catch(EntryPointNotFoundException) {}
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         try{

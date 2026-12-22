@@ -32,16 +32,16 @@ function Update-QuotaButton($state) {
 }
 function Show-BridgeHelp {
     $win=New-BridgeDialog '反馈与帮助' 488 366
-    $heading=Add-Label 'PS Bridge  1.0.0.5beta' 24 12 430 42 $win
+    $heading=Add-Label ("PS Bridge  v"+$bridgeVersion) 24 12 430 42 $win
     $heading.Font=$displayFont
     [void](Add-Label '制作人  南城pp' 24 56 420 30 $win)
-    $survey=Add-Button '填写反馈问卷 ↗' 24 102 209 $win -Primary
+    $survey=Add-Button '填写反馈问卷' 24 102 209 $win -Primary
     $survey.Add_Click({Start-Process -FilePath $surveyUrl})
     $qq=Add-Button '复制 QQ 群号 894822156' 244 102 218 $win
     $qq.Add_Click({[Windows.Forms.Clipboard]::SetText('894822156');$qq.Text='群号已复制'})
-    $mail=Add-Button '邮件反馈   2170224306@qq.com ↗' 24 155 438 $win
+    $mail=Add-Button '邮件反馈   2170224306@qq.com' 24 155 438 $win
     $mail.Add_Click({Start-Process -FilePath 'mailto:2170224306@qq.com'})
-    $project=Add-Button 'GitHub · PS Bridge ↗' 24 208 438 $win
+    $project=Add-Button 'GitHub · PS Bridge' 24 208 438 $win
     $project.Add_Click({Start-Process -FilePath $projectUrl})
     $tips=Add-Label '反馈时请隐藏密钥、个人路径和图片中的隐私信息。' 24 252 438 40 $win
     $tips.ForeColor=$theme.Muted
@@ -101,9 +101,9 @@ $feedbackButton=Add-Button '反馈与帮助' 8 314 171 $navigation
 Set-NavigationItem $feedbackButton 0xE939
 $feedbackButton.Add_Click({Show-BridgeHelp})
 $authorText=Add-Label '制作人  南城pp' 22 364 154 28 $navigation
-$authorText.UseCompatibleTextRendering=$false
+$authorText.UseCompatibleTextRendering=$true
 $authorText.Font=$navFont
 $authorText.ForeColor=$theme.Muted
-$projectButton=Add-Button 'GitHub 项目 ↗' 8 398 171 $navigation
+$projectButton=Add-Button 'GitHub 项目' 8 398 171 $navigation
 Set-NavigationItem $projectButton 0xE71B
 $projectButton.Add_Click({Start-Process -FilePath $projectUrl})

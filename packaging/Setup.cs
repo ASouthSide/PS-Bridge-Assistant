@@ -9,9 +9,9 @@ using System.Drawing;
 [assembly:System.Reflection.AssemblyProduct("PS Bridge")]
 [assembly: AssemblyTitle("PS Bridge安装程序")]
 [assembly: AssemblyCompany("南城pp")]
-[assembly: AssemblyVersion("1.0.0.5")]
-[assembly: AssemblyFileVersion("1.0.0.5")]
-[assembly: AssemblyInformationalVersion("1.0.0.5beta")]
+[assembly: AssemblyVersion("1.0.0.6")]
+[assembly: AssemblyFileVersion("1.0.0.6")]
+[assembly: AssemblyInformationalVersion("1.0.0.6beta")]
 class Setup : Form {
  Label text=new Label(); Button install=new Button(), exit=new Button();
  CheckBox guide=new CheckBox(); ProgressBar progress=new ProgressBar();
@@ -37,7 +37,7 @@ class Setup : Form {
   };
   Controls.AddRange(new Control[]{label,field,browse});
  }
- static string[] required={"PS Bridge.exe","Settings-Archive.js","runtime/node.exe","runtime/LICENSE","Uninstall.exe","Bridge-API.js","CodexWorker.js","Image-Cache.js","panel/main.js","panel/index.html","panel/photoshop.jsx","panel/elements.js","panel/studio.js","panel/pixels.js","panel/PS Bridge Panel.exe","panel/CSXS/manifest.xml","panel/panel-small.png","bridge.ico","vendor/playwright-core/index.js","Quota.js"};
+ static string[] required={"PS Bridge.exe","Settings-Archive.js","runtime/node.exe","runtime/LICENSE","Uninstall.exe","Bridge-API.js","CodexWorker.js","Image-Cache.js","panel/main.js","panel/index.html","panel/photoshop.jsx","panel/elements.js","panel/studio.js","panel/pixels.js","panel/PS Bridge Panel.exe","panel/CSXS/manifest.xml","panel/panel-small.png","panel/panel-small_x2.png","panel/panel-small@2X.png","bridge.ico","vendor/playwright-core/index.js","Quota.js"};
  static void Unpack(string path) {
   using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
   using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)) {
@@ -64,11 +64,11 @@ class Setup : Form {
  Setup(){
   Deployment.Style(this);
   Text="PS Bridge · 安装"; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-  Font=new Font("Microsoft YaHei",10); AutoScaleMode=AutoScaleMode.Dpi;
+  Font=new Font("Microsoft YaHei UI",10); AutoScaleMode=AutoScaleMode.Dpi;
   ClientSize=new Size(650,508); FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
   BackColor=Color.FromArgb(245,246,250);ForeColor=Color.FromArgb(29,29,31);
   var brand=new PictureBox{Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom};brand.SetBounds(26,24,44,44);Controls.Add(brand);
-  var title=new Label{Text="PS Bridge  1.0.0.5beta",Font=new Font("Microsoft YaHei",17,FontStyle.Bold)};title.SetBounds(82,27,400,43);Controls.Add(title);
+  var title=new Label{Text="PS Bridge  1.0.0.6beta",Font=new Font("Microsoft YaHei UI",17,FontStyle.Bold)};title.SetBounds(82,27,400,43);Controls.Add(title);
   text.SetBounds(30,82,590,82);
   text.Text="安装桌面应用和 Photoshop 面板，保留已有设置。支持 Windows x64 和 Photoshop 2022–2026。将为当前用户启用 CEP 11 / 12 未签名扩展加载，请仅安装可信扩展。";
   location.Text=deploy.Home;

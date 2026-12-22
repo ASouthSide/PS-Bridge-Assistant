@@ -90,7 +90,7 @@ function PSGPTContentOffset(original, target, reference) {
         var bottom = work.layers[work.layers.length-1];
         if (bottom.typename === "ArtLayer" && bottom.isBackgroundLayer) bottom.isBackgroundLayer = false;
         var baseState = work.activeHistoryState;
-        file = new File(Folder.temp.fsName + "/ps bridge-align-" + (new Date()).getTime().toString(36) + "-" + Math.floor(Math.random()*1e9) + ".bmp");
+        file = new File(Folder.temp.fsName + "/PSB-align-" + (new Date()).getTime().toString(36) + "-" + Math.floor(Math.random()*1e9) + ".bmp");
         var a = sampleLayer(work,targetPath,file);
         work.activeHistoryState = baseState;
         var b = sampleLayer(work,refPath,file);

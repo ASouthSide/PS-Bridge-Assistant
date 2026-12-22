@@ -26,7 +26,7 @@ $jobBoard.Add_Click({
         $table.BeginUpdate()
         try {
             $table.Items.Clear()
-            foreach($jobInfo in (Get-ChildItem -LiteralPath $root -Directory | Where-Object {$_.Name -cmatch '^(?:ps bridge|psgpt)-\d{13}-[a-f0-9]+$' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)} | Sort-Object CreationTime -Descending | Select-Object -First 200)){
+            foreach($jobInfo in (Get-ChildItem -LiteralPath $root -Directory | Where-Object {$_.Name -cmatch '^(?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)} | Sort-Object CreationTime -Descending | Select-Object -First 200)){
                 $jobDir=$jobInfo.FullName
                 $recipe=Get-AlbumRecord (Join-Path $jobDir 'task.json')
                 if($recipe.id -cne $jobInfo.Name){continue}
@@ -203,7 +203,7 @@ function Invoke-ArchivePlacement($entry) {
     $kind = 'text'
     $range = ''
     $candidate = Join-Path $root $file.BaseName
-    if ($file.BaseName -cmatch '^(?:ps bridge|psgpt)-\d{13}-[a-f0-9]+$' -and (Test-Path -LiteralPath (Join-Path $candidate 'pending-placement'))) {
+    if ($file.BaseName -cmatch '^(?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$' -and (Test-Path -LiteralPath (Join-Path $candidate 'pending-placement'))) {
         Assert-BridgeDirectory $candidate
         $job = $candidate
         $task = Get-AlbumRecord (Join-Path $job 'task.json')

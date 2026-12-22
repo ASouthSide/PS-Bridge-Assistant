@@ -64,8 +64,8 @@ function Set-ButtonOrder($groupId,$buttons,$positions) {
 $originalCopyItems = @($copyMenu.Items)
 function Set-NavigationOrder {
     $indices = @(Get-LayoutOrder 'navigation')
-    $scale=$brand.Height/36.0
-    $first=$brand.Bottom+[int](22*$scale)
+    $scale=$logo.Height/32.0
+    $first=$brandVersion.Bottom+[int](17*$scale)
     $margin=[int](4*$scale)
     $step = [Math]::Min([int](48*$scale),[int][Math]::Floor(($navigation.Height-$first-$margin)/$indices.Count))
     $navigation.SuspendLayout()

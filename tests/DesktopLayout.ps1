@@ -20,6 +20,13 @@ try {
     }
     $gui=Read-Source 'Bridge-GUI.ps1'
     $gui=$gui.Substring(0,$gui.IndexOf('$apiButton.Add_Click({'))
+    if($env:PSBRIDGE_TEST_NATIVE){
+        $bootstrap=@'
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class NativeTest { [DllImport("user32.dll")]public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context); }'
+[void][NativeTest]::SetThreadDpiAwarenessContext([IntPtr](-2))
+'@
+        $gui=$gui.Replace('$runtime=Join-Path',$bootstrap+[Environment]::NewLine+'$runtime=Join-Path')
+    }
     $gui=$gui.Replace('$runtime=Join-Path','$env:APPDATA=$env:LOCALAPPDATA=$env:CODEX_HOME=$Directory; $runtime=Join-Path')
     $test=[IO.File]::ReadAllText($PSCommandPath).Split([string[]]@('# START'+' CHECKS'),[StringSplitOptions]::None)[1]
     [IO.File]::WriteAllText((Join-Path $tmp 'Inspect.ps1'),($gui+[Environment]::NewLine+$test),$utf8)
@@ -67,6 +74,7 @@ function Audit-View($w,$tag){
  [Windows.Forms.Application]::DoEvents()
  Test-Bounds $w $tag
 }
+Write-Output "UI scale $([BridgeGlass]::Density)"
 $script:dialogsSeen=[Collections.Generic.HashSet[string]]::new()
 function Inspect-Dialog($win){
  $win.ShowInTaskbar=$false;$win.Opacity=0;$win.Show()
@@ -135,8 +143,13 @@ public class BenchInput {
        $list.MoveRow=$priorMove
        'PASS provider switching, unsaved edits and drag' |Write-Host
     }
+    $budget.Text='23.75'
     foreach($n in 0..($providerList.Items.Count-1)){
         $providerList.SelectedIndex=$n
+        $expected=$state.provider -eq 'gemini'
+        if($budget.Visible -ne $expected -or $budget.Parent.Visible -ne $expected -or $fieldLabels['Gemini 月预算（美元，可选）'].Visible -ne $expected){throw "budget visibility $n"}
+        if($budget.Text -ne '23.75' -or !$proxy.Visible){throw 'lost budget or proxy'}
+        if(!$expected -and $proxy.Parent.Right -ne $budget.Parent.Right){throw 'partial proxy frame'}
         $showUsage.Checked=!$showUsage.Checked
         Audit-View $win $id
     }
@@ -185,6 +198,7 @@ foreach($i in 1..7){
 $form.ShowInTaskbar=$false
 $form.Opacity=0
 $form.Show()
+if(!$brandVersion.Visible -or $brandVersion.Text -ne "v$bridgeVersion" -or $brandVersion.Top -lt $brand.Bottom -or $brandVersion.Bottom -gt $overview.Top){throw 'Missing or clipped desktop version'}
 $usageLabel.Visible=$false
 foreach($row in $usageRows){
     $row.Label.Visible=$row.Track.Visible=$row.Percent.Visible=$true
@@ -203,6 +217,8 @@ Show-BridgeGuide
 Show-BridgePage $false -Exchange
 $jobBoard.PerformClick()
 function Get-Recipe($entry){return [pscustomobject]@{prompt='sample';provider='codex';images=@()}}
+$sampleEntry=[pscustomobject]@{BaseName="PSB-1700000000000-ab";FullName=(Join-Path $PSScriptRoot "bridge.ico")}
+if((Get-AlbumDisplayTitle $sampleEntry) -cne "PSB_自定义_尺寸未知_Codex_1700000000000-ab"){throw "Incorrect desktop task name"}
 Show-RepeatDialog @{}
 $homeConfig.folder=$Directory
 $folderShortcut.Visible=$true
@@ -212,13 +228,24 @@ $directoryLabel.Left=$startButton.Right+14
 $usageState.rows=@(1..7|ForEach-Object{[PSCustomObject]@{name="API $_";quota="test";current=1;total=2}})
 foreach($size in @($form.MinimumSize,[Drawing.Size]::new(1120,716),[Drawing.Size]::new(1460,910))){
  $form.Size=$size
+ if($env:PSBRIDGE_TEST_NATIVE -and $size.Width -eq 1120){$form.ClientSize=[Drawing.Size]::new((1114*[BridgeGlass]::Density),(678*[BridgeGlass]::Density))}
  foreach($view in 0..2){
    if($view -eq 0){Show-BridgePage $false;Update-HomeLayout}
    if($view -eq 1){Show-BridgePage $true}
    if($view -eq 2){Show-BridgePage $false -Exchange}
    Set-DesktopOrder
    Audit-View $form "main $($size.Width)-$view"
-   if($size.Width -eq 1120){Save-Probe $form "page$view"}
+   if($size.Width -eq 1120){
+       Save-Probe $form "page$view"
+       if($view -eq 0){
+           $sample=$meterTiles[0]
+           $sample.Bind("Gemini App","平台额度未提供","本月 1 次  ·  累计 2 次","未提供 token 统计")
+           Save-Probe $sample "meter-$([BridgeGlass]::Density)"
+           $sample.Bind("Gemini API","本月估算  USD 1.5939","本月 12345 次  ·  累计 123456 次","12,345,678 tokens · 12345 次记录")
+           Save-Probe $sample "long-$([BridgeGlass]::Density)"
+           Show-MeterTiles
+       }
+   }
 
  }
 }
@@ -233,7 +260,7 @@ foreach($warm in $true,$false){
         Show-BridgePage ($view -eq 1) -Exchange:($view -eq 2)
         [Windows.Forms.Application]::DoEvents()
         $pages=@($workspace,$gallery,$exchangePage)
-        if(@($pages|Where-Object Visible).Count -ne 1 -or !$pages[$view].Visible -or $pages[$view].Left -ne ($navigation.Right+1)){throw 'Stale page'}
+        if(@($pages|Where-Object Visible).Count -ne 1 -or !$pages[$view].Visible -or $pages[$view].Left -ne $workspace.Left -or [Math]::Abs($workspace.Left-$navigation.Right-1) -gt 1){throw 'Stale page'}
         if($resultSelect.Parent.BackColor.ToArgb() -ne [BridgeGlass]::Paper.ToArgb()){throw 'Stale combo'}
     }
     if([BridgeGlass]::Native -ne $warm){throw 'Theme switch failed'}

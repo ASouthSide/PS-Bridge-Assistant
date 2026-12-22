@@ -29,7 +29,7 @@
     $dialog.FormBorderStyle = 'FixedDialog'
     $dialog.MaximizeBox = $false
     $dialog.MinimizeBox = $false
-    $dialog.AutoScaleMode = 'Dpi'
+    $dialog.AutoScaleMode = 'None'
     $dialog.Font = $owner.Font
     $dialog.BackColor = $theme.Canvas
     $dialog.ForeColor = $theme.Text
@@ -318,6 +318,16 @@
         }
         if ($proxy.Text.Trim() -cne [string]$config.proxy) { $config['proxy'] = $proxy.Text.Trim() }
     }
+    function Set-BudgetVisibility($provider) {
+        $showBudget = $provider -eq 'gemini'
+        $fieldLabels['Gemini 月预算（美元，可选）'].Visible = $showBudget
+        $budget.Visible = $showBudget
+        if ($budget.Parent -ne $dialog) {
+            $budget.Parent.Visible = $showBudget
+            $right = if ($showBudget) { $budget.Parent.Left - [Math]::Round(14*$dialog.Font.Height/20) } else { $budget.Parent.Right }
+            $proxy.Parent.Width = $right - $proxy.Parent.Left
+        }
+    }
     function Set-JimengFields([bool]$official) {
         # Glass wraps each input in its own panel. Hide the frame too.
         $chat.Visible = !$official
@@ -339,6 +349,7 @@
             $serviceName.Text = if ($provider) { $channels[$provider] } else { '' }
             $serviceName.Enabled = $detect.Enabled = $removeProvider.Enabled = [bool]$provider
             $budget.Enabled = $channels.Contains('gemini')
+            Set-BudgetVisibility $provider
             if (!$provider) {
                 foreach ($field in $fieldMap.Values) { $field.Enabled=$false; $field.Text='' }
                 $secret.Text=''
@@ -577,6 +588,7 @@
     [BridgeGlass]::Surface($dialog,$false)
     [BridgeGlass]::Style($dialog)
     Set-JimengFields ($state.provider -eq 'jimeng')
+    Set-BudgetVisibility $state.provider
     try { [void]$dialog.ShowDialog($owner) }
     finally {
         $serviceMenu.Dispose()

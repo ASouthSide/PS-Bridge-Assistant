@@ -46,7 +46,7 @@ for(const id of ["findPreset","matchTool","layouts","workflow","chat","manyDocs"
  await page.waitForTimeout(120);
  assert.deepEqual(errors,[]);
  assert.equal(await page.locator("#studioDialog").evaluate(d=>d.open),true,id);
- if(id==="findPreset"){await page.locator("#studioBody input").first().fill("bjzwql");assert.match(await page.locator("#studioBody").innerText(),/背景杂物清理/)}
+ if(id==="findPreset"){await page.locator("#studioBody input").first().fill("bjzwql");assert.match(await page.locator("#studioBody").innerText(),/背景净化/)}
  if(id==="layouts"){
     await page.evaluate(()=>{$("prompt").value="test prompt"});
     await page.getByRole("button",{name:"保存当前布局"}).first().click();

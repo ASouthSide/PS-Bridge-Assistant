@@ -13,10 +13,47 @@ const mods={path:{join:(...v)=>v.join("/"),basename:v=>v.split("/").at(-1),extna
 existsSync:f=>files.has(f),mkdirSync(){},writeFileSync:(f,s)=>files.set(f,s),renameSync:(f,t)=>{files.set(t,files.get(f));files.delete(f)},readFileSync:f=>files.get(f),readdirSync:()=>[]}};
 window.cep_node={require:k=>mods[k]};window.__adobe_cep__={getSystemPath:()=>"ext",getHostEnvironment:()=>"{}",evalScript:(s,cb)=>cb(s.includes('"matchOptions"')?"OK|12|13|target|14,background":"OK|27.6|12|100|100|test")};window.mockFiles=files;
 });
-for(const f of ["elements.js","main.js","pixels.js","studio.js"])await page.addScriptTag({content:fs.readFileSync("panel/"+f,"utf8")});
+for(const f of ["elements.js","main.js","pixels.js","studio.js"])await page.addScriptTag({content:fs.readFileSync("panel/"+f,"utf8").replace("async function colorTrace(){",m=>m+(process.env.TRACE?"const {imgPick,scratch,sample,request}=window.mockTrace;":""))});
 await page.waitForTimeout(500);
 assert.deepEqual(errors,[]);
 assert.equal(await page.locator("#glassSwitch").count(),0);
+if(process.env.TRACE){await require("./trace-ui.cjs")(page,assert);assert.deepEqual(errors,[]);return}
+if(process.env.V6){
+ await page.evaluate(()=>revealField("prompt"));
+ await page.waitForTimeout(600);
+ const area=page.locator("#prompt");
+ await area.scrollIntoViewIfNeeded();
+ await area.focus();
+ assert.match(await area.evaluate(e=>getComputedStyle(e).backgroundImage),/linear-gradient/);
+ const b=await area.boundingBox();
+ await page.mouse.move(b.x+b.width-23,b.y+b.height-20);await page.mouse.down();
+ await page.mouse.move(b.x+b.width-23,b.y+b.height+39,{steps:6});await page.mouse.up();
+ assert.ok((await area.boundingBox()).height>b.height+45);
+ assert.equal(await page.evaluate(()=>placementOptions().smartObject),false);
+ assert.equal(await page.evaluate(()=>{$("placeSmartObject").click();return placementOptions().smartObject}),true);
+ await page.evaluate(()=>{
+    const root="sample",id="PSB-1700000000000-abcdef",j=root+"/"+id;
+    folder=new Entry(root);getFolder=async()=>folder;
+    disk.lstatSync=f=>({isDirectory:()=>f===j});
+    disk.unlinkSync=f=>window.mockFiles.delete(f);
+    readJson=async()=>({inventory:[{id,bytes:8,locked:true,held:true,heldOther:true,pending:true,blocked:""}]});
+    window.mockFiles.set(j+"/keep-cache","1");
+    $("cacheTools").click();
+ });
+ const lock=page.locator("#studioBody article button").first();
+ await lock.waitFor();
+ assert.equal(await lock.innerText(),"取消锁定");
+ await lock.click();assert.equal(await lock.innerText(),"锁定");
+ await lock.click();await page.waitForTimeout(150);assert.equal(await lock.innerText(),"取消锁定");
+ const remove=page.locator("#studioBody article button").nth(1);
+ assert.equal(await remove.isVisible(),false);
+ await lock.click();
+ assert.equal(await remove.innerText(),"删除");
+ page.once("dialog",d=>d.accept());
+ await remove.click();
+ await page.waitForFunction(()=>window.mockFiles.has("sample/PSB-1700000000000-abcdef/evict-image-cache"));
+ assert.deepEqual(errors,[]);console.log("PASS resize, placement type, live cache lock and unlock");return;
+}
 if(process.env.LAYOUT){await require("./panel-layout.cjs")(page);assert.deepEqual(errors,[]);return}
 const snap=async name=>{await page.waitForTimeout(550);if(process.env.PREVIEW)await page.screenshot({path:"dist/"+name+".png"})};
 if(process.env.DOCK){
@@ -168,7 +205,7 @@ assert.equal(await page.locator("#generate .card:not(.folded):not(details),#gene
 await page.click("#matchTool");
 const slider=page.locator("#studioBody input[type=range]").first();
 await slider.focus();await slider.press("ArrowRight");
-assert.equal(await slider.inputValue(),await page.locator(".ts-bub").first().innerText());
+assert.equal(await slider.inputValue(),await page.locator("#studioBody .ts-bub").first().innerText());
 await snap("sliders");
 await page.click("#studioClose");
 await page.emulateMedia({colorScheme:"dark",reducedMotion:"reduce"});
