@@ -440,8 +440,218 @@ public sealed class BridgeEye : Button {
     }
 }
 
+// Read-only native preview. Keep a single shared pixel scale and translation
+// for both panels; neither image is modified or sent over the network.
+public sealed class BridgeCompareView : Control {
+    readonly Bitmap result,reference;
+    readonly Size resultSize,referenceSize;
+    readonly string referenceLabel;
+    double zoom=1;
+    PointF shift;
+    Point start;
+    PointF startShift;
+    bool panning;
+    public BridgeCompareView(string resultPath,string referencePath,string label){
+        Size a,b;
+        result=LoadPreview(resultPath,out a);
+        try {reference=LoadPreview(referencePath,out b);}
+        catch {result.Dispose();throw;}
+        resultSize=a;referenceSize=b;referenceLabel=label;
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);
+        TabStop=true;Cursor=Cursors.Hand;AccessibleName="成图与任务参考图同步缩放和拖动";
+    }
+    static Bitmap LoadPreview(string path,out Size original){
+        original=Size.Empty;
+        if(String.IsNullOrEmpty(path))return null;
+        using(var image=Image.FromFile(path)){
+            original=image.Size;
+            double factor=Math.Min(1,4096.0/Math.Max(image.Width,image.Height));
+            return new Bitmap(image,Math.Max(1,(int)(image.Width*factor)),Math.Max(1,(int)(image.Height*factor)));
+        }
+    }
+    public double Zoom {get{return zoom;}}
+    public void ResetView(){zoom=1;shift=PointF.Empty;Invalidate();}
+    public void ZoomBy(double factor){
+        if(factor<=0 || Double.IsNaN(factor) || Double.IsInfinity(factor))return;
+        zoom=Math.Max(.25,Math.Min(12,zoom*factor));Invalidate();
+    }
+    protected override void OnMouseDown(MouseEventArgs e){
+        base.OnMouseDown(e);if(e.Button!=MouseButtons.Left)return;
+        Focus();panning=true;start=e.Location;startShift=shift;Capture=true;
+    }
+    protected override void OnMouseMove(MouseEventArgs e){
+        base.OnMouseMove(e);
+        if(panning){shift=new PointF(startShift.X+e.X-start.X,startShift.Y+e.Y-start.Y);Invalidate();}
+    }
+    protected override void OnMouseUp(MouseEventArgs e){
+        if(e.Button==MouseButtons.Left){panning=false;Capture=false;}
+        base.OnMouseUp(e);
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e){if(!Capture)panning=false;base.OnMouseCaptureChanged(e);}
+    protected override void OnMouseWheel(MouseEventArgs e){ZoomBy(Math.Pow(1.18,e.Delta/120.0));base.OnMouseWheel(e);}
+    protected override void OnDoubleClick(EventArgs e){ResetView();base.OnDoubleClick(e);}
+    protected override void OnPaint(PaintEventArgs e){
+        var g=e.Graphics;g.Clear(BridgeGlass.Paper);
+        int gap=8,head=28,half=reference==null?Width:(Width-gap)/2;
+        if(half<1 || Height<=head+2)return;
+        var left=new Rectangle(0,head,half,Height-head);
+        var right=new Rectangle(half+gap,head,Width-half-gap,Height-head);
+        int maxWidth=Math.Max(resultSize.Width,referenceSize.Width),maxHeight=Math.Max(resultSize.Height,referenceSize.Height);
+        double fit=Math.Min((double)half/Math.Max(1,maxWidth),(double)left.Height/Math.Max(1,maxHeight))*zoom;
+        BridgeGlass.DrawLine(g,reference==null?"成图 · 任务参考图未保存或已清理": "成图",Font,new Rectangle(0,0,half,head),BridgeGlass.Ink,true);
+        PaintImage(g,result,resultSize,left,fit);
+        if(reference!=null){
+            BridgeGlass.DrawLine(g,referenceLabel,Font,new Rectangle(right.X,0,right.Width,head),BridgeGlass.Ink,true);
+            PaintImage(g,reference,referenceSize,right,fit);
+        }
+    }
+    void PaintImage(Graphics g,Bitmap image,Size size,Rectangle area,double scale){
+        using(var background=new SolidBrush(BridgeGlass.Inset))g.FillRectangle(background,area);
+        if(image==null){
+            BridgeGlass.DrawLine(g,"未保存或已清理，不能进行原图对比",Font,area,BridgeGlass.Ink,true);return;
+        }
+        var state=g.Save();
+        try {
+            g.SetClip(area);g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+            float w=(float)(size.Width*scale),h=(float)(size.Height*scale);
+            g.DrawImage(image,new RectangleF(area.X+(area.Width-w)/2+shift.X,area.Y+(area.Height-h)/2+shift.Y,w,h));
+        }finally{g.Restore(state);}
+    }
+    protected override void Dispose(bool disposing){
+        if(disposing){if(result!=null)result.Dispose();if(reference!=null)reference.Dispose();}
+        base.Dispose(disposing);
+    }
+}
+
+// An independent, non-activating tool window. Hiding the main form must not
+// hide this shortcut or stop the bridge worker. Dragging never triggers a click.
+public sealed class BridgeFloatBall : Form {
+    readonly Bitmap logo;
+    Point startPointer,startLocation;
+    bool pressed,dragged;
+    public event EventHandler ToggleRequested; public ContextMenuStrip ShortcutMenu {get;set;}
+    public BridgeFloatBall(string iconPath) {
+        using(var source=new Bitmap(iconPath))logo=new Bitmap(source);
+        AutoScaleMode=AutoScaleMode.None;
+        int size=Math.Max(42,(int)Math.Round(54*BridgeGlass.Density));
+        ClientSize=new Size(size,size);
+        FormBorderStyle=FormBorderStyle.None; StartPosition=FormStartPosition.Manual;
+        ShowInTaskbar=false; TopMost=true; Cursor=Cursors.Hand; Text="PS Bridge 悬浮球";
+        AccessibleName="PS Bridge 悬浮球：点击切换桌面窗口，拖动移动，右键显示菜单";
+        DoubleBuffered=true;
+        var work=Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
+        Location=ClampToScreen(new Point(work.Right-Width-18,work.Top+work.Height/2),work,Size);
+
+    }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams {
+        get { var p=base.CreateParams;p.ExStyle|=0x08000000|0x80|0x80000;return p; }
+    }
+    public static Point ClampToScreen(Point p,Rectangle work,Size size) {
+        return new Point(Math.Max(work.Left,Math.Min(p.X,Math.Max(work.Left,work.Right-size.Width))),
+            Math.Max(work.Top,Math.Min(p.Y,Math.Max(work.Top,work.Bottom-size.Height))));
+    }
+    [StructLayout(LayoutKind.Sequential)] struct NativePoint { public int X,Y; public NativePoint(int x,int y){X=x;Y=y;} }
+    [StructLayout(LayoutKind.Sequential)] struct NativeSize { public int W,H; public NativeSize(int w,int h){W=w;H=h;} }
+    [StructLayout(LayoutKind.Sequential,Pack=1)] struct Blend {public byte Op,Flags,Alpha,Format;}
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd,IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+    [DllImport("user32.dll",SetLastError=true)] static extern bool UpdateLayeredWindow(IntPtr hwnd,IntPtr dst,ref NativePoint position,ref NativeSize size,IntPtr src,ref NativePoint origin,int key,ref Blend blend,int flags);
+    public Bitmap RenderBall(){
+        var image=new Bitmap(Width,Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        using(var g=Graphics.FromImage(image)){
+            g.Clear(Color.Transparent);g.SmoothingMode=SmoothingMode.AntiAlias;
+            g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+            float inset=Math.Max(1.5f,Width/54f);
+            var circle=new RectangleF(inset,inset,Width-2*inset,Height-2*inset);
+            using(var fill=new LinearGradientBrush(circle,BridgeGlass.Paper,BridgeGlass.Wash,90f))
+                g.FillEllipse(fill,circle);
+            using(var pen=new Pen(Color.FromArgb(145,BridgeGlass.Accent),Math.Max(1f,Width/64f)))
+                g.DrawEllipse(pen,circle);
+            int d=(int)(Width*.65);
+                        // A PNG-backed icon avoids the WinForms/GDI+ ICO-to-PArgb corruption.
+            g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+            g.DrawImage(logo,new Rectangle((Width-d)/2,(Height-d)/2,d,d));
+        }
+        return image;
+    }
+    void RefreshBall(){
+        if(!IsHandleCreated || IsDisposed)return;
+        using(var image=RenderBall()){
+            IntPtr screen=GetDC(IntPtr.Zero),memory=IntPtr.Zero,bmp=IntPtr.Zero,previous=IntPtr.Zero;
+            try{
+                memory=CreateCompatibleDC(screen);
+                bmp=image.GetHbitmap(Color.FromArgb(0));
+                previous=SelectObject(memory,bmp);
+                var pos=new NativePoint(Left,Top);var origin=new NativePoint(0,0);var size=new NativeSize(Width,Height);
+                var blend=new Blend{Alpha=255,Format=1};
+                if(!UpdateLayeredWindow(Handle,screen,ref pos,ref size,memory,ref origin,0,ref blend,2))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            }finally{
+                if(previous!=IntPtr.Zero)SelectObject(memory,previous);
+                if(bmp!=IntPtr.Zero)DeleteObject(bmp);
+                if(memory!=IntPtr.Zero)DeleteDC(memory);
+                if(screen!=IntPtr.Zero)ReleaseDC(IntPtr.Zero,screen);
+            }
+        }
+    }
+    protected override void OnShown(EventArgs e){base.OnShown(e);RefreshBall();}
+    protected override void OnPaint(PaintEventArgs e){RefreshBall();}
+    protected override void OnMouseDown(MouseEventArgs e) {
+        base.OnMouseDown(e);if(e.Button!=MouseButtons.Left)return;
+        pressed=true;dragged=false;startPointer=System.Windows.Forms.Cursor.Position;startLocation=Location;Capture=true;
+    }
+    protected override void OnMouseMove(MouseEventArgs e) {
+        base.OnMouseMove(e);if(!pressed)return;
+        var position=System.Windows.Forms.Cursor.Position;
+        int dx=position.X-startPointer.X,dy=position.Y-startPointer.Y;
+        var threshold=SystemInformation.DragSize;
+        if(Math.Abs(dx)>=Math.Max(4,threshold.Width/2)||Math.Abs(dy)>=Math.Max(4,threshold.Height/2))dragged=true;
+        if(dragged)Location=ClampToScreen(new Point(startLocation.X+dx,startLocation.Y+dy),Screen.FromPoint(position).WorkingArea,Size);
+    }
+    protected override void OnMouseUp(MouseEventArgs e) {
+        if(e.Button==MouseButtons.Right && ShortcutMenu!=null){ShortcutMenu.Show(System.Windows.Forms.Cursor.Position);return;}
+        if(e.Button==MouseButtons.Left && pressed){
+            OnMouseMove(e);
+            bool toggle=!dragged && ClientRectangle.Contains(e.Location);
+            pressed=false;Capture=false;
+            if(toggle && ToggleRequested!=null)ToggleRequested(this,EventArgs.Empty);
+        }
+        base.OnMouseUp(e);
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e){if(!Capture)pressed=false;base.OnMouseCaptureChanged(e);}
+    protected override void Dispose(bool disposing){if(disposing)logo.Dispose();base.Dispose(disposing);}
+}
+
+// Search must not repeatedly resize the native Edit HWND or clear text while
+// a Chinese IME has an unfinished composition.
+public sealed class BridgeCompositionField : TextBox {
+    public bool Composing {get;private set;}
+    public event EventHandler CompositionChanged;
+    protected override void WndProc(ref Message m){
+        bool started=m.Msg==0x10D, ended=m.Msg==0x10E;
+        if(started)SetComposing(true);
+        base.WndProc(ref m);
+        if(ended)SetComposing(false);
+    }
+    void SetComposing(bool value){
+        if(Composing==value)return;
+        Composing=value;
+        if(CompositionChanged!=null)CompositionChanged(this,EventArgs.Empty);
+    }
+    protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);SetComposing(false);}
+    protected override void OnKeyDown(KeyEventArgs e){
+        // Leave Escape and Return to the native IME candidate UI.
+        if(!Composing)base.OnKeyDown(e);
+    }
+}
+
 public sealed class BridgeSearch : Panel {
-    public readonly TextBox Field=new TextBox();
+    public readonly BridgeCompositionField Field=new BridgeCompositionField();
     readonly Timer timer=new Timer{Interval=16};
     readonly System.Diagnostics.Stopwatch time=new System.Diagnostics.Stopwatch();
     bool expanded;
@@ -460,6 +670,10 @@ public sealed class BridgeSearch : Panel {
             Field.Focus();
         };
         Field.TextChanged+=delegate{Invalidate();};
+        Field.CompositionChanged+=delegate{
+            if(Field.Composing){timer.Stop();}
+            else {stretch=expanded?1:.76f;sy=1;Arrange();}
+        };
         timer.Tick+=delegate{
             double t=time.Elapsed.TotalMilliseconds/(expanded?680:480);
             stretch=expanded?Sample(t,.76,1.055,.96,1.015,1):Sample(t,1,.69,.79,.76);
@@ -482,6 +696,7 @@ public sealed class BridgeSearch : Panel {
         return (float)values[values.Length-1];
     }
     void Arrange(){
+        if(Field.Composing)return;
         int h=(int)((Height-5)*sy);
         pill=new Rectangle(1,(Height-h)/2,(int)((Width-4)*.94*stretch),h);
         Field.BackColor=expanded?BridgeGlass.Wash:BridgeGlass.Paper;

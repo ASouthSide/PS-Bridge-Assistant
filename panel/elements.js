@@ -121,5 +121,127 @@ globalThis.PSBridgeElements = (() => {
         if(mid>20 && mid<235)return plan("levels",{gamma:limit(Math.log(mid/255)/Math.log(target/255),.7,1.4)});
         return plan("brightness",{brightness:Math.round(limit(correction*.6,-18,18))});
     }
-    return {difference,components,describe,tonePlan};
+    // Local candidate segmentation: alpha when available, otherwise flood a
+    // uniform border background. A complex photograph is left for guided
+    // selection rather than labelling every pixel as an object.
+    function colorDistance(pixels,a,b){
+        const u=a*4,v=b*4;
+        return Math.max(Math.abs(pixels[u]-pixels[v]),Math.abs(pixels[u+1]-pixels[v+1]),Math.abs(pixels[u+2]-pixels[v+2]));
+    }
+    function objectMask(pixels,w,h,tolerance=24){
+        const size=w*h,mask=new Uint8Array(size),edge=[];
+        let transparent=0;
+        for(let i=0;i<size;i++)if(pixels[i*4+3]<16)transparent++;
+        if(transparent>size*.005){
+            for(let i=0;i<size;i++)mask[i]=pixels[i*4+3]>=16?1:0;
+            return {mask,kind:"alpha"};
+        }
+        // Sample border; require a dominant background color before flooding.
+        for(let x=0;x<w;x++){edge.push(x);if(h>1)edge.push((h-1)*w+x);}
+        for(let y=1;y<h-1;y++){edge.push(y*w);if(w>1)edge.push(y*w+w-1);}
+        const bins=new Map();
+        for(const i of edge){
+            const j=i*4,key=[0,1,2].map(c=>Math.round(pixels[j+c]/24)).join(",");
+            const old=bins.get(key);if(old)old.count++;else bins.set(key,{i,count:1});
+        }
+        const best=Array.from(bins.values()).sort((a,b)=>b.count-a.count)[0];
+        if(!best||best.count<edge.length*.45)return {mask,kind:"manual"};
+        const queue=new Int32Array(size),background=new Uint8Array(size);let n=0;
+        for(const i of edge)if(!background[i]&&colorDistance(pixels,i,best.i)<=tolerance){
+            background[i]=1;queue[n++]=i;
+        }
+        if(n<edge.length*.65)return {mask,kind:"manual"};
+        for(let k=0;k<n;k++){
+            const i=queue[k],x=i%w,y=Math.floor(i/w);
+            for(const q of [x>0?i-1:-1,x<w-1?i+1:-1,y>0?i-w:-1,y<h-1?i+w:-1]){
+                if(q>=0&&!background[q]&&colorDistance(pixels,q,best.i)<=tolerance){background[q]=1;queue[n++]=q;}
+            }
+        }
+        // Cut enclosed holes matching the dominant background too, using a
+        // stricter threshold than edge flooding to reduce false holes.
+        for(let i=0;i<size;i++)mask[i]=!background[i]&&pixels[i*4+3]>0&&
+            colorDistance(pixels,i,best.i)>Math.min(12,tolerance*.5)?1:0;
+        return {mask,kind:"border"};
+    }
+    // Strong local color edges can separate touching, differently-colored
+    // foreground candidates. Only partition when substantial coherent regions
+    // explain almost all the original component. They remain proposals.
+    function objectComponents(mask,pixels,w,h,tolerance=28){
+        const base=components(mask,w,h),out=new Int32Array(mask.length),kept=new Set(base.regions.map(b=>b.id));
+        const queue=new Int32Array(mask.length),labels=new Int32Array(mask.length),segments=new Map();
+        let cid=0;
+        for(let i=0;i<mask.length;i++){
+            const parent=base.ids[i];
+            if(!parent||!kept.has(parent)||labels[i])continue;
+            labels[i]=++cid;queue[0]=i;let n=1;
+            for(let j=0;j<n;j++){
+                const p=queue[j],x=p%w,y=Math.floor(p/w);
+                for(const q of [x>0?p-1:-1,x<w-1?p+1:-1,y>0?p-w:-1,y<h-1?p+w:-1]){
+                    if(q>=0&&base.ids[q]===parent&&!labels[q]&&colorDistance(pixels,p,q)<=Math.max(16,tolerance)){
+                        labels[q]=cid;queue[n++]=q;
+                    }
+                }
+            }
+            const list=segments.get(parent)||[];list.push({id:cid,n});segments.set(parent,list);
+        }
+        const retain=new Map(),parentDefault=new Map();let id=0;
+        for(const r of base.regions){
+            const significant=(segments.get(r.id)||[]).filter(s=>s.n>=Math.max(20,r.n*.12));
+            if(significant.length>1&&significant.reduce((n,s)=>n+s.n,0)>=r.n*.85){
+                for(const s of significant)retain.set(s.id,++id);
+            }else parentDefault.set(r.id,++id);
+        }
+        let n=0;
+        for(let i=0;i<mask.length;i++){
+            out[i]=parentDefault.get(base.ids[i])||retain.get(labels[i])||0;
+            if(out[i])queue[n++]=i;
+        }
+        // Assign minor boundary islands to the nearest substantial region of
+        // their parent, never to a different parent or to the background.
+        for(let j=0;j<n;j++){
+            const p=queue[j],x=p%w,y=Math.floor(p/w);
+            for(const q of [x>0?p-1:-1,x<w-1?p+1:-1,y>0?p-w:-1,y<h-1?p+w:-1]){
+                if(q>=0&&base.ids[q]===base.ids[p]&&!out[q]){out[q]=out[p];queue[n++]=q;}
+            }
+        }
+        return {ids:out,regions:regionsOf(out,w,h)};
+    }
+    function regionAt(pixels,w,h,x,y,tolerance=38,eligible=null){
+        const source=y*w+x,mask=new Uint8Array(w*h),queue=new Int32Array(mask.length);
+        if(x<0||x>=w||y<0||y>=h||!pixels[source*4+3]||eligible&&!eligible[source])return mask;
+        mask[source]=1;queue[0]=source;let n=1;
+        for(let k=0;k<n;k++){
+            const i=queue[k],u=i%w,v=Math.floor(i/w);
+            for(const q of [u>0?i-1:-1,u<w-1?i+1:-1,v>0?i-w:-1,v<h-1?i+w:-1]){
+                if(q>=0&&!mask[q]&&pixels[q*4+3]>0&&(!eligible||eligible[q])&&colorDistance(pixels,q,source)<=tolerance){mask[q]=1;queue[n++]=q;}
+            }
+        }
+        return mask;
+    }
+    function polygonMask(points,w,h){
+        const mask=new Uint8Array(w*h);
+        if(points.length<3)return mask;
+        for(let y=0;y<h;y++){
+            const crossings=[];
+            for(let i=0,j=points.length-1;i<points.length;j=i++){
+                const a=points[i],b=points[j],line=y+.5;
+                if((a.y>line)!==(b.y>line))crossings.push(a.x+(line-a.y)*(b.x-a.x)/(b.y-a.y));
+            }
+            crossings.sort((a,b)=>a-b);
+            for(let k=0;k+1<crossings.length;k+=2)
+                for(let x=Math.max(0,Math.ceil(crossings[k]-.5));x<w&&x+.5<crossings[k+1];x++)mask[y*w+x]=1;
+        }
+        return mask;
+    }
+    function regionsOf(ids,w,h){
+        const map=new Map();
+        for(let i=0;i<ids.length;i++){
+            const id=ids[i];if(!id)continue;
+            const x=i%w,y=Math.floor(i/w),b=map.get(id);
+            if(b){b.x1=Math.min(b.x1,x);b.x2=Math.max(b.x2,x+1);b.y1=Math.min(b.y1,y);b.y2=Math.max(b.y2,y+1);b.n++;}
+            else map.set(id,{id,x1:x,x2:x+1,y1:y,y2:y+1,n:1});
+        }
+        return Array.from(map.values());
+    }
+    return {difference,components,describe,tonePlan,objectMask,objectComponents,regionAt,polygonMask,regionsOf};
 })();

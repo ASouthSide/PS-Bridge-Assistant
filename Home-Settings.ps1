@@ -205,15 +205,27 @@ function Show-BridgePage([bool]$showGallery,[switch]$Exchange) {
 
 function Show-HomeSettings {
     $win = New-BridgeDialog '主页设置' 506 552
-    $heading = Add-Label '主页组件' 22 16 280 34 $win
-    $customOrder = Add-Button '自定义排序' 356 16 126 $win
-    $customOrder.Add_Click({
+    $heading = Add-Label '主页组件' 22 16 128 34 $win
+    $heading.Font = $displayFont
+    # Keep drag ordering and advanced layout groups reachable without the
+    # dedicated sort entry button; the title's context menu is optional.
+    $homeHelp = Add-Label '？' 156 19 28 28 $win
+    $homeHelp.ForeColor = $theme.Muted
+    $homeHelp.AccessibleName = '主页组件说明'
+    $homeHelp.Cursor = [Windows.Forms.Cursors]::Help
+    $tooltip.SetToolTip($homeHelp,'区内可直接拖动或用上下按钮排序；右键主页组件标题可调整跨区布局。额度卡片按 API 设置中勾选的服务显示。')
+    $homeOrderMenu = New-Object Windows.Forms.ContextMenuStrip
+    [BridgeGlass]::Menu($homeOrderMenu)
+    $layoutItem = $homeOrderMenu.Items.Add('调整布局')
+    $layoutItem.Add_Click({
         $pending = @(foreach ($label in $choices.CheckedItems) { $modules.Keys | Where-Object { $modules[$_] -eq $label } })
         Show-OrderSettings $win
         Fill-Choices $pending
     })
-    $heading.Font = $displayFont
-    $help = Add-Label '区内用上下按钮排序，跨区请选「自定义排序 → 主页区域」。额度卡片按 API 设置中勾选的服务显示。' 24 58 458 46 $win
+    $heading.ContextMenuStrip = $homeOrderMenu
+    $win.Add_Disposed({$homeOrderMenu.Dispose()})
+    # Keep actionable feedback visible; explanatory text lives in the tooltip.
+    $help = Add-Label '' 24 58 458 46 $win
     $help.ForeColor = $theme.Muted
     $choices = New-Object BridgeChecklist
     $choices.SetBounds(24,108,316,164)
@@ -267,7 +279,7 @@ function Show-HomeSettings {
         $dest = $n + $step
         if ($n -lt 0 -or $dest -lt 0 -or $dest -ge $choices.Items.Count ) { return }
         if ($choiceGroups[$choices.Items[$n]] -ne $choiceGroups[$choices.Items[$dest]]) {
-            $help.Text = '跨区域移动请打开「自定义排序」，在下拉列表中选择「主页区域」。'
+            $help.Text = '跨区域移动请右键主页组件标题，在调整布局中选择「主页区域」。'
             return
         }
         $label = $choices.Items[$n]

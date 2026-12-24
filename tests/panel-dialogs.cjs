@@ -3,7 +3,7 @@ const assert=require("node:assert/strict");
 const path=require("node:path");
 const {chromium}=require("../vendor/playwright-core");
 async function main() {
-    const browser=await chromium.launch({executablePath:"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",headless:true,args:["--disable-background-networking"]});
+    const browser=await chromium.launch({executablePath:process.env.PSB_BROWSER||(process.platform==="win32"?"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe":"/usr/bin/chromium"),headless:true,args:["--disable-background-networking"]});
     try {
         const page=await browser.newPage({viewport:{width:380,height:700}});
         await page.route("**/*",r=>r.abort());
@@ -94,8 +94,8 @@ async function main() {
         await page.evaluate(()=>{window.openPreview("", true)});
         assert.equal(await page.locator("#inputPreviewPrompt").isVisible(),false);
         await page.locator("#inputPreviewCancel").click();
-        assert.equal(await page.locator("footer #pageSort").count(),1);
-        assert.equal(await page.locator("#sortPanel").count(),1);
+        assert.equal(await page.locator("footer #pageSort").count(),0);
+        assert.equal(await page.locator("#sortPanel").count(),0);
         const resolutionCode=src.slice(src.indexOf("function renderOutputMode("),src.indexOf('$("imageProvider").addEventListener("change", renderResolution)'));
         const results=await page.evaluate(code=>{
             const check=new Function("capabilities", "const $=id=>document.getElementById(id);"+
@@ -167,6 +167,7 @@ async function main() {
             const saveDraft=()=>{};
             const holdImageCache=()=>()=>{};
             const readPlacementAnalysis=async()=>({mask:true});
+            const readObjectAnalysis=async()=>({mask:true,objectMode:true});
             const showElementEditor=async()=>{browser.splitCalls++;return null;};
             const runArtifactRepair=async(job,task,notify)=>{
                 browser.repairCalls++;
@@ -189,6 +190,10 @@ async function main() {
         assert.equal(await page.locator("#placementPreview #psAnalysis").count(),0);
         assert.equal(await page.locator("#matchColor,#alignLayer").count(),0);
         assert.equal(await page.locator("#repairConsentBox").isVisible(),false);
+        await page.locator("#previewZoom").evaluate(e=>{e.value=250;e.dispatchEvent(new Event("input"))});
+        assert.equal(await page.locator("#previewImage").evaluate(e=>e.style.width),"250%");
+        await page.locator("#previewZoomReset").click();
+        assert.equal(await page.locator("#previewZoom").inputValue(),"100");
         await page.evaluate(async()=>{document.getElementById("placementPreview").close();await window.previewChoice;});
         await page.locator("#aiAnalysis").check();
         assert.equal(await page.locator("#psAnalysis").isChecked(),false);

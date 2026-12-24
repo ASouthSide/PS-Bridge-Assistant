@@ -10,6 +10,9 @@ $galleryTitle = Add-Label '成图预览' 22 14 300 42 $gallery
 $galleryTitle.Font = $displayFont
 $folderButton = Add-Button '打开成图目录' 766 18 136 $gallery
 $folderButton.Anchor = 'Top,Right'
+$compareButton = Add-Button '放大对比' 620 18 136 $gallery
+$compareButton.Anchor = 'Top,Right'
+$compareButton.Enabled = $false
 $previous = Add-Button '上一张' 24 70 90 $gallery
 $nextImage = Add-Button '下一张' 812 70 90 $gallery
 $nextImage.Anchor = 'Top,Right'
@@ -144,7 +147,7 @@ function Show-AlbumEntry {
         }
     } catch { $emptyView.Text = '预览加载失败，请检查原图。' }
     $emptyView.Visible = !$picture.Image
-    $placeButton.Enabled = $copyButton.Enabled = $viewOriginal.Enabled = [bool]$picture.Image
+    $placeButton.Enabled = $copyButton.Enabled = $viewOriginal.Enabled = $compareButton.Enabled = [bool]$picture.Image
     $retryButton.Enabled = [bool]$picture.Image -and !$album.pending
 }
 $resultSelect.Add_SelectedIndexChanged({ if (!$album.busy) { Show-AlbumEntry } })
@@ -189,7 +192,7 @@ $viewOriginal.Add_Click({
     try { Start-Process -FilePath $album.selected.FullName }
     catch { $notice.Text = '打开失败。' + $_.Exception.Message }
 })
-$picture.Add_DoubleClick({ $viewOriginal.PerformClick() })
+$picture.Add_DoubleClick({ if($compareButton.Enabled){$compareButton.PerformClick()} })
 $copyMenu = New-Object Windows.Forms.ContextMenuStrip
 $copyMenu.Font = $form.Font
 [BridgeGlass]::Menu($copyMenu)
@@ -240,6 +243,67 @@ function Test-ReferenceFile($path) {
     $info = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
     return ($info -and !$info.PSIsContainer -and !($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $info.Length -gt 0 -and $info.Length -le 20MB)
 }
+# Only compare against a known, surviving reference in this task's own
+# exchange directory. Selection masks and arbitrary external paths are not originals.
+function Get-AlbumCompareReference($entry) {
+    if(!$entry -or $entry.BaseName -cnotmatch '^(?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$'){return}
+    $recipe=Get-Recipe $entry
+    if(!$recipe){return}
+    $directory=Join-Path $root $entry.BaseName
+    $info=Get-Item -LiteralPath $directory -ErrorAction SilentlyContinue
+    if(!$info -or !$info.PSIsContainer -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)){return}
+    try{$names=@(Get-ReferenceNames $recipe)}catch{return}
+    foreach($name in $names){
+        if($name -eq 'selection.png'){continue}
+        $candidate=Join-Path $directory $name
+        if(Test-ReferenceFile $candidate){
+            return [pscustomobject]@{path=$candidate;label=if($name -eq 'reference.png'){'任务参考：PS 来源'}else{"任务参考：$name"}}
+        }
+    }
+}
+function Show-AlbumCompare($entry) {
+    $reference=Get-AlbumCompareReference $entry
+    $path=if($reference){$reference.path}else{''}
+    $label=if($reference){$reference.label}else{''}
+    $view=$null
+    $win=New-BridgeDialog '放大与参考图对比' 850 570
+    $win.FormBorderStyle='Sizable'
+    $win.MinimumSize=[Drawing.Size]::new(660,440)
+    try {
+        try {$view=[BridgeCompareView]::new($entry.FullName,$path,$label)}
+        catch {if(!$path){throw};$view=[BridgeCompareView]::new($entry.FullName,'','')}
+        $hintHeader=Add-Label '缩放对比' 22 12 128 36 $win
+        $hintHeader.Font=$displayFont
+        $compareHelp=Add-Label '？' 156 17 28 28 $win
+        $compareHelp.Cursor=[Windows.Forms.Cursors]::Help
+        $tooltip.SetToolTip($compareHelp,'滚轮缩放，两侧拖动同步；双击复位。预览最长边 4096 像素，完整成图请用查看原图。任务参考图不一定是完整原片。')
+        $plus=Add-Button '放大' 420 12 92 $win
+        $minus=Add-Button '缩小' 522 12 92 $win
+        $reset=Add-Button '复位' 624 12 92 $win
+        $done=Add-Button '关闭' 726 12 100 $win
+        foreach($b in $plus,$minus,$reset,$done){$b.Anchor='Top,Right'}
+        $view.SetBounds(24,62,802,484)
+        $view.Anchor='Top,Bottom,Left,Right'
+        $win.Controls.Add($view)
+        $plus.Add_Click({$view.ZoomBy(1.25)})
+        $minus.Add_Click({$view.ZoomBy(.8)})
+        $reset.Add_Click({$view.ResetView()})
+        $done.DialogResult='OK'
+        [BridgeGlass]::Surface($win,$false)
+        [BridgeGlass]::Style($win)
+        [void]$win.ShowDialog($form)
+    }finally{
+        $win.Dispose()
+        if($view -and !$view.IsDisposed){$view.Dispose()}
+    }
+}
+$compareButton.Add_Click({
+    if(!$album.selected){return}
+    $album.busy=$true
+    try{Show-AlbumCompare $album.selected}
+    catch {$notice.Text='打开对比失败。'+$_.Exception.Message}
+    finally {$album.busy=$false}
+})
 function Submit-RepeatTask($entry,$recipe,$provider,$content,$mode) {
     if (!$content.Trim()) { throw '请填写提示词。' }
     $id = 'PSB-' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + '-' + [guid]::NewGuid().ToString('N')

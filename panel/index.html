@@ -991,11 +991,12 @@ dialog[open]::backdrop { animation: apple-dim-in 200ms ease-out; }
 #inputFacts { max-height: 15vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; margin: 0; font-size: 12.5px; color: var(--ink-secondary); }
 
 #placementPreview { width: calc(100% - 24px); max-width: 720px; max-height: 92vh; overflow-y: auto; }
+#previewViewport { overflow:auto; height:min(38vh,420px); background:var(--inset); border-radius:12px; touch-action:none; }
 #previewImage {
   display: block;
   width: 100%;
-  height: min(46vh, 420px);
-  max-height: 38vh;
+  height: 100%;
+  max-height: none;
   margin: 10px 0;
   object-fit: contain;
   background: var(--inset);
@@ -1003,6 +1004,12 @@ dialog[open]::backdrop { animation: apple-dim-in 200ms ease-out; }
   border: 1px solid var(--line);
   animation: apple-fade-in 200ms var(--ease-apple);
 }
+.field-help-title {display:inline-flex; align-items:center; gap:3px;white-space:nowrap;}
+.field-help-title .section-help {width:15px;height:15px;font-size:10px;margin-inline-start:2px;flex:none;}
+.section-help::before {content:"?";}
+.section-help {cursor:help;}
+.section-help-tip {position:fixed; z-index:99999; max-width:min(260px, calc(100vw - 16px)); padding:9px 12px; background:var(--surface-solid); color:var(--ink); border:1px solid var(--line-strong); border-radius:9px; box-shadow:var(--shadow-dialog); font-size:12px; font-weight:400; line-height:1.5; white-space:normal; overflow-wrap:anywhere; pointer-events:none;}
+.section-help { display:inline-grid; place-items:center; border:1px solid var(--line); border-radius:50%; width:18px; height:18px; padding:0; font-size:12px; margin-inline-start:6px; color:var(--muted); background:transparent; }
 #previewError:not(:empty) { margin-bottom: 8px; }
 #confirmPlacement { flex: 1; }
 
@@ -1143,7 +1150,7 @@ dialog :is(input:not([type=checkbox]):not([type=range]),select,textarea,button) 
 dialog :is(canvas,img,pre) {border-radius: 10px;}
 </style>
 <link rel="stylesheet" href="tokens.css">
-<link rel="stylesheet" href="themes.css">
+<link rel="stylesheet" href="themes.css?v=subject-glow-20261224">
 </head>
 <body>
 <div id="bridgeGradient" aria-hidden="true" hidden></div>
@@ -1151,7 +1158,7 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
   <div class="sheet-head" role="group" aria-label="面板工具">
     <button type="button" id="themeSwitch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18" fill="currentColor"/></svg><span>晴蓝</span></button>
     <span id="panelVersion" aria-label="插件版本"></span>
-    <button type="button" id="layoutOptions" aria-label="自定义排序" title="自定义排序"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m5 0h8M3 17h10m5 0h3"/><circle cx="10.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg></button>
+
     <button type="button" id="bridgeBadge" aria-label="查看桥接状态" title="查看桥接状态">PS</button>
   </div>
   <div class="run-context" role="group" aria-label="生成设置快捷入口" id="runContext" hidden>
@@ -1168,12 +1175,13 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
         <button class="link" id="clearPrompt" type="button" aria-controls="prompt" aria-label="清空提示词" disabled>清空</button>
       </div></div>
       <textarea id="prompt" placeholder="描述想生成的画面，或需要调整的部分…"></textarea>
+      <button class="prompt-version-action" id="togglePromptVersion" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4"/></svg><span id="togglePromptVersionLabel">切换原文 / 优化版</span><svg class="prompt-version-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
       <details class="studio batch-tools">
         <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8z M2 12l10 5 10-5 M2 16l10 5 10-5"/></svg>写词与批量生成</summary>
         <div class="stack">
-<div class="tools"><button id="chat">修图对话</button><button id="compareText">对比 / 撤销优化</button></div>
+<div class="tools"><button id="chat">修图对话</button><button id="compareText">原文 / 优化版</button></div>
 <input id="locked" placeholder="优化时锁定要求，用；分隔">
-<div class="tools"><input id="project" placeholder="拍摄项目"><select id="count"><option value="1">1 张</option><option value="2">2 张 · 选片</option><option value="4">4 张 · 选片</option></select><input id="budget" type="number" min="0" step=".01" placeholder="预算 USD"></div>
+<div class="tools"><input id="project" placeholder="拍摄项目"><input id="count" type="number" min="1" step="1" value="1" aria-label="出图数量（张）" title="自定义出图数量，逐张请求"><input id="budget" type="number" min="0" step=".01" placeholder="预算 USD"></div>
 <div class="tools"><button id="board">任务看板</button><button id="manyDocs">多文档</button><button id="workflow">文件夹批处理</button></div></div></details>
       <div class="row">
         <button id="optimizePrompt" class="accent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L17 3l4 4-12 12z M14 6l4 4"/></svg>优化提示词</button>
@@ -1204,7 +1212,7 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
     <div class="card">
       <h2>图层调整</h2>
       <div class="stack" id="layerPlacementHome">
-<div class="tools"><button id="matchTool">校色与对齐</button><button id="colorTrace">AI 追色</button><button id="matteTool">蒙版精修</button><button id="zones">部位与选区库</button></div>
+<div class="tools"><button id="matchTool">校色与对齐</button><button id="relight">3D 自主打光</button><button id="colorTrace">AI 追色</button><button id="photoGlow">人物辉光</button><button id="matteTool">蒙版精修</button><button id="zones">部位与选区库</button></div>
 <label class="mode-switch"><input type="checkbox" id="placeSmartObject">置入为智能对象</label>
 <label class="mode-switch"><input type="checkbox" id="editableTone">可编辑剪贴校色</label><label class="mode-switch"><input type="checkbox" id="protectSkin">校色时保护肤色</label>
         <div class="stack" id="layerPlacementSettings">
@@ -1234,7 +1242,7 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
     <div class="stack config-column">
 
     <div class="card stack">
-      <h2>模型与渠道</h2>
+      <h2>模型与渠道<button type="button" class="section-help" title="密钥与 HTTP 代理可在桌面助手的 API 设置中配置。" aria-label="密钥与 HTTP 代理可在桌面助手的 API 设置中配置。"></button></h2>
       <label>出图服务<select id="imageProvider"><option value="codex">Codex</option><option value="openai">OpenAI 官方图像 API</option><option value="gemini">Gemini 官方图像 API</option><option value="geminiApp">Gemini App（静默）</option><option value="grs">GRS API</option><option value="aji">阿吉 AI</option><option value="runninghub">RunningHub</option><option value="jimeng">即梦官方 API</option><option value="jimengWeb">即梦网页端</option><option value="jimengProxy">即梦兼容 API</option><option value="momo">墨墨代理</option><option value="custom">自定义兼容 API</option></select></label>
       <label>优化服务<select id="optimizeProvider"><option value="codex">直接使用 Codex</option><option value="deepseek">DeepSeek API</option><option value="openai">OpenAI（ChatGPT 模型）API</option><option value="gemini">Gemini API</option><option value="geminiApp">Gemini App（静默）</option><option value="grs">GRS API</option><option value="aji">阿吉 AI</option><option value="runninghub">RunningHub</option><option value="jimengProxy">即梦兼容 API</option><option value="momo">墨墨代理</option><option value="custom">自定义兼容 API</option></select></label>
       <label id="jimengUrlField" hidden>即梦参考图网址（可选）
@@ -1242,12 +1250,11 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
         <span class="help">来源选「仅提示词」。网址会随任务发送至火山引擎。本地图片或图层请用网页端或兼容 API。</span>
       </label>
       <p class="help" id="jimengWebHint" hidden>首次请在助手 API 设置中登录即梦，关闭登录窗口后再生成。每次只提交一张，使用网页当前图片模型。</p>
-      <p class="help">密钥与 HTTP 代理可在桌面助手的「API 设置」中配置。</p>
     </div>
     <details class="card" open><summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 17h10m4 0h4M7 4h4v4H7zM13 15h4v4h-4z"/></svg>输出设置</summary>
       <div class="output-fields">
       <label>出图模式<select id="model"><option value="default">当前默认模式</option></select></label>
-        <div class="grid"><label>尺寸或比例<input id="size" placeholder="例如 3:2"></label><label>质量<input id="quality" placeholder="例如 高细节"></label></div>
+                <div class="grid"><label><span class="field-help-title">尺寸或比例<span class="section-help" tabindex="0" role="img" aria-label="控制画面的宽高关系。例：3:2 横图、2:3 竖图、1:1 方图、16:9 宽屏；也可填写模型支持的像素尺寸，如 1536x1024。留空由模型默认决定。若另选分辨率，实际像素尺寸与支持的比例取决于当前渠道和模型，填写比例不是强制精确像素。"></span></span><input id="size" aria-label="尺寸或比例"></label><label><span class="field-help-title">质量<span class="section-help" tabindex="0" role="img" aria-label="描述希望的出图细节与质感。例如：高细节、清晰纹理、自然光影。兼容图像 API 可填 low、medium、high，分别表示低、中、高质量；若模型提供独立质量档，以实际所选档位为准。此项不是分辨率，高质量可能增加耗时或费用；留空使用模型默认。"></span></span><input id="quality" aria-label="质量"></label></div>
         <label id="resolutionField" hidden>分辨率<select id="resolution"></select><span id="resolutionHelp" class="help"></span></label>
         <label id="geminiModelField" hidden>Gemini API 出图模型<select id="geminiModel"></select></label>
         <label id="geminiThinkingField" hidden>质量档（思考深度）<select id="geminiThinking"></select></label>
@@ -1271,13 +1278,13 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
   <section id="references" role="tabpanel" aria-labelledby="tab-references" hidden>
     <div class="card stack"><h2>Photoshop 来源</h2><div class="row" id="sourceChecks" role="group" aria-label="任务素材"><label><input id="sourcePrompt" type="checkbox" checked> 提示词</label><label><input id="sourceLayer" type="checkbox"> 图层</label><label><input id="sourceSelection" type="checkbox"> 选区</label><label><input id="sourceLocal" type="checkbox"> 本地参考图</label></div><label id="sourceRedrawLabel" hidden><input id="sourceRedraw" type="checkbox"> 仅重绘选区并按选区置入</label><select hidden aria-label="兼容旧版预设的来源" id="kind"><option value="promptImages">使用提示词和下方图片</option><option value="layer">使用提示词和图层参考</option><option value="layerOnly">仅图层参考</option><option value="text" selected>仅提示词</option><option value="imagesOnly">仅下方图片</option><option value="selection">PS 选区参考</option><option value="edit">PS 选区局部重绘</option></select></div>
     <div class="card stack">
-      <h2>本地参考图</h2>
+      <h2>本地参考图<button type="button" class="section-help" title="可拖入图片或粘贴截图。强度 0 不提交，50 标准，100 优先参考，效果由模型决定。底图与选区蒙版固定配对。" aria-label="可拖入图片或粘贴截图。强度 0 不提交，50 标准，100 优先参考，效果由模型决定。底图与选区蒙版固定配对。"></button></h2>
       <div class="row"><button class="primary" id="addReferences">选择图片</button><button id="clearReferences">清空</button></div>
       <p class="help" id="referenceHelp"></p>
       <details class="studio"><summary>局部重绘 · 取景与回贴（px）</summary><div class="tools"><label>外扩<input type="number" id="pad" min="0" max="4096" value="0"></label><label>收缩<input type="number" id="shrink" min="0" max="100" value="0"></label><label>羽化<input type="number" id="feather" min="0" max="250" value="0"></label></div></details>
-<p class="help">可拖入图片或粘贴截图。底图与选区蒙版固定配对。</p><ul id="referenceList" aria-label="本地参考图"></ul>
+<ul id="referenceList" aria-label="本地参考图"></ul>
     </div>
-    <div class="card stack"><h2>图层 PNG 导出</h2><div class="row"><button class="primary" id="exportLayers">分别导出图层 PNG</button><button id="openLayerExport">打开导出目录</button></div><p class="help">每张保留原画布尺寸和图层位置，背景透明。</p></div>
+    <div class="card stack"><h2>图层 PNG 导出<button type="button" class="section-help" title="每张保留原画布尺寸和图层位置，背景透明。" aria-label="每张保留原画布尺寸和图层位置，背景透明。"></button></h2><div class="row"><button class="primary" id="exportLayers">分别导出图层 PNG</button><button id="openLayerExport">打开导出目录</button></div></div>
   </section>
   <section id="presets" role="tabpanel" aria-labelledby="tab-presets" hidden>
     <div class="card stack">
@@ -1303,7 +1310,7 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
   </section>
   <section id="connection" role="tabpanel" aria-labelledby="tab-connection" hidden>
     <div class="card stack">
-      <div class="bar"><h2>桥接状态</h2><button class="link" id="sortPanel">自定义排序</button></div>
+      <div class="bar"><h2>桥接状态</h2></div>
       <p class="help connection-state" id="connectionState" data-state="waiting" role="status">正在检测…</p>
       <p class="help path" id="folderPath">尚未选择交接目录。</p>
       <div class="row"><button id="folder">更改目录</button><button id="browseExchange">交接目录</button><button class="primary" id="check">检测连接</button></div>
@@ -1360,7 +1367,7 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
   </section>
 </main>
 <footer>
-  <div class="task-actions"><button class="primary" id="run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4l15 8-15 8z"/></svg>生成并置入</button><button id="pendingPreview" title="查看待置入及已置入成图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8l10-5 10 5-10 5z M2 12l10 5 10-5M2 16l10 5 10-5"/></svg>待置入</button><button type="button" id="pageSort" title="调整当前页面卡片顺序">排序</button><button class="danger" id="cancel" disabled>取消</button></div>
+  <div class="task-actions"><button class="primary" id="run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4l15 8-15 8z"/></svg>生成并置入</button><button id="pendingPreview" title="查看待置入及已置入成图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8l10-5 10 5-10 5z M2 12l10 5 10-5M2 16l10 5 10-5"/></svg>待置入</button><button class="danger" id="cancel" disabled>取消</button></div>
   <div id="taskProgress" class="progress" data-state="idle" hidden>
     <div class="progress-head"><span id="progressLabel">准备素材</span><span id="progressDetail"></span></div>
     <div id="progressTrack" class="progress-track" role="progressbar" aria-label="生成任务进度" aria-valuemin="0" aria-valuemax="4">
@@ -1381,12 +1388,11 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
 </div>
 <dialog id="orderDialog" aria-labelledby="orderTitle">
   <div class="stack">
-    <div class="bar"><h2 id="orderTitle">自定义排序</h2><button id="orderReset" class="link">恢复本组默认</button></div>
+    <div class="bar"><h2 id="orderTitle">自定义排序<button type="button" class="section-help" title="拖动条目或点击箭头调整顺序，自动保存。" aria-label="拖动条目或点击箭头调整顺序，自动保存。"></button></h2><button id="orderReset" class="link">恢复本组默认</button></div>
     <input id="orderSearch" type="search" placeholder="搜索分组或选项，例如 分辨率" aria-label="搜索排序项目" autocomplete="off">
     <select id="orderGroup" aria-label="调整范围"><option value="tabs">顶部选项卡</option>
       <option value="generate">生成页卡片</option><option value="references">参考图页卡片</option>
       <option value="presets">预设页卡片</option><option value="connection">连接页卡片</option></select>
-    <p class="help">拖动条目或点击箭头调整顺序，自动保存。</p>
     <div class="stack" id="orderList"></div>
     <button id="orderDone" class="primary">完成</button>
   </div>
@@ -1412,9 +1418,8 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
 </dialog>
 <dialog id="categoryDialog" aria-labelledby="categoryTitle">
   <div class="stack">
-    <div class="bar"><h2 id="categoryTitle">管理分类</h2><button class="link" id="categoryDone">完成</button></div>
+    <div class="bar"><h2 id="categoryTitle">管理分类<button type="button" class="section-help" title="选中分类可改名或删除。拖动或点箭头调整顺序。" aria-label="选中分类可改名或删除。拖动或点箭头调整顺序。"></button></h2><button class="link" id="categoryDone">完成</button></div>
     <div id="categoryEdit" class="stack">
-      <div class="help">选中分类可改名或删除，拖动或点箭头调整顺序。</div>
       <div id="categoryList" class="stack"></div>
       <label>分类名称<input id="categoryName" maxlength="32" placeholder="输入分类名称"></label>
       <div class="row"><button id="addCategory" class="primary">新增</button><button id="renameCategory">改名</button><button id="deleteCategory" class="danger">删除</button></div>
@@ -1463,7 +1468,7 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
     <h2 id="previewTitle" style="font-size:15px; margin:0 0 8px">成图预览</h2>
     <p id="previewDimensions" class="help" aria-live="polite"></p>
     <div class="tools"><button type="button" id="compare">原图对比</button><button type="button" id="inspect">边缘检查与局部修复</button></div><select id="previewChoice" aria-label="选择待置入图片" hidden></select>
-    <img id="previewImage" alt="待置入的生成图片">
+    <div class="tools"><label for="previewZoom">预览缩放</label><input id="previewZoom" type="range" min="100" max="400" value="100" step="10"><button id="previewZoomReset" type="button">适应窗口</button></div><div id="previewViewport"><img id="previewImage" alt="待置入的生成图片" draggable="false"></div>
     <p class="help" id="placementColorStatus" aria-live="polite"></p>
     <div id="previewError" class="help" role="status"></div>
     <div class="row" id="placementAnalysisActions"><button id="colorPreviewToggle" type="button" hidden>查看校色后画面</button><button id="checkPSArtifacts" type="button">查看黑白差异蒙版</button><button id="splitAddedElements" type="button">拆为独立图层</button></div>
@@ -1482,16 +1487,23 @@ dialog :is(canvas,img,pre) {border-radius: 10px;}
 </dialog>
 <dialog id="elementDialog" aria-labelledby="elementTitle">
   <div class="stack">
-    <h2 id="elementTitle">新增元素拆分</h2>
+    <h2 id="elementTitle">独立实物图层</h2>
     <p id="elementStatus" class="help" role="status"></p>
-    <canvas id="elementCanvas" aria-label="在成图上拖框划分独立元素"></canvas>
+    <div id="elementTools" class="stack">
+      <div class="row"><button id="elementDetect" type="button">检测整图物体</button><button id="elementDifference" type="button">检测新增元素</button><button id="elementUndo" type="button">撤销</button></div>
+      <label>编辑方式<select id="elementMode"><option value="select">点选已有候选</option><option value="grow">点选相近颜色 · 新物体</option><option value="outline">沿物体轮廓描绘 · 新物体</option><option value="paint">补选当前物体</option><option value="erase">擦除当前物体</option><option value="merge">将点选物体合并到当前</option></select></label>
+      <label>颜色容差 <input id="elementTolerance" type="range" min="8" max="80" value="28"></label>
+      <label>修边半径 <input id="elementRadius" type="range" min="1" max="30" value="5"></label>
+      <p class="help">本地轮廓候选适合透明背景和相近色背景；复杂场照、遮挡物体需手动补选、描绘轮廓，只保留可见像素，不补绘遮挡内容。</p>
+    </div>
+    <canvas id="elementCanvas" aria-label="点选或描绘物体真实轮廓"></canvas>
     <div id="elementList" class="stack"></div>
     <div class="row"><button type="button" id="elementClear">清空候选</button><button type="button" id="elementCancel">返回</button><button class="primary" type="button" id="elementApply">生成图层</button></div>
   </div>
 </dialog>
 <dialog id="studioDialog"><div class="bar"><h2 id="studioTitle"></h2><button id="studioClose">关闭</button></div><div id="studioBody"></div><p id="studioNote" role="status"></p></dialog>
-<script src="elements.js?v=2"></script>
-<script src="main.js?v=1.0.0.6beta-trace"></script><script src="pixels.js?v=trace2"></script><script src="studio.js?v=trace2"></script>
+<script src="elements.js?v=merge-20261224-subject-glow"></script>
+<script src="main.js?v=merge-20261224-subject-glow"></script><script src="pixels.js?v=merge-20261224-subject-glow"></script><script src="studio.js?v=merge-20261224-subject-glow"></script>
 <script src="gradient.js" defer></script>
 </body>
 </html>

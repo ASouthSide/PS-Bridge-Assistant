@@ -5,11 +5,11 @@ using System.Windows.Forms;
 using System.Drawing;
 using System.Threading;
 [assembly:System.Reflection.AssemblyProduct("PS Bridge")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.0.0.6beta")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.0.0.7beta")]
 [assembly:System.Reflection.AssemblyTitle("卸载 PS Bridge")]
 [assembly:System.Reflection.AssemblyCompany("南城pp")]
-[assembly:System.Reflection.AssemblyVersion("1.0.0.6")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.0.6")]
+[assembly:System.Reflection.AssemblyVersion("1.0.0.7")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.0.7")]
 
 sealed class Uninstall : Form {
     readonly CheckBox keep=new CheckBox{Text="保留本机设置（建议）",Checked=true};

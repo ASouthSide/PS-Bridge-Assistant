@@ -405,6 +405,7 @@ var PSGPT = (function () {
             if(layer.kind!==LayerKind.SMARTOBJECT)executeAction(s("newPlacedLayer"),new ActionDescriptor(),DialogModes.NO);
         }else if(layer.kind!==LayerKind.NORMAL)layer.rasterize(RasterizeType.ENTIRELAYER);
         var output=doc.activeLayer;
+        if(options.smartObject && output.kind!==LayerKind.SMARTOBJECT)throw Error("Photoshop 未返回可编辑智能对象，已停止置入。");
         if(output.name!==name)output.name=name;
         return output;
     }
@@ -485,6 +486,7 @@ var PSGPT = (function () {
     }
     function placeFile(folder,id,width,height,kind,range,resultWidth,resultHeight,archive,taskId,preset,provider,options,report) {
         options=options||{};
+        if(options.smartObject&&options.match)options.editable=true;
         var fx=options.transparentFx===true;
         if(fx){options.match=false;options.subject=null;}
         var doc=id?selectDocument(id):app.documents.add(px(resultWidth),px(resultHeight),72,"AI 成图",NewDocumentMode.RGB,fx?DocumentFill.TRANSPARENT:DocumentFill.WHITE);
@@ -690,6 +692,11 @@ var PSGPT = (function () {
             oy=box.top*ry;
             scaleX=(box.right-box.left)*rx/rw;
             scaleY=(box.bottom-box.top)*ry/rh;
+            if(patch.fit){
+                var fit=Math.min(scaleX,scaleY);
+                ox+=(rw*scaleX-rw*fit)/2;oy+=(rh*scaleY-rh*fit)/2;
+                scaleX=scaleY=fit;
+            }
         }
         var reference=id ? visibleBackground(doc) : null;
         function previousLayer(parent,layerId) {
@@ -845,7 +852,7 @@ var PSGPT = (function () {
         try { return selectDocument(id); } catch (_) { return null; }
     }
     return {
-        selectionRevision:15,
+        selectionRevision:16,
         traceTarget:function(){return run(function(){
             if(!app.documents.length)throw Error("请先打开照片。");
             var d=app.activeDocument,l=d.activeLayer;
@@ -867,6 +874,25 @@ var PSGPT = (function () {
                 d.activeChannels=d.componentChannels;
                 return "已建立 AI 追色剪贴曲线";
             }catch(e){d.activeHistoryState=previous;throw e;}
+        });},
+        glowMaskSource:function(id,t){return run(function(){
+            var d=app.activeDocument;
+            if(d.id!==id||d.activeLayer.id!==t)throw Error("请切回需要辉光的人物图层。");
+            try{d.selection.bounds;return "selection";}catch(noSelection){return "alpha";}
+        });},
+        applyGlow:function(id,t,w,h,session,folder){return run(function(){
+            checkSession(session);
+            var d=app.activeDocument,target=d.activeLayer,history=d.activeHistoryState,copy=null;
+            if(d.id!==id||target.id!==t||d.width.as("px")!==w||d.height.as("px")!==h)
+                throw Error("文档、画布或目标图层已变化，请重新预览。");
+            try{
+                copy=app.open(new File(folder+"/result.png"));
+                if(copy.width.as("px")!==w||copy.height.as("px")!==h)throw Error("辉光图层尺寸不一致。");
+                var layer=copy.activeLayer.duplicate(target,ElementPlacement.PLACEBEFORE);
+                app.activeDocument=d;layer.name="人物轮廓辉光 · 本地";layer.blendMode=BlendMode.SCREEN;d.activeLayer=layer;
+                return "";
+            }catch(e){app.activeDocument=d;d.activeHistoryState=history;throw e;}
+            finally{if(copy){app.activeDocument=copy;copy.close(SaveOptions.DONOTSAVECHANGES);}app.activeDocument=d;}
         });},
         studioCurves:function(id,t,ref,plan,skin){return run(function(){
             if(!app.documents.length||app.activeDocument.id!==id)throw Error("请切回预览文档。");

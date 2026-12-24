@@ -1,6 +1,6 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),{chromium}=require("../vendor/playwright-core");
 (async()=>{
-const browser=await chromium.launch({executablePath:"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",headless:true,args:["--disable-background-networking"]});
+const browser=await chromium.launch({executablePath:process.env.PSB_BROWSER||(process.platform==="win32"?"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe":"/usr/bin/chromium"),headless:true,args:["--disable-background-networking"]});
 try{
 const page=await browser.newPage({viewport:{width:380,height:700}});
 const errors=[];page.on("pageerror",e=>errors.push(e.stack));
@@ -180,6 +180,11 @@ if(!cfg.composition.includes("悬浮")||!cfg.composition.includes("3")||!cfg.com
  $("compareText").click();[...$("studioBody").querySelectorAll("button")].find(b=>b.textContent==="撤销并恢复原词").click();
  await new Promise(r=>setTimeout(r,100));
  if($("roleName").value!=="角色一"||!$("halfComposite").checked||$("prompt").value!=="原词")throw Error("R11 undo");
+ $("togglePromptVersion").click();await new Promise(r=>setTimeout(r,80));
+ if($("prompt").value!=="清空背景")throw Error("switch optimized version");
+ $("togglePromptVersion").click();await new Promise(r=>setTimeout(r,80));
+ if($("prompt").value!=="原词")throw Error("switch original version");
+
  const c=document.createElement("canvas");c.width=7680;c.height=4320;
  const draw=c.getContext("2d");draw.fillStyle="#838383";draw.fillRect(0,0,c.width,c.height);
  const original=await createImageBitmap(c);draw.fillStyle="#acacac";draw.fillRect(0,0,1030,1030);
@@ -206,11 +211,11 @@ if(!cfg.composition.includes("悬浮")||!cfg.composition.includes("3")||!cfg.com
 const batch={};await s.enqueue(j,{kind:"text",studioCount:1},batch);
 if(!batch.accepted||!JSON.parse(mockFiles.get("mock/task.json")).autoPlace)throw Error("queue");
 let seq=0;window.cep_node.require=key=>({randomBytes:()=>({toString:()=>String(++seq)})});
-for(const studioCount of [2,4]){
+for(const studioCount of [2,4,7]){
     mockFiles.clear();
     await s.enqueue(j,{kind:"text",studioCount},{});
     const list=[...mockFiles].filter(x=>x[0].endsWith("task.json")).map(x=>JSON.parse(x[1]));
-    if(list.length!==studioCount||list.some(x=>x.autoPlace)||[...mockFiles.keys()].filter(k=>k.endsWith("/ready")).length!==studioCount)throw Error("batch");
+    if(list.length!==studioCount||list.some(x=>!x.autoPlace)||[...mockFiles.keys()].filter(k=>k.endsWith("/ready")).length!==studioCount)throw Error("batch");
 }
 
 });

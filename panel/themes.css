@@ -75,6 +75,16 @@ details.studio[open]>summary {color:var(--ink)}
   transition:background-color 160ms var(--ease-apple),transform 140ms var(--ease-apple);
 }
 .composer .batch-tools>summary::after {position:absolute;right:12px}
+#generate .composer>.prompt-version-action {
+  position:relative;display:flex;align-items:center;justify-content:center;gap:6px;
+  min-height:36px;width:100%;padding:6px 32px;border:0;border-radius:var(--r-control);
+  background:var(--surface-solid);color:var(--accent);font-size:inherit;font-weight:600;
+  transition:background-color 160ms var(--ease-apple),transform 140ms var(--ease-apple);
+}
+#generate .composer>.prompt-version-action:hover {background:var(--line)}
+#generate .composer>.prompt-version-action:active {transform:scale(.98)}
+#generate .composer>.prompt-version-action:focus-visible {outline:none;box-shadow:none;background:var(--selected)}
+.prompt-version-action .prompt-version-arrow {position:absolute;right:12px;width:15px;height:15px;color:var(--ink-secondary)}
 .composer .batch-tools>summary:active {transform:scale(.98)}
 #generate .composer>.batch-tools>summary:focus-visible {box-shadow:inset 0 0 0 2px var(--accent)}
 .composer .batch-tools>.stack {padding:10px;border-radius:var(--r-control);background:var(--inset)}
@@ -86,10 +96,11 @@ html[data-design] #serviceUsage small{color:var(--muted)}
 #geminiCost,#geminiRemaining{font:700 22px var(--number-font);color:var(--ink);overflow-wrap:anywhere}
 footer {margin:4px var(--gutter) 6px;padding:6px;border:0;background:var(--surface);box-shadow:var(--chrome-shadow);border-radius:22px;max-height:40vh;overflow:auto}
 #run,#pendingPreview,#pageSort,#cancel {border-radius:20px;min-height:40px;background:transparent}
-#run,#run:hover:enabled {color:var(--accent);font-size:15px;font-weight:600;box-shadow:none;border:none}
-#run svg{background:var(--accent);border-radius:50%;stroke:white;fill:white;stroke-width:1;padding:5px;width:24px;height:24px}
-[data-design=native] #run {background:var(--native-glow);color:#111113}
-[data-design=native] #run svg {background:transparent;stroke:currentColor;fill:currentColor}
+/* Identical pill and bare play triangle in both palettes. */
+#run,#run:hover:enabled {border-radius:var(--r-pill);background:var(--atlas-bloom);color:#194D86;font-size:15px;font-weight:600;box-shadow:none;border:none}
+#run svg {background:transparent;border-radius:0;stroke:none;fill:currentColor;padding:0;width:18px;height:18px;flex:none}
+[data-design=native] #run,[data-design=native] #run:hover:enabled {background:var(--native-glow);color:#754B17}
+#run:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
 #pendingPreview:hover,#pageSort:hover {background:var(--line)}
 .progress,#status {margin-inline:6px}
 .progress-fill{background:var(--accent)}
@@ -161,6 +172,8 @@ footer {margin:4px var(--gutter) 6px;padding:6px;border:0;background:var(--surfa
 #studioBody .trace-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #studioBody .trace-pair canvas{display:block;width:100%;height:min(14vh,96px);object-fit:contain;border-radius:var(--r-control);background:var(--inset)}
 #studioBody .trace-preview{display:block;max-height:24vh;width:100%;object-fit:contain;border-radius:var(--r-control);background:var(--inset);touch-action:none}
+#studioBody .subject-glow-preview{position:sticky;top:50px;z-index:1;display:block;width:auto;height:auto;max-width:100%;max-height:34vh;margin-inline:auto;object-fit:fill;background:var(--surface-solid)}
+#studioBody .subject-glow-settings input[type=color]{width:78px;min-height:32px;padding:3px 7px;margin:0}
 .ts-track {position:relative;min-width:0;padding-top:28px}
 .ts-track input[type=range]{display:block;appearance:none;-webkit-appearance:none;width:100%;height:30px;cursor:pointer;background:transparent;margin:0}
 .ts-track input::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(to right,var(--accent) var(--pos),var(--selected) var(--pos));box-shadow:0 0 0 1px #9997}
@@ -327,3 +340,33 @@ html[data-design] textarea:is(#prompt,textarea),html[data-design] textarea:is(#p
 }
 textarea::-webkit-resizer {background:transparent}
 textarea[data-grip] {cursor:ns-resize}
+
+/* Local lighting and reference weights share the existing theme and slider motion. */
+#referenceList li:hover{background:var(--inset)}
+#referenceList li .ts{display:grid;grid-template-columns:auto minmax(90px,1fr);grid-column:1/-1;width:100%;gap:10px;align-items:end;line-height:30px}
+#referenceList .ts-track{overflow:visible}
+#referenceList .ts-bub{line-height:1.3;font-size:11px}
+#referenceList .ts input[type=range]{padding:0;background:transparent;border:0;box-shadow:none}
+#studioBody .light-rig{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+#studioBody .light-stage{position:relative;margin:auto;touch-action:none;background:var(--inset);border-radius:var(--r-control)}
+#studioBody .light-stage canvas{width:100%;height:auto}
+#studioBody .light-stage button,#studioBody .light-choices button{
+  padding:0;border-radius:50%;width:28px;height:28px;min-height:0;min-width:0;
+  color:var(--ink);background:var(--sheet,var(--selected));font-size:12px;
+  box-shadow:inset 0 0 0 4px var(--lamp),0 1px 5px #0004;
+}
+#studioBody .light-stage button{position:absolute;transform:translate(-50%,-50%);cursor:grab;touch-action:none;transition:none;color:#fff;background:#222b}
+#studioBody .light-stage.before button{visibility:hidden}
+#studioBody .light-choices{display:flex;gap:7px;flex-wrap:wrap;justify-content:center}
+#studioBody .light-rig button[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:1px;z-index:1}
+#studioBody .light-rig .off{opacity:.6;text-decoration:line-through}
+#studioBody .light-rig input[type=color]{flex:0 0 40px;padding:3px;height:36px;cursor:pointer}
+#studioBody .light-rig select{flex:1 1 78px;min-width:0;width:auto}
+#studioBody .light-rig .tools button{min-width:0;padding:5px 8px}
+#studioBody .light-rig p{color:var(--muted);font-size:12px}
+
+#referenceList li{background:var(--inset)}
+#studioBody .light-sliders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+#studioBody .light-sliders .ts{grid-template-columns:auto minmax(56px,1fr);gap:6px;font-size:12px;padding:0}
+#studioBody .light-controls button.primary{background:var(--accent);color:var(--on-accent,#fff)}
+@media(max-width:305px){#studioBody .light-sliders{grid-template-columns:minmax(0,1fr)}}

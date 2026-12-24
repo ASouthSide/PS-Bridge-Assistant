@@ -80,7 +80,7 @@ module.exports=async function checkMotion(){
     disk.statSync=disk.lstatSync=f=>({isDirectory:()=>!f.includes(".ps-bridge-trash")});
     mockFiles.set(root+"/image-cache-status.json",JSON.stringify({inventory:[{id,bytes:4096}]}));
     $("cacheTools").click();await wait(250);
-    const trash=Array.from(document.querySelectorAll("#studioBody button")).find(b=>b.textContent==="移入回收站");
+    const trash=Array.from(document.querySelectorAll("#studioBody button")).find(b=>b.textContent==="删除");
     check(trash,"cache button missing");
     window.confirm=()=>false;trash.click();await wait(50);
     check(!q(".td-can")&&!mockFiles.has(marker),"cancelled request");

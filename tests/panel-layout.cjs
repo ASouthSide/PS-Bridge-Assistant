@@ -84,7 +84,7 @@ for(const [width,height] of [[300,400],[320,520],[380,660],[600,820]]){
     if($("panelContent").clientHeight<48)issues.push(["progress","content height "+$("panelContent").clientHeight]);
     $("status").textContent="";setProgress("idle");
     for(const dialog of d.querySelectorAll("dialog:not(#studioDialog)")){
-        if(dialog.id==="orderDialog")$("pageSort").click();
+        if(dialog.id==="orderDialog")openPageOrder("generate");
         if(!dialog.open)dialog.showModal();
         if(dialog.id==="placementPreview")for(const i of ["focusPlacement","repairProgress","colorPreviewToggle","repairConsentBox","repairViewBox"])$(i).hidden=false;
         check(dialog,dialog.id);

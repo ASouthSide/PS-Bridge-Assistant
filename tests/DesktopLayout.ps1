@@ -6,7 +6,7 @@ $utf8=[Text.UTF8Encoding]::new($true)
 function Read-Source($name){[IO.File]::ReadAllText((Join-Path $src $name))}
 try {
     [void][IO.Directory]::CreateDirectory((Join-Path $tmp 'panel'))
-    foreach($file in 'Glass.cs','bridge.ico','panel/tokens.css','panel/shader-native.png','panel/shader-atlas.png','Find-Codex.ps1','Vault.ps1'){
+    foreach($file in 'Glass.cs','bridge.ico','panel/tokens.css','panel/shader-native.png','panel/shader-atlas.png','panel/panel-icon.png','Find-Codex.ps1','Vault.ps1'){
         Copy-Item -LiteralPath (Join-Path $src $file) -Destination (Join-Path $tmp $file)
     }
     foreach($file in 'Settings-Transfer.ps1','Home-Settings.ps1','Desktop-Order.ps1','Bridge-Gallery.ps1','Bridge-Exchange.ps1','Support.ps1','API-Settings.ps1'){
@@ -75,13 +75,28 @@ function Audit-View($w,$tag){
  Test-Bounds $w $tag
 }
 Write-Output "UI scale $([BridgeGlass]::Density)"
+function Assert-ApiNavigation {
+    $previousBottom=0
+    foreach($index in (Get-LayoutOrder 'navigation')){
+        $entry=$navItems[$index]
+        if($entry.Top -lt $previousBottom -or $entry.Bottom -gt $navigation.ClientSize.Height){
+            throw "Sidebar entry clipped or overlapping: $($entry.Text) $($entry.Bounds) in $($navigation.ClientSize)"
+        }
+        $previousBottom=$entry.Bottom
+    }
+}
+Assert-ApiNavigation
 $script:dialogsSeen=[Collections.Generic.HashSet[string]]::new()
 function Inspect-Dialog($win){
  $win.ShowInTaskbar=$false;$win.Opacity=0;$win.Show()
  $id=$win.Text.Split('·')[-1].Trim()
  [void]$script:dialogsSeen.Add($id)
  Audit-View $win $id
- if($id -eq '主页设置'){$exportConfig.PerformClick();$importConfig.PerformClick()}
+ if($id -eq '主页设置'){
+   if(@($win.Controls|Where-Object {$_.Text -eq '自定义排序'}).Count){throw 'Old sort entry button still present'}
+   if(!$choices.MoveRow -or !$heading.ContextMenuStrip -or !$tooltip.GetToolTip($homeHelp)){throw 'Drag order or contextual help missing'}
+   $exportConfig.PerformClick();$importConfig.PerformClick()
+ }
  if($id -eq '使用教程'){
     foreach($i in 1..5){$next.PerformClick();Audit-View $win $id}
  }
@@ -198,6 +213,23 @@ foreach($i in 1..7){
 $form.ShowInTaskbar=$false
 $form.Opacity=0
 $form.Show()
+# Validate actual shortcut shape / monitor clamping and that hiding its main
+# form leaves the independent shortcut visible. No API/worker is started.
+$ball=[BridgeFloatBall]::new((Join-Path $PSScriptRoot 'panel/panel-icon.png'))
+try {
+    $area=[Drawing.Rectangle]::new(-1920,0,1920,1040)
+    $bounded=[BridgeFloatBall]::ClampToScreen([Drawing.Point]::new(-5,1200),$area,[Drawing.Size]::new(50,50))
+    if($bounded.X -ne -50 -or $bounded.Y -ne 990){throw 'Floating ball monitor clamp'}
+        $image=$ball.RenderBall()
+    try {
+        if($image.GetPixel(0,0).A -ne 0 -or $image.GetPixel([int]($image.Width/2),[int]($image.Height/2)).A -ne 255){throw 'Floating ball alpha edges'}
+        $partial=0;for($y=0;$y -lt $image.Height;$y++){for($x=0;$x -lt $image.Width;$x++){ $a=$image.GetPixel($x,$y).A;if($a -gt 0 -and $a -lt 255){$partial++} }}
+        if($partial -lt 10){throw 'Floating ball lacks antialias pixels'}
+    } finally {$image.Dispose()}
+    $ball.Show(); $form.Hide()
+    if(!$ball.Visible -or $ball.ShowInTaskbar -or !$ball.TopMost){throw 'Floating ball window flags'}
+    $form.Show()
+} finally {$ball.Dispose()}
 if(!$brandVersion.Visible -or $brandVersion.Text -ne "v$bridgeVersion" -or $brandVersion.Top -lt $brand.Bottom -or $brandVersion.Bottom -gt $overview.Top){throw 'Missing or clipped desktop version'}
 $usageLabel.Visible=$false
 foreach($row in $usageRows){
@@ -207,6 +239,30 @@ foreach($row in $usageRows){
 }
 $details.Text='连接状态'
 $status.Text='运行中'
+# Validate known task references only (mask is explicitly not an original).
+$taskId='PSB-1700000000123-ab'
+$fixtureEntry=Join-Path $results ($taskId+'.png')
+[IO.File]::Copy((Join-Path $results 'sample-1.png'),$fixtureEntry)
+$fixtureTask=Join-Path $root $taskId
+[void][IO.Directory]::CreateDirectory($fixtureTask)
+[IO.File]::WriteAllText((Join-Path $fixtureTask 'task.json'),(@{id=$taskId;kind='edit';attachments=@()}|ConvertTo-Json))
+[IO.File]::Copy((Join-Path $results 'sample-2.png'),(Join-Path $fixtureTask 'selection.png'))
+$fixture=Get-Item -LiteralPath $fixtureEntry
+if(Get-AlbumCompareReference $fixture){throw 'Selection mask misidentified as reference'}
+[IO.File]::Copy((Join-Path $results 'sample-3.png'),(Join-Path $fixtureTask 'reference.png'))
+$comparison=Get-AlbumCompareReference $fixture
+if(!$comparison -or (Split-Path -Leaf $comparison.path) -ne 'reference.png'){throw 'Task reference lookup failed'}
+$preview=[BridgeCompareView]::new($fixtureEntry,$comparison.path,$comparison.label)
+try {
+    $preview.ZoomBy(2)
+    if($preview.Zoom -ne 2){throw 'Compare zoom failed'}
+    $preview.ZoomBy(100)
+    if($preview.Zoom -ne 12){throw 'Compare zoom upper bound failed'}
+    $preview.ResetView()
+    if($preview.Zoom -ne 1){throw 'Compare zoom reset failed'}
+} finally {$preview.Dispose()}
+Show-AlbumCompare $fixture
+[IO.File]::Delete($fixtureEntry)
 Show-HomeSettings
 Show-OrderSettings $form
 Show-ApiSettings $form

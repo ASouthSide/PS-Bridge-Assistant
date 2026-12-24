@@ -377,6 +377,109 @@ function traceBaseline(source,reference){
         return Math.round(Math.max(0,Math.min(255,x+Math.max(-cap,Math.min(cap,delta/total)))));
     }));
 }
+// Exact separable Euclidean distance to the nearest foreground/background pixel.
+// Unlike a chamfer gradient, this avoids staircase bands on directional hair light.
+function subjectGlowDistance(mask,w,h){
+    if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w*h>25000000||!mask||mask.length!==w*h)throw Error("人物辉光处理限 2500 万像素。");
+    const n=w*h,field=new Float32Array(n),work=new Float32Array(n),far=1e20;
+    let inside=0;for(let i=0;i<n;i++)if(mask[i]>=128)inside++;
+    if(inside===0||inside===n)throw Error("没有可用的人物轮廓（选区为空或覆盖整个画布）。");
+    // The temporary horizontal field stores squared distances. The vertical
+    // lower envelope of parabolas solves each column in linear time.
+    const v=new Int32Array(h),z=new Float64Array(h+1);
+    function transform(seedsInside){
+        for(let y=0;y<h;y++){
+            const row=y*w;let last=-1;
+            for(let x=0;x<w;x++){
+                if((mask[row+x]>=128)===seedsInside)last=x;
+                const d=last<0?far:(x-last)*(x-last);work[row+x]=d;
+            }
+            last=-1;
+            for(let x=w-1;x>=0;x--){
+                if((mask[row+x]>=128)===seedsInside)last=x;
+                if(last>=0){const d=(last-x)*(last-x);if(d<work[row+x])work[row+x]=d;}
+            }
+        }
+        for(let x=0;x<w;x++){
+            let k=-1;
+            for(let q=0;q<h;q++){
+                const fq=work[q*w+x];if(fq>=far*.5)continue;
+                if(k<0){k=0;v[0]=q;z[0]=-Infinity;z[1]=Infinity;continue;}
+                let crossing;
+                for(;;){
+                    const p=v[k],fp=work[p*w+x];
+                    crossing=((fq+q*q)-(fp+p*p))/(2*(q-p));
+                    if(crossing>z[k]||k===0)break;
+                    k--;
+                }
+                k++;v[k]=q;z[k]=crossing;z[k+1]=Infinity;
+            }
+            let p=0;
+            for(let y=0;y<h;y++){
+                while(p<k&&z[p+1]<y)p++;
+                const i=y*w+x;
+                if((mask[i]>=128)===seedsInside)continue;
+                const q=v[p],d=Math.max(.5,Math.sqrt((y-q)*(y-q)+work[q*w+x])-.5);
+                field[i]=seedsInside?d:-d;
+            }
+        }
+    }
+    transform(true);transform(false);
+    return field;
+}
+function subjectGlowLayer(mask,w,h,options={},field=null){
+    if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w*h>25000000||!mask||mask.length!==w*h)throw Error("人物辉光尺寸无效。");
+    const {intensity=65,radius=12,color="#ffffff",shape="soft",angle=315,direction=75,brush=null}=options;
+    if(![intensity,radius,angle,direction].every(Number.isFinite)||intensity<0||intensity>100||radius<1||radius>Math.max(w,h)||angle<0||angle>360||direction<0||direction>100||!/^#[0-9a-f]{6}$/i.test(color))throw Error("人物辉光参数无效。");
+    const profiles={soft:[1,.2,.65],rim:[.42,.12,.8],wide:[1.5,.3,.5]},profile=profiles[shape];
+    if(!profile)throw Error("未知辉光形状。");
+    if(brush&&(!Number.isInteger(brush.width)||!Number.isInteger(brush.height)||brush.width<1||brush.height<1||brush.data.length!==brush.width*brush.height))throw Error("画笔蒙版无效。");
+    const n=w*h,result=new Uint8ClampedArray(n*4);if(!intensity)return result;
+    field=field||subjectGlowDistance(mask,w,h);
+    if(field.length!==n)throw Error("轮廓距离尺寸不一致。");
+    const rgb=[1,3,5].map(k=>parseInt(color.slice(k,k+2),16)),reaches=[Math.max(1,radius*profile[0]),Math.max(1,radius*profile[1])];
+    const rad=angle*Math.PI/180,dx=Math.sin(rad),dy=-Math.cos(rad),mix=direction/100;
+    const bx=brush?(brush.width-1)/Math.max(1,w-1):0,by=brush?(brush.height-1)/Math.max(1,h-1):0;
+    const power=intensity*2.55,normalStep=Math.max(2,Math.round(radius*.2));
+    for(let y=0,i=0;y<h;y++){
+        let row0=0,row1=0,fracY=0;
+        if(brush){const sy=y*by,iy=Math.floor(sy);fracY=sy-iy;row0=iy*brush.width;row1=Math.min(brush.height-1,iy+1)*brush.width;}
+        for(let x=0;x<w;x++,i++){
+            const d=field[i],inner=d<0,reach=reaches[inner?1:0],u=Math.max(0,(Math.abs(d)-.5)/reach);
+            if(u>=1)continue;
+            let a=power*(1-u*u*(3-2*u))*(inner?profile[2]:1);
+            if(mix){
+                const x0=Math.max(0,x-normalStep),x1=Math.min(w-1,x+normalStep),y0=Math.max(0,y-normalStep),y1=Math.min(h-1,y+normalStep);
+                const gx=(field[y*w+x1]-field[y*w+x0])/Math.max(1,x1-x0);
+                const gy=(field[y1*w+x]-field[y0*w+x])/Math.max(1,y1-y0),len=Math.hypot(gx,gy);
+                const dot=len>0?Math.max(-1,Math.min(1,(gx*dx+gy*dy)/len)):0;
+                const light=(.5+.5*dot)**2;
+                a*=1-mix+mix*light;
+            }
+            if(brush){
+                const sx=x*bx,ix=Math.floor(sx),rx=sx-ix,jx=Math.min(brush.width-1,ix+1);
+                const b0=brush.data[row0+ix]*(1-rx)+brush.data[row0+jx]*rx,b1=brush.data[row1+ix]*(1-rx)+brush.data[row1+jx]*rx;
+                a*=(b0*(1-fracY)+b1*fracY)/255;
+            }
+            if(a<.5)continue;
+            const k=i*4;result[k]=rgb[0];result[k+1]=rgb[1];result[k+2]=rgb[2];result[k+3]=a;
+        }
+    }
+    return result;
+}
+function glowPreview(src,layer){
+    if(src.length!==layer.length)throw Error("辉光尺寸不一致。");
+    const out=new Uint8ClampedArray(src.length);
+    for(let i=0;i<out.length;i+=4){
+        const a=src[i+3]/255,b=layer[i+3]/255,alpha=a+b-a*b;
+        out[i+3]=alpha*255;
+        if(alpha)for(let c=0;c<3;c++){
+            const x=src[i+c]/255,y=layer[i+c]/255;
+            out[i+c]=255*(x*a*(1-b)+y*b*(1-a)+(x+y-x*y)*a*b)/alpha;
+        }
+    }
+    return out;
+}
 function traceResponse(text){
     const invalid=()=>Error("模型没有返回有效的 RGB 曲线。可使用本地追色，或更换支持图片的模型。");
     let channels;
@@ -475,7 +578,68 @@ function cube(text,src,power){
     }
     return out;
 }
-return {traceBaseline,traceResponse,tracePlan,generationRequest,effectAlpha,subjectFit,subjectPlan,subjectAnchors,edge,limit,initials,intent,mesh,frame,restoreFrame,patches,channelPlan,curves,hybrid,cube};
+// A shallow height field in image space. Preview and output share the same normals.
+function lightSurface(pixels,w,h){
+    const height=new Float32Array(w*h), surface=new Float32Array(w*h*3);
+    for(let i=0;i<w*h;i++){
+        const k=i*4;
+        height[i]=(.2126*pixels[k]+.7152*pixels[k+1]+.0722*pixels[k+2])*pixels[k+3]/65025;
+    }
+    const blur=new Float32Array(w*h);
+    for(let pass=0;pass<4;pass++){
+        const a=pass%2?blur:height,b=pass%2?height:blur;
+        for(let i=0;i<a.length;i++){
+            const x=i%w;
+            b[i]=(4*a[i]+a[x?i-1:i]+a[x<w-1?i+1:i]+a[i<w?i:i-w]+a[i+w<a.length?i+w:i])/8;
+        }
+    }
+    for(let i=0;i<w*h;i++){
+        const x=i%w;
+        surface[3*i]=(height[x?i-1:i]-height[x<w-1?i+1:i])*1.45;
+        surface[3*i+1]=(height[i<w?i:i-w]-height[i+w<w*h?i+w:i])*1.45;
+        surface[3*i+2]=height[i]*.045;
+    }
+    return {surface,w,h};
+}
+function lightParams(l,aspect){
+    const z=l.z/100, dx=(l.x-.5)*aspect,dy=l.y-.5;
+    const fall=1/(1+1.6*(dx*dx+dy*dy));
+    const rad=l.radius/100*(.35+z)*Math.sqrt(fall);
+    const [spread,soft,gain]=[[1,.19,1],[1.22,.7,.84],[1.6,1,.65],[.74,.46,1.1]][l.mod];
+    const angle=l.angle*Math.PI/180;
+    return {...l,z,rad:rad*spread,soft,power:l.power/100*gain*fall/(.32+z*z),
+        cos:Math.cos(angle),sin:Math.sin(angle),rgb:l.color.match(/[a-f0-9]{2}/gi).map(v=>(parseInt(v,16)/255)**2.2)};
+}
+function lightRows(src,out,w,h,field,lights,start=0,end=h){
+    const scale=Math.max(w,h),aspect=w/scale,vertical=h/scale;
+    const lamps=lights.filter(l=>l.on&&l.power).map(l=>lightParams(l,w/h));
+    const {surface,w:sw,h:sh}=field;
+    for(let y=start;y<end;y++){
+        const v=(y+.5)/h,off=Math.floor(v*sh)*sw;
+        for(let x=0;x<w;x++){
+            const i=4*((y-start)*w+x),u=(x+.5)/w,k=3*(off+Math.floor(u*sw));
+            out[i+3]=src[i+3];
+            const nx=surface[k],ny=surface[k+1],norm=1/Math.sqrt(1+nx*nx+ny*ny);
+            let r=0,g=0,b=0;
+            for(let j=0;j<lamps.length;j++){
+                const l=lamps[j],dx=(l.x-u)*aspect,dy=(l.y-v)*vertical;
+                const a=Math.abs(dx*l.cos+dy*l.sin)/l.rad,c=Math.abs(dy*l.cos-dx*l.sin)/l.rad;
+                const d=l.shape===1?Math.max(a,c):l.shape===2?Math.max(a*.82,c*3):
+                    l.shape===3?Math.max(a,c,(a+c)*.707107):Math.sqrt(a*a+c*c);
+                if(d>=1)continue;
+                const z=l.z-surface[k+2],dist=dx*dx+dy*dy+z*z;
+                const t=Math.min(1,(1-d)/l.soft),dot=Math.max(0,(nx*dx+ny*dy+z)*norm/Math.sqrt(dist));
+                const f=t*t*(3-2*t)*l.power*dot*z*z/dist;
+                r+=l.rgb[0]*f;g+=l.rgb[1]*f;b+=l.rgb[2]*f;
+            }
+            const reflect=.12+(src[i]+src[i+1]+src[i+2])/765;
+            out[i]=255-(255-src[i])/(1+r*reflect);
+            out[i+1]=255-(255-src[i+1])/(1+g*reflect);
+            out[i+2]=255-(255-src[i+2])/(1+b*reflect);
+        }
+    }
+}
+return {lightSurface,lightParams,lightRows,subjectGlowDistance,subjectGlowLayer,glowPreview,traceBaseline,traceResponse,tracePlan,generationRequest,effectAlpha,subjectFit,subjectPlan,subjectAnchors,edge,limit,initials,intent,mesh,frame,restoreFrame,patches,channelPlan,curves,hybrid,cube};
 })();
 if(typeof module!=="undefined"&&module.exports)module.exports=PSPixels;
 

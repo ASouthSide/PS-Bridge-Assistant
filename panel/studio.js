@@ -100,6 +100,7 @@ const region=()=>Object.fromEntries(["pad","shrink","feather"].map(id=>[id,Math.
 const memo=f=>(data.refs||(data.refs={}))[f]|| (data.refs[f]={marks:[]});
 function addRef(f){
     if(running||!/\.(png|jpe?g|bmp)$/i.test(f)||!disk.statSync(f).isFile())throw Error("请在空闲时添加本地 PNG、JPEG 或 BMP。");
+    if(references.some(p=>p.toLowerCase()===f.toLowerCase()))return;
     references.push(f);$("sourceLocal").checked=true;updateSourceControls();renderReferences();saveDraft();
 }
 for (const id of ["references","generate"]){
@@ -141,12 +142,25 @@ async function annotate(f){
         m.marks.push({a,b:point(c,e),tool:tool.value,text:desc.value.trim()});desc.value="";a=null;note("");render()};
     button(r,"撤销",()=>{m.marks.pop();render()});render();
 }
+const weightOf=f=>memo(f).weight??50;
 function referenceRow(li,f,i){
     li.style.flexWrap="wrap";const r=row(li),m=memo(f);
     const use=choice(r,["参考","人物","服装","光线","构图"],m.use||"参考");
     use.onchange=()=>{m.use=use.value;save()};
-    button(r,"标注",()=>annotate(f));button(r,"替换",async()=>{const a=await imgPick();if(a&&!running){references[i]=a.nativePath;renderReferences();saveDraft()}});
+    button(r,"标注",()=>annotate(f));button(r,"替换",async()=>{const a=await imgPick();if(a&&!running){
+        if(references.some((p,n)=>n!==i&&p.toLowerCase()===a.nativePath.toLowerCase()))throw Error("这张参考图已在列表中。");
+        references[i]=a.nativePath;renderReferences();saveDraft()}});
     for(const d of [-1,1])if(references[i+d])button(r,d<0?"↑":"↓",()=>{references.splice(i+d,0,...references.splice(i,1));renderReferences();saveDraft()});
+    const weight=slider(li,"参考强度",weightOf(f));
+    weight.setAttribute("aria-label","图 "+(i+1)+" 参考强度");
+    weight.title="0 不提交，50 标准，100 优先参考。由模型按指令理解。";
+    weight.disabled=!!running;
+    weight.oninput=()=>{
+        m.weight=+weight.value;
+        const source=sourceMaterials($("kind").value);
+        $("referenceCount").textContent=String(Number(source.layer)+Number(source.selection)+(source.local?references.filter(v=>weightOf(v)>0).length:0));
+        updateRunContext();save();
+    };
     if(running)for(const child of r.children)child.disabled=true;
 }
 function composition(){
@@ -170,9 +184,10 @@ function asset(job,im,image,details={}){
 }
 async function prepare({job,images,referenceFiles,attachments,provider,bridge,optimizing,action,characterWriting,prompt,batch,kind,jimengUrls}){
     const count=optimizing?1:+$("count").value, cap=bridge.imageCapabilities||{};
-    if(![1,2,4].includes(count))throw Error("请选择 1、2 或 4 张。");
+    if(!Number.isSafeInteger(count)||count<1)throw Error("请输入大于 0 的整数出图数量。");
     const firstCheck=P.limit(provider,images.length,0,optimizing);if(firstCheck)throw Error(firstCheck);
     if(!bridge.studio&&(count>1||batch||characterWriting&&composition()))throw Error("请先更新并重启 PS Bridge。");
+    const weighted=referenceFiles?.some(v=>weightOf(v)!==50);
     const directions=[],facts=[],manifest=[];let bytes=0,frame;
     const style=optimizing?{}:generationOptions();
     const fit=$("inputFit").value,chart=!style.transparentFx&&$("stampChart").checked;
@@ -184,6 +199,12 @@ async function prepare({job,images,referenceFiles,attachments,provider,bridge,op
         if(im.kind==="本地参考图"){
             const src=referenceFiles[i-images.length+referenceFiles.length],opt=memo(src);
             details.use=opt.use||"参考";
+            details.weight=weightOf(src);
+            im.label+=" · 强度 "+details.weight;
+            if(weighted){
+                const level=details.weight<35?"仅轻微借鉴":details.weight<65?"适度参考":details.weight<90?"重点参考":"优先忠实参考";
+                directions.push("图"+(i+1)+"（"+details.use+"）影响强度 "+details.weight+"/100，"+level+"。权重仅指导参考程度，遵守主提示词和编辑范围，不在图中绘制数值。");
+            }
             details.annotated=!!opt.marks.length;
             details.originalBytes=disk.statSync(src).size;
             details.screenshot=details.originalBytes>referenceScreenshotThreshold;
@@ -358,9 +379,29 @@ function snapshot(doc,sessionId){
     }
     return {documentId:doc?.id,sessionId,fields,preset:appliedPreset,params:data.params?.[appliedPreset],template:data.variables?.[appliedPreset]};
 }
+// A saved pair remains independent from the editable draft. Switching known
+// versions needs no repeated confirmation; manually edited content is protected.
+const promptVersion=$("togglePromptVersion");
+function syncPromptVersion(){
+    const d=data.diff;
+    promptVersion.hidden=!d;
+    if(d)$("togglePromptVersionLabel").textContent=$("prompt").value===d.after?"切换至原文":"切换至优化版";
+}
+promptVersion.onclick=guarded(async()=>{
+    const d=data.diff;if(!d||$("prompt").readOnly||typingChinese($("prompt")))return;
+    if(d.context?.documentId){
+        const ctx=await getContext();
+        if(ctx.doc?.id!==d.context.documentId||ctx.sessionId!==d.context.sessionId)throw Error("请切回原文档后再切换提示词。");
+    }
+    const current=$("prompt").value;
+    if(current!==d.before&&current!==d.after&&current.trim()&&!confirm("当前提示词已有手动修改，切换后将替换当前草稿。继续？"))return;
+    fill(current===d.after?d.before:d.after);
+    $("sourcePrompt").checked=true;updateSourceControls();saveDraft();syncPromptVersion();
+});
+$("prompt").addEventListener("input",syncPromptVersion);syncPromptVersion();
 function applyOptimization(before,after,context){
     const missing=$("locked").value.split(/[；;\n]/).map(x=>x.trim()).filter(x=>x&&!after.includes(x));
-    data.diff={before,after,missing,context,time:Date.now()};data.history=[data.diff,...(data.history||[])].slice(0,20);save();
+    data.diff={before,after,missing,context,time:Date.now()};data.history=[data.diff,...(data.history||[])].slice(0,20);save();syncPromptVersion();
     return !missing.length||confirm("遗漏锁定要求「"+missing.join("、")+"」，仍回填？");
 }
 function diff(index=0){
@@ -406,14 +447,51 @@ function diff(index=0){
 }
 async function enqueue(job,task,batch){
     const n=task.studioCount;if(task.kind==="optimize"||(!batch&&n===1))return false;
-    const list=[job],root=await getFolder();
-    for(let i=1;i<n;i++){
-        const clone=await root.createFolder(newTaskId());list.push(clone);
-        for(const item of await job.getEntries())if(item.isFile&&/\.(png|jpe?g|bmp)$/i.test(item.name))disk.copyFileSync(item.nativePath,file(clone,item.name));
+    const root=await getFolder(),published=[];
+    // Keep the first job's original inputs unchanged until the final ready marker.
+    // Each request is copied and published independently; no giant in-memory list
+    // of full images, no provider-specific bulk request, and cancellation yields.
+    const inputs=(await job.getEntries()).filter(item=>item.isFile&&/\.(png|jpe?g|bmp)$/i.test(item.name));
+    let pending=null;
+    async function publish(j){
+        writeCacheJson(j,"task.json",{...task,id:j.name,batchId:job.name,autoPlace:true});
+        if(running.cancelled)throw Error("已取消");
+        try{await write(j,"ready","1");}
+        catch(error){
+            // createFile may succeed before the payload write rejects.
+            if(typeof disk.existsSync==="function"&&disk.existsSync(file(j,"ready"))){
+                published.push(j);running.published=true;pending=null;
+            }
+            throw error;
+        }
+        published.push(j);
+        running.published=true;
+        pending=null;
     }
-    for(const j of list)writeCacheJson(j,"task.json",{...task,id:j.name,batchId:job.name,autoPlace:n===1});
-    if(running.cancelled)throw Error("已取消");
-    for(const j of list)await write(j,"ready","1");
+    try{
+        for(let i=1;i<n;i++){
+            if(running.cancelled)throw Error("已取消");
+            pending=await root.createFolder(newTaskId());
+            if(typeof disk.statfsSync==="function"){
+                const need=inputs.reduce((sum,item)=>sum+disk.statSync(item.nativePath).size,0);
+                const volume=disk.statfsSync(root.nativePath);
+                if(volume.bavail*volume.bsize<need+1048576)throw Error("交接目录磁盘空间不足");
+            }
+            for(const item of inputs)disk.copyFileSync(item.nativePath,file(pending,item.name));
+            await publish(pending);
+            if(i%8===0)await new Promise(resolve=>setTimeout(resolve,0));
+        }
+        pending=job;
+        await publish(job);
+    }catch(error){
+        // A ready marker can already lead to a billed request. Never delete those
+        // jobs even on cancellation; retain receipts and request a cooperative stop.
+        for(const j of published)try{await write(j,"cancel","1")}catch(_){}
+        if(pending&&!published.includes(pending))await removeTask(pending);
+        if(job!==pending&&!published.includes(job))await removeTask(job);
+        if(published.length)throw Error("批次部分已提交；已请求取消，请在任务看板核对回执，避免重复计费。");
+        throw error;
+    }
     if(batch)batch.accepted=true;
     show(n+" 张已加入队列，在任务看板查看。");setProgress("queued");
     if(!batch)await board();
@@ -424,22 +502,23 @@ async function manyDocs(){
     const batchText=el(box,"textarea",$("prompt").value,"chat-input");
     batchText.placeholder="本批次提示词，可单独修改";
     button(box,"回填提示词",()=>refillPrompt(batchText.value));
-    const docs=(await host("studioDocs",[])).split("|").filter(Boolean).map(s=>{const [id,n]=s.split(",");return {id:+id,c:check(box,decodeURIComponent(n))}});
+    const docs=(await host("studioDocs",[])).split("|").filter(Boolean).map(s=>{const [id,n]=s.split(",");const item=el(box,"article"),c=check(item,decodeURIComponent(n)),prompt=el(item,"textarea","","chat-input");prompt.placeholder="留空使用批次提示词；可单独修改";return {id:+id,c,prompt}});
     button(box,"核对请求总量",async()=>{
         const list=docs.filter(x=>x.c.checked);if(!list.length)throw Error("请选择文档");
         const batchPrompt=batchText.value;
-        if(batchPrompt.trim()&&!$("sourcePrompt").checked){
+        if((batchPrompt.trim()||list.some(x=>x.prompt.value.trim()))&&!$("sourcePrompt").checked){
             if(!confirm("当前来源未勾选提示词，是否启用本批次的提示词？"))return;
             $("sourcePrompt").checked=true;updateSourceControls();
         }
-        const n=list.length*+$("count").value;
+        const count=+$("count").value;if(!Number.isSafeInteger(count)||count<1)throw Error("请输入大于 0 的整数出图数量。");
+        const n=list.length*count;if(!Number.isSafeInteger(n))throw Error("请求总量超出可精确表示的整数，请分批提交。");
         const price=Number($("resolution").selectedOptions[0]?.textContent.match(/US\$([\d.]+)/)?.[1]||0);
         const estimate=price?"基础输出约 US$"+(n*price).toFixed(4)+"，输入与放大另计":"费用未知";
         if(+$("budget").value>0&&(!price||price*n>+$("budget").value||(!$("upscaleField").hidden&&$("upscaleTarget").value))
             &&!confirm("整批可能超过预算。"+estimate+"，仍继续核对？"))return;
         if(!confirm(list.length+" 份文档，共出图 "+n+" 次"+(!$("upscaleField").hidden&&$("upscaleTarget").value?"，另放大 "+n+" 次":"")+"。"+estimate+"。逐一核对后提交？"))return;
         close();
-        try{for(const {id} of list){await host("studioActivate",[id]);const b={doc:id,prompt:batchPrompt};await runTask(false,"",b);if(!b.accepted)break}}
+        try{for(const {id,prompt} of list){await host("studioActivate",[id]);const b={doc:id,prompt:prompt.value.trim()?prompt.value:batchPrompt};await runTask(false,"",b);if(!b.accepted)break}}
         finally{if(doc)await host("studioActivate",[doc.id])}
         await board();
     });
@@ -783,6 +862,142 @@ function layouts(){
         },"accent");
     }
 }
+async function relight(){
+    const {doc,sessionId}=await getContext();
+    if(!doc)throw Error("请先打开照片。");
+    const id=+(await host("traceTarget",[])).split("|")[0];
+    const verify=async()=>{
+        const now=await getContext();
+        if(now.sessionId!==sessionId||now.doc?.id!==doc.id||now.doc.width!==doc.width||now.doc.height!==doc.height||
+            +(await host("traceTarget",[])).split("|")[0]!==id)throw Error("目标图层或画布已改变，请重新打开打光。");
+    };
+    const im=await scratch(j=>sample(j,doc.id,id,"target.png","trace"));
+    await verify();
+    open("3D 自主打光");
+    const wrap=el(box,"div","","light-rig");
+    const stage=el(wrap,"div","","light-stage");
+    const scale=Math.min(1,400/Math.max(im.naturalWidth,im.naturalHeight));
+    const w=Math.max(1,Math.round(im.naturalWidth*scale)),h=Math.max(1,Math.round(im.naturalHeight*scale));
+    stage.style.width="min(100%, "+(32*w/h)+"vh)";
+    const c=canvas(w,h,stage),ctx=c.getContext("2d"),src=bodyPixels(im,w,h),dst=ctx.createImageData(w,h);
+    const surface=P.lightSurface(src.data,w,h);
+    const toolbar=row(wrap),dots=el(wrap,"div","","light-choices");
+    const options=row(wrap),settings=el(wrap,"div","","light-sliders"),stats=line("",wrap);
+    const controls=row(wrap),lamps=[];
+    controls.classList.add("light-controls");
+    let active=0,pending=0,drag=null,busy=false,compare=false;
+    const current=()=>lamps[active];
+    function paint(){
+        pending=0;
+        if(!wrap.isConnected||!dlg.open)return;
+        if(compare){ctx.putImageData(src,0,0);return}
+        P.lightRows(src.data,dst.data,w,h,surface,lamps);
+        ctx.putImageData(dst,0,0);
+        const l=current(),p=P.lightParams(l,w/h);
+        stats.textContent=l.on?"当前亮度 "+Math.round(p.power*100)+"% · 光斑半径 "+Math.round(p.rad*100)+"%":"已关闭这盏灯";
+    }
+    function refresh(){if(!pending)pending=requestAnimationFrame(paint)}
+    const add=el(toolbar,"button","＋ 加灯");
+    const remove=el(toolbar,"button","移除");
+    const toggle=button(toolbar,"关闭灯",()=>{current().on=!current().on;select(active)});
+    const before=button(toolbar,"原图",()=>{compare=!compare;before.textContent=compare?"效果":"原图";stage.classList.toggle("before",compare);refresh()});
+    add.onclick=addLamp;
+    remove.onclick=()=>{if(lamps.length>1){lamps.splice(active,1);select(Math.min(active,lamps.length-1))}};
+    function addLamp(){
+        if(lamps.length===8)return;
+        const pos=[[.3,.32],[.7,.32],[.5,.72],[.5,.15],[.18,.6],[.82,.6],[.32,.85],[.68,.85]][lamps.length];
+        lamps.push({x:pos[0],y:pos[1],z:55,radius:38,power:75,angle:0,color:"#ffe0be",shape:0,mod:1,on:true});
+        select(lamps.length-1);
+    }
+    const color=input(options,"灯光颜色","#ffe0be","color");
+    color.oninput=()=>{current().color=color.value;syncMarkers();refresh()};
+    const shape=choice(options,["圆形","方形","条形","八角形"]);
+    const modifier=choice(options,["裸灯","柔光箱","柔光伞","蜂巢罩"]);
+    shape.setAttribute("aria-label","灯光形状");modifier.setAttribute("aria-label","柔光附件");
+    shape.onchange=()=>{current().shape=shape.selectedIndex;refresh()};
+    modifier.onchange=()=>{current().mod=modifier.selectedIndex;refresh()};
+    function syncMarkers(){
+        lamps.forEach((l,i)=>{
+            const dot=stage.children[i+1],chip=dots.children[i];
+            dot.style.left=l.x*100+"%";dot.style.top=l.y*100+"%";
+            for(const el of [dot,chip]){
+                el.style.setProperty("--lamp",l.color);
+                el.classList.toggle("off",!l.on);
+                el.setAttribute("aria-pressed",i===active);
+            }
+        });
+    }
+    function select(i){
+        active=i;const l=current();compare=false;before.textContent="原图";stage.classList.remove("before");
+        toggle.textContent=l.on?"关闭灯":"开启灯";
+        add.disabled=lamps.length===8;remove.disabled=lamps.length===1;
+        color.value=l.color;shape.selectedIndex=l.shape;modifier.selectedIndex=l.mod;
+        settings.replaceChildren();
+        for(const [key,title,min,max] of [["power","亮度",0,200],["radius","大小",5,100],["z","高度 Z",10,150],["angle","旋转",0,360]]){
+            const range=slider(settings,title,l[key],max,min);
+            range.oninput=()=>{l[key]=+range.value;refresh()};
+        }
+        if(dots.children.length!==lamps.length){
+            dots.replaceChildren();stage.replaceChildren(c);
+            lamps.forEach((_,i)=>{
+                for(const parent of [stage,dots]){
+                    const b=el(parent,"button",String(i+1));b.type="button";b.setAttribute("aria-label","灯 "+(i+1));
+                    b.onclick=()=>select(i);
+                    if(parent===stage)b.dataset.index=i;
+                }
+            });
+        }
+        syncMarkers();refresh();
+    }
+    stage.onpointerdown=e=>{
+        if(busy||compare)return;
+        if(e.target.dataset.index!=null)select(+e.target.dataset.index);
+        drag=e.pointerId;stage.setPointerCapture(drag);move(e);
+    };
+    function move(e){
+        if(drag!==e.pointerId)return;
+        const r=c.getBoundingClientRect(),l=current();
+        l.x=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));l.y=Math.max(0,Math.min(1,(e.clientY-r.top)/r.height));
+        syncMarkers();refresh();
+    }
+    stage.onpointermove=move;
+    stage.onlostpointercapture=stage.onpointercancel=stage.onpointerup=()=>{drag=null};
+    addLamp();
+    line("拖动灯点调整位置，滚轮调整滑杆。根据照片明暗估算表面，确认后新建像素图层。",wrap);
+    const live=()=>dlg.open&&box.contains(wrap);
+    button(controls,"应用打光",async()=>{
+        if(busy||!lamps.some(l=>l.on&&l.power))throw Error("请开启至少一盏有亮度的灯。");
+        if(doc.width*doc.height>40000000)throw Error("打光暂支持 4000 万像素以内的照片。");
+        busy=true;wrap.inert=true;wrap.style.pointerEvents="none";
+        drag=null;
+        const snapshot=lamps.map(l=>({...l}));
+        try{
+            await verify();
+            await scratch(async j=>{
+                note("正在读取原图…");
+                const full=await sample(j,doc.id,id,"target.png");
+                if(!live())return;
+                const W=full.naturalWidth,H=full.naturalHeight;
+                const out=canvas(W,H),x=out.getContext("2d");
+                x.drawImage(full,0,0);
+                const step=Math.max(1,Math.floor(150000/W));
+                for(let y=0;y<H;y+=step){
+                    if(!live())return;
+                    const end=Math.min(H,y+step),tile=x.getImageData(0,y,W,end-y);
+                    P.lightRows(tile.data,tile.data,W,H,surface,snapshot,y,end);
+                    x.putImageData(tile,0,y);
+                    note("正在渲染 "+Math.round(end/H*100)+"%");
+                    await new Promise(resolve=>setTimeout(resolve,0));
+                }
+                await png(out,file(j,"result.png"));await verify();
+                if(!live())return;
+                await host("studioGrid",[doc.id,id,j.nativePath,"3D 打光 · "+snapshot.filter(l=>l.on).length+" 灯"]);
+                if(live()){close();show("已生成独立打光图层")}
+            });
+        }finally{busy=false;wrap.inert=false;wrap.style.pointerEvents=""}
+    },"primary");
+    button(controls,"取消",close);
+}
 async function colorTrace(){
     const {doc,sessionId}=await getContext();
     if(!doc)throw Error("请先打开照片。");
@@ -815,6 +1030,7 @@ async function colorTrace(){
     const help=line("按住对比原图 · 确认后新建剪贴曲线");
     const controls=row();
     let src,values,base,requesting=false;
+
     function render(){
         if(!src||!values)return;
         const out=P.curves(src.data,P.tracePlan(values,+mix.value).channels);
@@ -870,6 +1086,146 @@ async function colorTrace(){
     },"primary");
     meter.hidden=help.hidden=apply.hidden=ai.hidden=true;
     button(controls,"取消",close);
+}
+async function photoGlow(){
+    const {doc,sessionId}=await getContext();
+    if(!doc)throw Error("请先打开照片。");
+    if(doc.width*doc.height>25000000)throw Error("人物辉光限 2500 万像素，原始照片不会缩小。");
+    const [id,title]=(await host("traceTarget",[])).split("|"),target=+id;
+    open("人物轮廓辉光");
+    const token=line("当前照片 · "+decodeURIComponent(title)+" · 本地处理");
+    const active=()=>dlg.open&&box.contains(token);
+    async function verify(){
+        const current=await getContext();
+        if(!active()||current.sessionId!==sessionId||current.doc?.id!==doc.id||current.doc.width!==doc.width||current.doc.height!==doc.height||+(await host("traceTarget",[])).split("|")[0]!==target)
+            throw Error("请切回原始照片图层，再重新预览。");
+    }
+    line("使用 Photoshop 当前人物选区或透明人物图层。无选区时可在 Photoshop 使用「选择主体（设备）」或手动选取人物，再读取轮廓。插件只做本地辉光，不上传照片。");
+    const preview=canvas(1,1,box);preview.className="trace-preview subject-glow-preview";preview.style.touchAction="none";preview.hidden=true;
+    const settings=el(box,"div","","stack subject-glow-settings");
+    const colorRow=el(settings,"label","辉光颜色"),color=input(colorRow,"辉光颜色","#ffffff","color");
+    const shapeLabel=el(settings,"label","光晕形状");
+    const shape=choice(shapeLabel,[["soft","柔和逆光"],["rim","细窄轮廓"],["wide","宽柔漫射"]],"soft");shape.setAttribute("aria-label","光晕形状");
+    const intensity=slider(settings,"辉光强度",65),radius=slider(settings,"光晕半径",18,100,1);
+    const angle=slider(settings,"光源方向",315,359,0),direction=slider(settings,"方向性",75);angle.title="0° 上方，90° 右侧，180° 下方，270° 左侧；方向性 0 为均匀整圈。";line("0° 上 · 90° 右 · 180° 下 · 270° 左",settings);
+    const brushSection=el(settings,"div","","stack");
+    line("画笔只调整轮廓光的局部强度，不改变人物选区。",brushSection);
+    const brushMode=choice(brushSection,[["compare","按住对比原图"],["add","画笔 · 加光"],["erase","画笔 · 减光"]],"compare");brushMode.setAttribute("aria-label","画笔模式");
+    const localOnly=check(brushSection,"仅在画笔涂过处发光",false);
+    const brushSize=slider(brushSection,"画笔大小",24,100,2),brushPower=slider(brushSection,"画笔力度",65);
+    const edit=row(brushSection);
+    button(edit,"撤销一笔",()=>{if(strokes.length){strokes.pop();rebuildBrush();queue()}});
+    button(edit,"重置画笔",()=>{strokes=[];rebuildBrush();queue()});
+    const actions=row();let src,fullMask,previewMask,dist,brush,brushCtx,brushData,strokes=[],stroke=null,frame=0,busy=false;
+    function extract(im,w,h,mode){
+        const rgba=bodyPixels(im,w,h).data,m=new Uint8Array(w*h),c=mode==="selection"?0:3;
+        for(let i=0,k=c;i<m.length;i++,k+=4)m[i]=rgba[k];
+        return m;
+    }
+    function options(w,h){
+        return {intensity:+intensity.value,radius:Math.max(1,Math.round(Math.max(w,h)*+radius.value/1500)),
+            color:color.value,shape:shape.value,angle:+angle.value,direction:+direction.value,brush:brushData};
+    }
+    function stamp(x,y,entry){
+        const r=entry.radius,grad=brushCtx.createRadialGradient(x,y,0,x,y,r);
+        const rgb=entry.mode==="add"?"255,255,255":"0,0,0";
+        grad.addColorStop(0,"rgba("+rgb+","+entry.power+")");grad.addColorStop(.5,"rgba("+rgb+","+entry.power*.72+")");grad.addColorStop(1,"rgba("+rgb+",0)");
+        brushCtx.fillStyle=grad;brushCtx.fillRect(x-r,y-r,r*2,r*2);
+    }
+    function segment(a,b,entry){
+        const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.max(1,Math.ceil(Math.hypot(dx,dy)/Math.max(1,entry.radius*.3)));
+        for(let i=1;i<=n;i++)stamp(a[0]+dx*i/n,a[1]+dy*i/n,entry);
+    }
+    function syncBrush(){
+        if(!brush)return;
+        const rgba=brushCtx.getImageData(0,0,brush.width,brush.height).data,m=new Uint8Array(brush.width*brush.height);
+        for(let i=0;i<m.length;i++)m[i]=rgba[i*4];
+        brushData={data:m,width:brush.width,height:brush.height};
+    }
+    function rebuildBrush(){
+        if(!brush)return;
+        brushCtx.fillStyle=localOnly.checked?"#000":"#fff";brushCtx.fillRect(0,0,brush.width,brush.height);
+        for(const entry of strokes){
+            if(!entry.points.length)continue;
+            const a=entry.points[0];stamp(a[0],a[1],entry);
+            for(let i=1;i<entry.points.length;i++)segment(entry.points[i-1],entry.points[i],entry);
+        }
+        syncBrush();
+    }
+    function render(){
+        if(!src||!dist||!active()||!previewMask)return;
+        const overlay=P.subjectGlowLayer(previewMask,src.width,src.height,options(src.width,src.height),dist);
+        preview.getContext("2d").putImageData(new ImageData(P.glowPreview(src.data,overlay),src.width,src.height),0,0);
+    }
+    function queue(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;if(brush&&stroke)syncBrush();render()})}
+    [color,shape,intensity,radius,angle,direction].forEach(i=>i.addEventListener("input",queue));
+    localOnly.addEventListener("change",()=>{rebuildBrush();queue()});
+    brushMode.addEventListener("change",()=>{preview.style.cursor=brushMode.value==="compare"?"zoom-in":"crosshair"});
+    function imagePoint(e){
+        const r=preview.getBoundingClientRect();
+        return [Math.max(0,Math.min(preview.width-1,(e.clientX-r.left)*preview.width/r.width)),Math.max(0,Math.min(preview.height-1,(e.clientY-r.top)*preview.height/r.height))];
+    }
+    preview.onpointerdown=e=>{
+        if(!src||!dist||busy||e.button!==0)return;
+        preview.setPointerCapture(e.pointerId);
+        if(brushMode.value==="compare"){preview.getContext("2d").putImageData(src,0,0);return}
+        if(!+brushPower.value)return;
+        stroke={mode:brushMode.value,radius:Math.max(2,Math.round(Math.max(src.width,src.height)*+brushSize.value/1000)),power:+brushPower.value/100,points:[imagePoint(e)]};
+        strokes.push(stroke);const a=stroke.points[0];stamp(a[0],a[1],stroke);queue();
+    };
+    preview.onpointermove=e=>{
+        if(!stroke||!preview.hasPointerCapture(e.pointerId))return;
+        const b=imagePoint(e),a=stroke.points[stroke.points.length-1];segment(a,b,stroke);stroke.points.push(b);queue();
+    };
+    preview.onpointerup=preview.onlostpointercapture=preview.onpointercancel=()=>{
+        if(stroke){stroke=null;syncBrush()}queue();
+    };
+    const apply=button(actions,"确认生成辉光图层",async()=>{
+        if(!src||!dist||!fullMask||+intensity.value===0)throw Error("请先读取人物轮廓并设定非零辉光强度。");
+        busy=true;read.disabled=true;
+        try{
+            await verify();note("正在计算原画幅人物轮廓辉光…");
+            await new Promise(r=>setTimeout(r,25));
+            const settings=options(doc.width,doc.height),layer=P.subjectGlowLayer(fullMask,doc.width,doc.height,settings);
+            if(!layer.some((v,i)=>i%4===3&&v))throw Error("当前没有可见辉光，请调高强度或加光画笔。");
+            await scratch(async j=>{
+                const c=canvas(doc.width,doc.height);c.getContext("2d").putImageData(new ImageData(layer,doc.width,doc.height),0,0);
+                await png(c,file(j,"result.png"));c.width=c.height=1;await verify();
+                await host("applyGlow",[doc.id,target,doc.width,doc.height,sessionId,j.nativePath]);
+            });
+            close();show("已建立独立人物轮廓辉光图层");
+        }finally{busy=false;read.disabled=false}
+    },"primary");
+    const read=button(actions,"读取 / 更新人物轮廓",readSubject);
+    button(actions,"取消",close);apply.disabled=true;settings.hidden=true;
+    async function readSubject(){
+        if(busy)return;
+        busy=true;apply.disabled=true;
+        // Retain a full-size mask snapshot. Preview and final export use the same contour, even if the user later changes the selection.
+        try{
+            await verify();note("正在读取当前人物轮廓…");
+            const mode=await host("glowMaskSource",[doc.id,target]);
+            const images=await scratch(async j=>{
+                const mask=await sample(j,doc.id,target,"mask.png",mode==="selection"?"lock":"");
+                const im=mode==="selection"?await sample(j,doc.id,target,"target.png","trace"):mask;
+                return [mask,im];
+            });
+            if(!active())return;
+            const [maskImage,im]=images;
+            if(maskImage.naturalWidth!==doc.width||maskImage.naturalHeight!==doc.height)throw Error("人物轮廓尺寸与画布不同。");
+            const f=Math.min(1,1024/Math.max(im.naturalWidth,im.naturalHeight)),w=Math.max(1,Math.round(im.naturalWidth*f)),h=Math.max(1,Math.round(im.naturalHeight*f));
+            const m=extract(maskImage,w,h,mode),field=P.subjectGlowDistance(m,w,h);
+            fullMask=extract(maskImage,doc.width,doc.height,mode);
+            previewMask=m;dist=field;src=bodyPixels(im,w,h);
+            preview.width=w;preview.height=h;preview.hidden=false;settings.hidden=false;
+            brush=canvas(w,h);brushCtx=brush.getContext("2d");strokes=[];stroke=null;rebuildBrush();
+            apply.disabled=false;render();note((mode==="selection"?"已读取 Photoshop 选区":"已读取人物图层透明轮廓")+" · 本地实时预览");
+        }catch(e){
+            if(active()){dist=null;src=null;fullMask=null;preview.hidden=true;settings.hidden=true;apply.disabled=true;
+                note(e.message+" 请先在 PS 选择人物或使用已抠出的人物图层，再读取轮廓。");}
+        }finally{busy=false}
+    }
+    await readSubject();
 }
 async function match(){
     const [d,t,n,...items]=(await host("matchOptions",[])).split("|");
@@ -1066,8 +1422,8 @@ async function matte(){
 let current;
 async function compare(e){
     const {job,task}=e,original=await loadLocalImage(file(job,"placement-original.png")),im=await loadLocalImage(file(job,"result.png"));
-    open("联动对比 · 按住看原图");
-    const w=im.naturalWidth,h=im.naturalHeight,z=slider(box,"倍率 %",100,300,10),split=slider(box,"分割线",50);
+    open("联动对比 · 按住看原图 / 滚轮缩放");
+    const w=im.naturalWidth,h=im.naturalHeight,z=slider(box,"倍率 %",100,400,10),split=slider(box,"分割线",50);
     line("原画面 "+original.naturalWidth+"×"+original.naturalHeight+" · 成图 "+w+"×"+h+
         (original.naturalWidth<task.documentWidth?" · 原画面为缩略版":""));
     const pane=el(box,"div");pane.style.cssText="overflow:auto;height:48vh;position:relative";
@@ -1088,6 +1444,7 @@ async function compare(e){
         ctx.restore();if(!hold){ctx.fillStyle="#4186fb";ctx.fillRect(cut,0,2,c.height)}
     };
     draw();z.oninput=split.oninput=pane.onscroll=draw;
+    pane.addEventListener("wheel",ev=>{if(!ev.deltaY)return;ev.preventDefault();const before=+z.value,current=Math.max(+z.min,Math.min(+z.max,before-Math.sign(ev.deltaY)*10));z.value=String(current);pane.scrollLeft=(pane.scrollLeft+pane.clientWidth/2)*current/before-pane.clientWidth/2;pane.scrollTop=(pane.scrollTop+pane.clientHeight/2)*current/before-pane.clientHeight/2;z.dispatchEvent(new Event("input"))},{passive:false});
     c.onpointerdown=ev=>{c.setPointerCapture(ev.pointerId);hold=true;draw()};c.onpointerup=c.onpointercancel=()=>{hold=false;draw()};
     button(box,"置入当前版本",async()=>{close();if($("placementPreview").open)$("confirmPlacement").click();else await previewPlacement([e])},"primary");
 }
@@ -1298,10 +1655,10 @@ function workflow(){
         }finally{if(old)await host("studioActivate",[old.id])}
     },"primary");button(box,"当前步骤后停止",()=>{stop=true});
 }
-const handlers={colorTrace,matchTool:match,zones,matteTool:matte,variables:()=>variables(allPresets().find(v=>v.name===appliedPreset)),findPreset,compareText:()=>diff(),chat,
+const handlers={relight,colorTrace,photoGlow,matchTool:match,zones,matteTool:matte,variables:()=>variables(allPresets().find(v=>v.name===appliedPreset)),findPreset,compareText:()=>diff(),chat,
     board:()=>board(),board2:()=>board(),manyDocs,library:()=>board(true),cacheTools:cache,diagnose,verifyPS,layouts,workflow,
     compare:()=>compare(current),inspect:()=>inspect(current)};
 for(const [id,f] of Object.entries(handlers))$(id).onclick=guarded(f);
-window.PSStudio={renamePreset,presetExtras,mergeExtras,snapshot,prepare,region,enqueue,applyOptimization,referenceRow,preset,elements,preview:e=>current=e};
+window.PSStudio={weightOf,renamePreset,presetExtras,mergeExtras,snapshot,prepare,region,enqueue,applyOptimization,syncPromptVersion,referenceRow,preset,elements,preview:e=>current=e};
 renderReferences();
 })();

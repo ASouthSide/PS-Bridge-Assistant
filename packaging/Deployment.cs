@@ -9,7 +9,7 @@ using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
 internal sealed class Deployment {
-    internal const string Version="1.0.0.6beta", Name="PS Bridge", Id="local.ps.gpt.bridge.cep", Record="psgpt-install-state.json";
+    internal const string Version="1.0.0.7beta", Name="PS Bridge", Id="local.ps.gpt.bridge.cep", Record="psgpt-install-state.json";
     internal const string App="PS Bridge.exe", RemoveExe="Uninstall.exe", Inventory="installed-files.txt";
     internal string Home;
     string installedHome;

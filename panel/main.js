@@ -3,7 +3,7 @@ const disk = node.require("fs");
 const path = node.require("path");
 const buffers = node.require("buffer").Buffer;
 const formats = { binary: "binary" };
-const panelVersion = "1.0.0.6beta";
+const panelVersion = "1.0.0.7beta";
 const taskIdPattern = /^(?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$/;
 function newTaskId() {
     return "PSB-" + Date.now() + "-" + node.require("crypto").randomBytes(8).toString("hex");
@@ -95,7 +95,7 @@ function photoshopCall(method, values) {
         'f.encoding="UTF-8";if(!f.open("r"))throw Error("无法读取 "+name);' +
         'var src;try{src=f.read();}finally{f.close();}eval(src);}' +
         'var g=$.global, name=' + JSON.stringify(method) + ';' +
-        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || g.PSGPT.selectionRevision!==15)load("photoshop.jsx");' +
+        'if(!g.PSGPT || typeof g.PSGPT[name]!=="function" || g.PSGPT.selectionRevision!==16)load("photoshop.jsx");' +
         'return g.PSGPT[name](' + values.join(",") + ');' +
         '}catch(e){return "ERR|"+e.message+(e.line?"（JSX "+e.line+"）":"");}}())';
 }
@@ -144,7 +144,8 @@ async function place(job, task, result, repaired = false, savedOptions = null) {
         tone=analysis.tone;
     }catch(_){tone={kind:"skip",reason:"无法验证原图基准"};}
     const options = savedOptions ? {...placementOptions(),...savedOptions,match:true,repaired,tone} : placementOptions(repaired,tone);
-    options.smartObject=$("placeSmartObject").checked;
+    // The stored choice belongs to the submitted task, not the current UI.
+    options.smartObject=!!options.smartObject;
     options.transparentFx=task.transparentFx===true;
     delete options.subject;
     if(options.align && analysis && (task.kind==="layer"||task.kind==="selection")){
@@ -187,6 +188,9 @@ document.addEventListener("compositionend",e=>{
     if(draftFields.includes(e.target.id))queueMicrotask(()=>saveDraft(e));
 },true);
 document.addEventListener("focusout",e=>composingFields.delete(e.target),true);
+let lastCompositionEnd=0;
+document.addEventListener("compositionend",()=>{lastCompositionEnd=Date.now()},true);
+function compositionShortcut(e){return e.isComposing||e.keyCode===229||typingChinese(e.target)||(e.key==="Enter"&&Date.now()-lastCompositionEnd<100)}
 document.addEventListener("keydown",e=>{
     if((e.isComposing||e.keyCode===229||typingChinese(e.target))&&e.target.matches?.("textarea,input,[contenteditable]"))
         e.stopPropagation();
@@ -873,7 +877,6 @@ function installPanelDesign(){
         apply(html.dataset.design==="native"?"atlas":"native");
         preferences.setItem("ps-gpt-panel-design",html.dataset.design);
     };
-    $("layoutOptions").onclick=()=>$("pageSort").click();
     $("quickSearch").onclick=()=>$("findPreset").click();
     $("bridgeBadge").onclick=()=>{selectTab("connection");revealField("check")};
     for(const row of document.querySelectorAll("#sourceChecks label,#sourceRedrawLabel")){
@@ -981,7 +984,7 @@ function updateRunContext() {
     const flags = sourceMaterials($("kind").value);
     const inputs = [flags.prompt && "提示词", flags.layer && "图层",
         flags.selection && (flags.redraw ? "选区重绘" : "选区"),
-        flags.local && ("本地 " + references.length)].filter(Boolean);
+        flags.local && ("本地 " + references.filter(f=>(window.PSStudio?.weightOf?.(f)??50)>0).length)].filter(Boolean);
     const selected = $("imageProvider").selectedOptions[0];
     const service = selected?.textContent.trim() || "选择出图服务";
     const source = $("sourceJump");
@@ -999,7 +1002,7 @@ function renderReferences() {
     const photoshopImageCount = Number(source.layer) + Number(source.selection);
     syncSourceControls(source);
     updateRunContext();
-    $("referenceCount").textContent = String((source.local ? references.length : 0) + photoshopImageCount);
+    $("referenceCount").textContent = String((source.local ? references.filter(f=>(window.PSStudio?.weightOf?.(f)??50)>0).length : 0) + photoshopImageCount);
     $("referenceHelp").textContent = "本地参考图 " + references.length
         + " 张 · PNG、JPEG、BMP。超过 10 MB 会生成截图版。服务商的数量和总大小限制仍然适用"
         + (source.local ? (photoshopImageCount ? "。本地图片排在 PS 素材之后。" : "。") : "。勾选「本地参考图」后随任务提交。");
@@ -1915,7 +1918,7 @@ async function viewExchangeFile(relative) {
                     } else {
                         if(recipe?.kind==="edit")throw Error("原任务选区已清理，请从待置入恢复原任务。");
                         const receipt=await host("placeArchive",[file,image.naturalWidth,image.naturalHeight,"",recipe?.documentId||0,recipe?.documentWidth||0,recipe?.documentHeight||0,
-                            "text","",...layerInfo(recipe,id),{...(recipe?.placementOptions||placementOptions()),smartObject:$("placeSmartObject").checked,transparentFx:!!recipe?.transparentFx,session:recipe?.photoshopSession,series:recipe?.series}]);
+                            "text","",...layerInfo(recipe,id),{...(recipe?.placementOptions||placementOptions()),smartObject:!!(recipe?.placementOptions?.smartObject??$("placeSmartObject").checked),transparentFx:!!recipe?.transparentFx,session:recipe?.photoshopSession,series:recipe?.series}]);
                         warning=receipt.split("|").slice(3,5).filter(Boolean).join(" · ");
                     }
                     $("exchangeView").close();
@@ -2474,7 +2477,9 @@ async function placeElementRegions(entry, analysis, regions) {
                         const u=col+i,v=row+j,k=4*(j*tw+i);
                         const index=Math.floor((y+v)*ah/h)*aw+Math.floor((x+u)*aw/w);
                         let a=(!mask||(box.id?ids[index]===box.id:mask[index]))?(sel?sel[k]:255):0;
-                        if(a&&ref){
+                        // Object masks represent visible pixels, not a changed-pixel intensity.
+                        // Preserve the original alpha and color rather than dimming unchanged parts.
+                        if(a&&ref&&!analysis.objectMode){
                             const delta=Math.max(...[0,1,2,3].map(c=>Math.abs(pixels.data[k+c]-ref[k+c])));
                             const start=analysis.low*.5;
                             a=Math.round(a*Math.min(1,Math.max(0,(delta-start)/(32-start))));
@@ -2504,9 +2509,13 @@ async function placeElementRegions(entry, analysis, regions) {
             parts.push({file,softMask,x:x+left,y:y+top,w:right-left,h:bottom-top,name:box.name.trim()||PSBridgeElements.describe(box,aw,ah)});
         }
         if(!parts.length) throw Error("选择范围内没有可置入的新增像素。");
-        const options=placementOptions(analysis.repaired,analysis.tone);
+        const options=placementOptions(analysis.repaired,analysis.objectMode?{kind:"balanced"}:analysis.tone);
+        const targetBounds = options.align || entry.placement?.options?.align;
+        if(analysis.objectMode){options.align=false;options.editable=false;options.skin=false;options.mask="";}
         options.session=entry.placement?.session||entry.placement?.options?.session||task.photoshopSession;
         if(task.kind==="edit")options.patch={bounds:task.bounds,width:task.documentWidth,height:task.documentHeight};
+        else if(analysis.objectMode&&targetBounds&&["layer","selection"].includes(task.kind)&&task.bounds&&task.documentWidth&&task.documentHeight)
+            options.patch={bounds:task.bounds,width:task.documentWidth,height:task.documentHeight,fit:true};
         const previous=entry.placement;
         const replacePlacement=previous ? {documentId:previous.documentId,layerId:previous.layerId,name:previous.name} : null;
         const reply=await host("placeElements",[job.nativePath,previous?.documentId||task.documentId||0,w,h,parts,...layerInfo(task,task.id),
@@ -2517,80 +2526,143 @@ async function placeElementRegions(entry, analysis, regions) {
         for(const file of files)try {disk.unlinkSync(file);}catch(error){console.warn(error.message);}
     }
 }
+async function readObjectAnalysis(entry,repaired=false){
+    // A reference image is useful for changed-object proposals, but is not
+    // required for separating objects already present in a generated frame.
+    try{return await readPlacementAnalysis(entry,repaired);}
+    catch(_){
+        const image=await loadLocalImage(path.join(entry.job.nativePath,repaired?"repair-result.png":"result.png"));
+        const w=image.naturalWidth,h=image.naturalHeight,factor=Math.min(1,850/Math.max(w,h));
+        const aw=Math.max(1,Math.round(w*factor)),ah=Math.max(1,Math.round(h*factor));
+        const c=document.createElement("canvas");c.width=aw;c.height=ah;
+        const g=c.getContext("2d");g.drawImage(image,0,0,aw,ah);
+        return {result:image,w,h,aw,ah,after:g.getImageData(0,0,aw,ah).data,mask:null,fraction:1,repaired};
+    }
+}
 function showElementEditor(entry,analysis) {
     const dialog=$("elementDialog"),canvas=$("elementCanvas"),ctx=canvas.getContext("2d");
-    const {aw,ah,mask,fraction,result}=analysis;
-    const detected=mask && fraction<.35?PSBridgeElements.components(mask,aw,ah):{ids:null,regions:[]};
-    analysis.ids=detected.ids;
-    let boxes=detected.regions.map((box,i)=>({...box,name:PSBridgeElements.describe(box,aw,ah)+" "+(i+1)}));
-    let drag=null;
-    canvas.width=aw;canvas.height=ah;
-    const status=$("elementStatus"),list=$("elementList");
-    status.textContent=boxes.length?"可修改图层名称。相连元素可移除原候选，再分别拖框。"
-        :"画面变化较广或无法自动分离。可在图上拖框，分别指定要保留的元素。";
+    const {aw:w,ah:h,result}=analysis,P=PSBridgeElements;
+    const pixels=analysis.after,originalDifference=analysis.mask?.slice();
+    let ids=new Int32Array(w*h),names=new Map(),next=1,selected=0,points=[],brush=null,busy=false,undo=null;
+    let boxes=[];
+    canvas.width=w;canvas.height=h;
+    const status=$("elementStatus"),list=$("elementList"),apply=$("elementApply");
+    const toolbar=$("elementTools"),mode=$("elementMode"),tol=$("elementTolerance"),radius=$("elementRadius");
+    const snapshot=()=>{undo={ids:ids.slice(),names:new Map(names),selected,next}};
+    const restore=()=>{if(!undo||busy)return;({ids,names,selected,next}=undo);undo=null;points=[];render()};
+    const maskColor=id=>id===selected?[70,160,255]:[25+(id*43)%180,80+(id*71)%150,45+(id*97)%180];
     const draw=()=>{
-        ctx.clearRect(0,0,aw,ah);
-        ctx.drawImage(result,0,0,aw,ah);
-        const show=box=>{
-            ctx.fillStyle="rgba(47,113,236,.15)";
-            ctx.fillRect(box.x1,box.y1,box.x2-box.x1,box.y2-box.y1);
-            ctx.strokeStyle="#b6dbff";ctx.lineWidth=Math.max(2,aw/220);
-            ctx.strokeRect(box.x1,box.y1,box.x2-box.x1,box.y2-box.y1);
-        };
-        boxes.forEach(show);
-        if(drag && drag.box) show(drag.box);
+        ctx.clearRect(0,0,w,h);ctx.drawImage(result,0,0,w,h);
+        const image=ctx.getImageData(0,0,w,h);
+        for(let i=0;i<ids.length;i++){
+            const id=ids[i];if(!id)continue;
+            const rgb=maskColor(id),a=id===selected?.50:.27,j=i*4;
+            for(let k=0;k<3;k++) image.data[j+k]=Math.round(image.data[j+k]*(1-a)+rgb[k]*a);
+        }
+        ctx.putImageData(image,0,0);
+        if(points.length){ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);for(const p of points.slice(1))ctx.lineTo(p.x,p.y);ctx.strokeStyle="#b6dbff";ctx.lineWidth=Math.max(2,w/230);ctx.stroke();}
     };
     const render=()=>{
-        draw();
-        list.replaceChildren();
-        $("elementApply").disabled=!boxes.length;
-        boxes.forEach((box,index)=>{
-            const row=document.createElement("div"),name=document.createElement("input"),remove=document.createElement("button");
-            row.className="row";
-            name.value=box.name;name.setAttribute("aria-label","第 "+(index+1)+" 个图层的名称");
-            name.oninput=()=>{box.name=name.value;};
-            remove.type="button";remove.textContent="移除";
-            remove.onclick=()=>{boxes.splice(index,1);render();};
-            row.append(name,remove);list.appendChild(row);
-        });
-    };
-    const point=event=>{
-        const r=canvas.getBoundingClientRect();
-        const scale=Math.min(r.width/aw,r.height/ah);
-        return {x:Math.max(0,Math.min(aw,Math.round((event.clientX-r.left-(r.width-aw*scale)/2)/scale))),
-            y:Math.max(0,Math.min(ah,Math.round((event.clientY-r.top-(r.height-ah*scale)/2)/scale)))};
-    };
-    canvas.onpointerdown=event=>{drag={start:point(event)};canvas.setPointerCapture(event.pointerId);};
-    canvas.onpointermove=event=>{
-        if(!drag)return;
-        const a=drag.start,b=point(event);
-        drag.box={x1:Math.min(a.x,b.x),x2:Math.max(a.x,b.x),y1:Math.min(a.y,b.y),y2:Math.max(a.y,b.y)};
+        boxes=P.regionsOf(ids,w,h);
+        if(!boxes.some(b=>b.id===selected))selected=boxes[0]?.id||0;
+        list.replaceChildren();apply.disabled=busy||!boxes.length;
+        for(const b of boxes){
+            if(!names.has(b.id))names.set(b.id,"物体 "+b.id);
+            const row=document.createElement("div"),choose=document.createElement("button"),name=document.createElement("input"),remove=document.createElement("button");
+            row.className="row";choose.type="button";choose.textContent=selected===b.id?"已选":"选择";choose.disabled=busy||selected===b.id;
+            choose.onclick=()=>{selected=b.id;render()};
+            name.value=names.get(b.id);name.setAttribute("aria-label","物体 "+b.id+" 的图层名称");name.oninput=()=>names.set(b.id,name.value);name.disabled=busy;
+            remove.type="button";remove.textContent="移除";remove.disabled=busy;
+            remove.onclick=()=>{snapshot();for(let i=0;i<ids.length;i++)if(ids[i]===b.id)ids[i]=0;names.delete(b.id);render()};
+            row.append(choose,name,remove);list.appendChild(row);
+        }
         draw();
     };
-    canvas.onpointercancel=()=>{drag=null;draw();};
-    canvas.onpointerup=()=>{
-        const box=drag?.box;
-        drag=null;
-        if(box && box.x2-box.x1>=4 && box.y2-box.y1>=4)boxes.push({...box,name:PSBridgeElements.describe(box,aw,ah)+" "+(boxes.length+1)});
+    const detect=(changed=false,keepUndo=true)=>{
+        if(busy)return;
+        if(keepUndo)snapshot();
+        const proposal=changed?{mask:originalDifference,kind:"difference"}:P.objectMask(pixels,w,h,+tol.value);
+        const mask=proposal.mask;
+        const result=mask?P.objectComponents(mask,pixels,w,h,+tol.value):{ids:new Int32Array(w*h),regions:[]};
+        ids=result.ids;const kept=new Set(result.regions.map(b=>b.id));
+        for(let i=0;i<ids.length;i++)if(!kept.has(ids[i]))ids[i]=0;
+        names=new Map();next=result.regions.reduce((n,b)=>Math.max(n,b.id+1),1);selected=0;points=[];
+        status.textContent=result.regions.length?"已生成 "+result.regions.length+" 个轮廓候选，可逐物体修边、移除或合并。"
+            :"背景复杂或没有独立候选。请点选相近颜色或沿真实轮廓描绘，不会按矩形输出。";
         render();
+    };
+    const point=e=>{
+        const r=canvas.getBoundingClientRect(),scale=Math.min(r.width/w,r.height/h);
+        return {x:Math.max(0,Math.min(w-1,Math.round((e.clientX-r.left-(r.width-w*scale)/2)/scale))),
+            y:Math.max(0,Math.min(h-1,Math.round((e.clientY-r.top-(r.height-h*scale)/2)/scale)))};
+    };
+    const addMask=(mask,id)=>{
+        for(let i=0;i<mask.length;i++)if(mask[i]&&pixels[i*4+3])ids[i]=id;
+        selected=id;render();
+    };
+    const paint=p=>{
+        const r=Math.max(1,+radius.value||1);
+        for(let y=Math.max(0,p.y-r);y<=Math.min(h-1,p.y+r);y++)
+            for(let x=Math.max(0,p.x-r);x<=Math.min(w-1,p.x+r);x++)if((x-p.x)**2+(y-p.y)**2<=r*r){
+                const i=y*w+x;if(mode.value==="erase"){if(ids[i]===selected)ids[i]=0;}
+                else if(pixels[i*4+3])ids[i]=selected;
+            }
+    };
+    const stroke=p=>{const n=Math.max(1,Math.ceil(Math.hypot(p.x-brush.x,p.y-brush.y)));
+        for(let j=1;j<=n;j++)paint({x:Math.round(brush.x+(p.x-brush.x)*j/n),y:Math.round(brush.y+(p.y-brush.y)*j/n)});
+        brush=p;draw();
+    };
+    canvas.onpointerdown=e=>{
+        if(busy)return;const p=point(e),id=ids[p.y*w+p.x];
+        if(mode.value==="select"){if(id){selected=id;render()}return;}
+        if(mode.value==="merge"){
+            if(!selected||!id||id===selected)return;
+            snapshot();for(let i=0;i<ids.length;i++)if(ids[i]===id)ids[i]=selected;names.delete(id);render();return;
+        }
+        if(mode.value==="grow"){
+            snapshot();addMask(P.regionAt(pixels,w,h,p.x,p.y,+tol.value),next++);return;
+        }
+        canvas.setPointerCapture(e.pointerId);
+        snapshot();
+        if(mode.value==="outline"){points=[p];draw();return;}
+        if(!selected&&mode.value==="paint")selected=next++;
+        if(selected){brush=p;paint(p);draw();}
+    };
+    canvas.onpointermove=e=>{
+        if(busy)return;
+        if(points.length){points.push(point(e));draw();}
+        else if(brush)stroke(point(e));
+    };
+    canvas.onpointercancel=()=>{if(!busy&&(points.length||brush)){brush=null;points=[];restore()}};
+    canvas.onpointerup=e=>{
+        if(busy)return;
+        if(points.length){points.push(point(e));const path=points;points=[];addMask(P.polygonMask(path,w,h),next++);}
+        else if(brush){stroke(point(e));brush=null;render();}
     };
     return new Promise(resolve=>{
-        let layers=null,busy=false;
-        window.PSStudio?.elements(canvas,analysis,()=>boxes,b=>{boxes=b;render()},point);
-        dialog.onclose=()=>resolve(layers);
-        dialog.oncancel=event=>{if(busy)event.preventDefault();};
-        $("elementClear").onclick=()=>{if(!busy){boxes=[];render();}};
-        $("elementCancel").onclick=()=>{if(!busy)dialog.close();};
-        $("elementApply").onclick=async()=>{
-            busy=true;
-            $("elementApply").disabled=true;
-            const request=boxes.map(box=>({...box}));
-            status.textContent="正在建立 Photoshop 图层…";
-            try { layers=await placeElementRegions(entry,analysis,request);dialog.close(); }
-            catch(error){status.textContent=error.message;render();}
-            finally {busy=false;}
+        let layers=null;
+        dialog.onclose=()=>{points=[];brush=null;resolve(layers);};
+        dialog.oncancel=e=>{if(busy)e.preventDefault()};
+        $("elementDetect").onclick=()=>detect(false);
+        const diff=$("elementDifference");diff.disabled=!originalDifference||analysis.fraction>=.35;diff.onclick=()=>detect(true);
+        $("elementUndo").onclick=restore;
+        $("elementClear").onclick=()=>{if(!busy){snapshot();ids.fill(0);names.clear();render();}};
+        $("elementCancel").onclick=()=>{if(!busy)dialog.close()};
+        apply.onclick=async()=>{
+            busy=true;render();toolbar.querySelectorAll("button,input,select").forEach(e=>e.disabled=true);
+            $("elementClear").disabled=$("elementCancel").disabled=true;
+            status.textContent="正在建立透明独立 Photoshop 图层…";
+            const mask=Uint8Array.from(ids,id=>id?1:0);
+            const request=boxes.map(b=>({...b,name:names.get(b.id)}));
+            try{
+                layers=await placeElementRegions(entry,{...analysis,mask,ids,objectMode:true,selection:null},request);
+                dialog.close();
+            }catch(e){status.textContent=e.message;render();}
+            finally{busy=false;toolbar.querySelectorAll("button,input,select").forEach(e=>e.disabled=false);
+                diff.disabled=!originalDifference||analysis.fraction>=.35;$("elementClear").disabled=$("elementCancel").disabled=false;render();}
         };
-        render();
+        mode.value="select";detect(false,false);
+        if(!boxes.length&&originalDifference&&analysis.fraction<.35)detect(true,false);
         dialog.showModal();
     });
 }
@@ -2621,6 +2693,22 @@ function showCacheFeedback(){
 function previewPlacement(entries, action = "") {
     const dialog = $("placementPreview");
     const image = $("previewImage");
+    const viewport=$("previewViewport"), zoom=$("previewZoom"), reset=$("previewZoomReset");
+    function setZoom(value){
+        const oldX=viewport.scrollLeft,oldY=viewport.scrollTop,previous=+zoom.dataset.previous||100;
+        zoom.value=String(Math.max(100,Math.min(400,value)));
+        image.style.width=zoom.value+"%"; image.style.height=zoom.value+"%";
+        viewport.scrollLeft=(oldX+viewport.clientWidth/2)*+zoom.value/previous-viewport.clientWidth/2;
+        viewport.scrollTop=(oldY+viewport.clientHeight/2)*+zoom.value/previous-viewport.clientHeight/2;
+        zoom.dataset.previous=zoom.value;
+    }
+    zoom.oninput=()=>setZoom(+zoom.value); reset.onclick=()=>setZoom(100);
+    viewport.onwheel=e=>{e.preventDefault();setZoom(+zoom.value-Math.sign(e.deltaY)*10)};
+    let drag;
+    viewport.onpointerdown=e=>{if(e.button!==0)return;drag={x:e.clientX,y:e.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};viewport.setPointerCapture(e.pointerId)};
+    viewport.onpointermove=e=>{if(drag){viewport.scrollLeft=drag.left+drag.x-e.clientX;viewport.scrollTop=drag.top+drag.y-e.clientY}};
+    viewport.onpointerup=viewport.onpointercancel=()=>{drag=null};
+    setZoom(100);
     const choice = $("previewChoice");
     const confirm = $("confirmPlacement");
     const later = $("deferPlacement");
@@ -2803,8 +2891,7 @@ function previewPlacement(entries, action = "") {
             setBusy(true);
             $("previewError").textContent = "正在分析新增元素…";
             try {
-                const analysis = await readPlacementAnalysis(entry,hasRepair(entry));
-                if (!analysis.mask) throw Error("原画面与成图比例不同，无法准确分离新增元素。");
+                const analysis = await readObjectAnalysis(entry,hasRepair(entry));
                 $("previewError").textContent = "";
                 const inserted = await showElementEditor(entry,analysis);
                 if (!inserted) return;
@@ -3130,7 +3217,7 @@ async function generateTask(optimizing, action, source, batch=null) {
         throw Error("请先识别当前图层的角色，或在角色栏输入角色名。");
     }
     const materials = sourceMaterials(source);
-    const referenceFiles = !action && materials.local ? references.slice() : [];
+    const referenceFiles = !action && materials.local ? references.filter(f=>(studio?.weightOf?.(f)??50)>0) : [];
     const typed = batch?.prompt ?? $("prompt").value;
     // Snapshot the name with the text, before bridge checks or PS capture can yield.
     const presetName = !materials.prompt || optimizing ? "" : appliedPreset || matchingPresetName(typed);
@@ -3138,14 +3225,15 @@ async function generateTask(optimizing, action, source, batch=null) {
     let prompt = action === "identify" || characterWriting ? "" : materials.prompt || action ? requirements : "根据提供的参考素材处理，保留主体、构图、色彩和风格。";
     if (!action && materials.prompt && !requirements) throw Error("已勾选提示词，请填写提示词。");
     if (!action && !linked && !Object.values(materials).some(Boolean)) throw Error("请至少勾选一种素材。");
-    if (!action && materials.local && !referenceFiles.length) {
+    if (!action && materials.local && !referenceFiles.length && references.length && !materials.prompt && !materials.layer && !materials.selection)throw Error("请将至少一张参考图的强度调到 0 以上。");
+    if (!action && materials.local && !references.length) {
         throw Error("请在下方添加至少一张参考图。");
     }
     const model = $("imageProvider").value === "codex" ? $("model").value || "default" : "default";
     const serviceField = $(optimizing ? "optimizeProvider" : "imageProvider");
     const provider = serviceField.value;
     const jimengUrls = provider === "jimeng" ? $("jimengUrls").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean) : undefined;
-    if (provider === "jimeng" && (materials.layer || materials.selection || materials.local || !materials.prompt))
+    if (provider === "jimeng" && (materials.layer || materials.selection || referenceFiles.length || !materials.prompt))
         throw Error("即梦官方 API 请选「仅提示词」并按需填写参考图网址。图层及本地文件请用即梦网页端或兼容 API。");
     if (!provider) throw Error("请选择可用的 AI 供应商。");
     const bridge = await checkBridge(provider === "codex");
@@ -3301,6 +3389,7 @@ async function generateTask(optimizing, action, source, batch=null) {
                         show("已保留输入中的内容，新结果可在对比记录中回填。");return;
                     }
                     $("prompt").value = state.optimizedPrompt;
+                    studio?.syncPromptVersion?.();
                     saveDraft();
                     selectTab("generate");
                     revealField("prompt");
@@ -3736,7 +3825,6 @@ function renderMoves(list, visible, move, addLabel) {
     });
 }
 $("orderGroup").onchange = renderOrder;
-bind("sortPanel",()=>{ $("orderSearch").value=""; filterOrderGroups(); $("orderDialog").showModal(); });
 bind("orderDone",()=>$("orderDialog").close());
 bind("orderReset",()=>{
     const {ids,order,apply} = groups.get($("orderGroup").value);
@@ -3751,7 +3839,6 @@ function openPageOrder(page) {
     $("orderDialog").showModal();
     $("orderList").scrollTop=0;
 }
-bind("pageSort",()=>openPageOrder(document.querySelector('.tabs [aria-selected="true"]').getAttribute("aria-controls")));
 function installCardGrips(page) {
     const {nodes,ids,labels,order,apply}=groups.get(page);
     const main=$("panelContent");
@@ -3820,7 +3907,7 @@ function installAppleUX() {
         promptEl.addEventListener("input", updateCounter);
         $("clearPrompt")?.addEventListener("click", () => requestAnimationFrame(updateCounter));
         promptEl.addEventListener("keydown", e => {
-            if(e.isComposing||e.keyCode===229||typingChinese(promptEl))return;
+            if(compositionShortcut(e))return;
             if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !$("run").disabled && !document.querySelector("dialog[open]")) {
                 e.preventDefault();
                 $("run").click();
@@ -3847,6 +3934,36 @@ function installAppleUX() {
 }
 installAppleUX();
 installPanelDesign();
+
+// CEP is not guaranteed to display the browser's native title tooltip.
+(function installSectionHelp(){
+    const tip=document.createElement("div");
+    tip.className="section-help-tip"; tip.setAttribute("role","tooltip"); tip.hidden=true;
+    let active=null;
+    function hide(){tip.hidden=true;active=null;}
+    function show(button){
+        const description=button.getAttribute("aria-label");
+        if(!description)return;
+        active=button;
+        (button.closest("dialog[open]")||document.body).appendChild(tip);
+        tip.textContent=description;
+        tip.style.left="0px";tip.style.top="0px";tip.hidden=false;
+        const r=button.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight;
+        const x=Math.max(8,Math.min(r.left,innerWidth-w-8));
+        const y=r.bottom+h+10<=innerHeight?r.bottom+7:Math.max(8,r.top-h-7);
+        tip.style.left=x+"px";tip.style.top=y+"px";
+    }
+    for(const button of document.querySelectorAll(".section-help")){
+        button.removeAttribute("title");
+        button.addEventListener("mouseenter",()=>show(button));
+        button.addEventListener("mouseleave",hide);
+        button.addEventListener("focus",()=>{if(button.matches(":focus-visible"))show(button);});
+        button.addEventListener("blur",hide);
+        button.addEventListener("click",event=>{event.preventDefault();event.stopPropagation();});
+    }
+    window.addEventListener("resize",hide);
+    document.addEventListener("scroll",()=>{if(active)hide();},true);
+})();
 
 
 

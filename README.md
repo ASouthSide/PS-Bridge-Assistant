@@ -1,8 +1,26 @@
 # PS Bridge
 
-[下载 1.0.0.6beta 安装包 · Windows x64](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.6beta/PS-Bridge-1.0.0.6beta-win-x64.exe) · [版本说明与 SHA256 校验](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.6beta)
+[下载 1.0.0.7beta 安装包 · Windows x64](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7beta/PS-Bridge-1.0.0.7beta-win-x64.exe) · [版本说明与 SHA256 校验](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.7beta)
 
-### 1.0.0.6beta · 生成强度、透明特效与照片追色
+### 1.0.0.7beta · 交互、人物辉光与 Gemini App
+
+- 原桌面助手保留，新增可拖动悬浮球及右键菜单；优化高 DPI 布局、中文输入与问号悬停说明。
+- 成图放大、原图对比、生成并置入、智能对象及自定义批量；提示词原文与优化版可以来回切换。
+- 实物拆层使用可编辑蒙版，输出各自的透明图层；复杂背景需人工精修。
+- 人物轮廓辉光在本机实时预览，颜色、强度、半径、形状、光向和画笔均可调；输出独立滤色层，不上传 AI。保留 AI 追色，取消场照亮暗调与调色配方功能。
+- 修复 Gemini App 静默出图及新版图片回传，隔离后台进程。须先从托盘完全退出普通 Gemini；失败后先检查原会话，防止重复提交。
+- 保留已有八灯打光、参考图强度和 API 设置迁移机制。
+
+[使用指南](操作指南.md) · [照片效果详细说明](docs/photo-effects.md) · [开发与验证说明](docs/independent-development.md)
+
+### 1.0.0.6beta · 八灯打光与参考图强度
+
+- 在「生成 → 图层调整 → 3D 自主打光」布置最多 8 盏灯。拖动灯点实时预览，按位置自动调整亮度与光斑大小。每盏灯可独立设置颜色、形状、柔光附件、高度和旋转角度。
+- 使用照片明暗估算表面起伏，在本机渲染。确认后在原图层上方新建像素图层。限 4000 万像素以内的 RGB 照片，不模拟真实三维遮挡。
+- 「参考图 → 本地参考图」可为每张图片设置 0–100 强度。0 跳过，50 标准，100 优先参考。非零权重通过提示词传达，实际效果取决于模型。
+
+八灯打光和参考图强度为本次合并后保留的功能。[查看 1.0.0.6beta 历史版](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.6beta)
+
 
 升级前请先保存工作，关闭 Photoshop，并从系统托盘退出 PS Bridge，避免面板辅助程序占用安装文件。运行安装包，沿用原程序位置和交接目录，即可保留已有配置。
 

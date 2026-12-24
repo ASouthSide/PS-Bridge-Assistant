@@ -200,7 +200,7 @@ $logo.Add_Paint({
     $eventArgs.Graphics.DrawIcon($brandIcon, $sender.ClientRectangle)
 })
 $navigation.Controls.Add($logo)
-$bridgeVersion = if ($BridgeWindow) { [Windows.Forms.Application]::ProductVersion } else { '1.0.0.6beta' }
+$bridgeVersion = if ($BridgeWindow) { [Windows.Forms.Application]::ProductVersion } else { '1.0.0.7beta' }
 $brand = Add-Label 'PS Bridge' 48 12 137 25 $navigation
 $brandVersion = Add-Label ("v"+$bridgeVersion) 48 37 137 20 $navigation
 $brandVersion.Font = $smallFont
@@ -232,10 +232,14 @@ $openButton = Add-Button '交接目录' 8 170 171 $navigation
 Set-NavigationItem $openButton 0xE8B7
 $apiButton = Add-Button 'API 设置' 8 622 171 $navigation
 Set-NavigationItem $apiButton 0xE713
-$apiButton.Anchor = 'Bottom, Left'
+$apiButton.Anchor = 'Top, Left'
 
 $title = Add-Label '运行概览' 22 14 110 42
 $title.Font = $displayFont
+$overviewHelp = Add-Label '？' 136 20 28 28
+$overviewHelp.Cursor = [Windows.Forms.Cursors]::Help
+$overviewHelp.AccessibleName='运行概览说明'
+$overviewHelp.ForeColor=$theme.Muted
 $detection = Add-Label '自动检测已开启' 724 20 178 32
 $detection.Anchor = 'Top, Right'
 $detection.TextAlign = 'MiddleRight'
@@ -376,6 +380,7 @@ $directoryLabel.Anchor = 'Top, Left, Right'
 $directoryLabel.AutoEllipsis = $true
 $directoryLabel.ForeColor = $theme.Muted
 $tooltip = New-Object Windows.Forms.ToolTip
+$tooltip.SetToolTip($overviewHelp,'显示桥接后台、Photoshop 连接和本机用量。关闭桌面窗口不会退出后台。')
 $tooltip.SetToolTip($appUsage,'查看 Gemini App 用量')
 $tooltip.SetToolTip($directoryLabel, "浏览交接目录 · $root")
 $tooltip.SetToolTip($appUsage, '在 Gemini 的设置中查看用量限制')
@@ -755,7 +760,7 @@ $directoryLabel.Add_Click({ $openButton.PerformClick() })
 [BridgeGlass]::Round($workspace,18,$false)
 [BridgeGlass]::Round($gallery,18,$false)
 [BridgeGlass]::Round($selectionBar,2,$false)
-$styleButton=Add-Button '晴蓝' 136 17 90
+$styleButton=Add-Button '晴蓝' 174 17 90
 $styleButton.AccessibleName='切换晴蓝和暖雾主题'
 $tooltip.SetToolTip($styleButton,'点击切换主题，Shift + 点击切换磨砂效果')
 function Save-BridgeDesign([bool]$native,[bool]$frost) {
@@ -831,6 +836,8 @@ $styleButton.Add_Click({
 })
 Update-DesignView
 [BridgeGlass]::Style($form)
+# Reflow the full, user-ordered sidebar after WinForms DPI scaling.
+Set-NavigationOrder
 
 Set-HomeModules
 $apiButton.Add_Click({
@@ -864,9 +871,20 @@ function Show-BridgeWindow {
     $form.Activate()
 }
 
+# The shortcut is not a modal dialog and must not block restart or exit.
+function Get-BridgeDialogCount {
+    @([Windows.Forms.Application]::OpenForms | Where-Object { $_ -ne $form -and $_ -isnot [BridgeFloatBall] }).Count
+}
+
+function Switch-BridgeWindow {
+    if ($script:trayAction -or (Get-BridgeDialogCount) -gt 0) { return }
+    if ($form.Visible -and $form.WindowState -ne 'Minimized') { $form.Hide() }
+    else { Show-BridgeWindow }
+}
+
 function Start-TrayAction([string]$action) {
     if ($script:trayAction) { return }
-    if ([Windows.Forms.Application]::OpenForms.Count -gt 1) {
+    if ((Get-BridgeDialogCount) -gt 0) {
         $tray.ShowBalloonTip(3500,'PS Bridge','请先完成并关闭当前设置或预览窗口。',[Windows.Forms.ToolTipIcon]::Info)
         return
     }
@@ -884,7 +902,7 @@ function Update-TrayAction {
     $now = [DateTimeOffset]::UtcNow
     try {
         if (!(Test-BridgeLock) -and (!$script:launchProcess -or $script:launchProcess.HasExited)) {
-            if ([Windows.Forms.Application]::OpenForms.Count -gt 1) { return }
+            if ((Get-BridgeDialogCount) -gt 0) { return }
             $script:restartBridge = $action.name -eq 'Restart'
             $timer.Stop()
             [Windows.Forms.Application]::Exit()
@@ -913,6 +931,7 @@ function Update-TrayAction {
 
 $tray = $null
 $trayMenu = $null
+$floatBall = $null
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 1000
 $timer.Add_Tick({
@@ -920,7 +939,7 @@ $timer.Add_Tick({
         Update-TrayAction
         if ($script:trayAction) { return }
     }
-    if ($BridgeWindow -and !$BridgeTest -and [Windows.Forms.Application]::OpenForms.Count -eq 1 -and [BridgeDirectory]::Changed($root)) {
+    if ($BridgeWindow -and !$BridgeTest -and (Get-BridgeDialogCount) -eq 0 -and [BridgeDirectory]::Changed($root)) {
         Start-TrayAction 'Restart'
         return
     }
@@ -981,16 +1000,24 @@ try {
         }
     })
     $tray.Visible = $true
+    if(!$BridgeTest){
+        $floatBall = [BridgeFloatBall]::new((Join-Path $PSScriptRoot 'panel/panel-icon.png'))
+        $floatBall.ShortcutMenu = $trayMenu
+        $floatBall.Add_ToggleRequested({ Switch-BridgeWindow })
+        $tooltip.SetToolTip($floatBall,'点击打开或关闭 PS Bridge 桌面窗口，拖动移动，右键菜单')
+    }
     if($StartInTray){$form.Opacity=0}
     Request-CodexUsageRefresh
     $timer.Start()
     $form.Add_Shown({
         if($startButton.Enabled -and !(Test-BridgeLock)){$startButton.PerformClick()}
         if($StartInTray){$form.Hide();$form.Opacity=1}
+        if(!$BridgeTest -and $floatBall -and !$floatBall.Visible){$floatBall.Show()}
         if($Tutorial){Show-BridgeGuide}
     })
     if ($BridgeWindow) { [BridgeApplication]::RunWindow($form) } else { [Windows.Forms.Application]::Run($form) }
 } finally {
+    if ($floatBall) { $floatBall.Dispose() }
     if ($tray) { $tray.Dispose() }
     if ($trayMenu) { $trayMenu.Dispose() }
     if ($showWindowEvent) { $showWindowEvent.Dispose() }

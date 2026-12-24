@@ -178,7 +178,8 @@ function Show-OrderSettings($owner) {
     }
     $scopeBox.Add_SelectedIndexChanged({ Show-OrderList 0 })
     $orderList.MoveRow=[Action[int,int]]{param($from,$to) Move-LayoutItem ($to-$from)}
-    $orderSearch.Field.Add_TextChanged({
+    function Update-OrderSearch {
+        if($orderSearch.Field.Composing){return}
         $query=$orderSearch.Field.Text.Trim()
         if(!$query){Show-OrderList 0;return}
         foreach($key in $scopeKeys){
@@ -194,7 +195,9 @@ function Show-OrderSettings($owner) {
             }
         }
         $orderHint.Text='没有匹配的分组或选项。'
-    })
+    }
+    $orderSearch.Field.Add_TextChanged({ Update-OrderSearch })
+    $orderSearch.Field.Add_CompositionChanged({ if(!$orderSearch.Field.Composing){Update-OrderSearch} })
     $moveUp.Add_Click({ Move-LayoutItem -1 })
     $moveDown.Add_Click({ Move-LayoutItem 1 })
     $defaultsButton.Add_Click({ Move-LayoutItem 0 })
