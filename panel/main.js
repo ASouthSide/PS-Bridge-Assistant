@@ -3,7 +3,7 @@ const disk = node.require("fs");
 const path = node.require("path");
 const buffers = node.require("buffer").Buffer;
 const formats = { binary: "binary" };
-const panelVersion = "1.0.0.7beta";
+const panelVersion = "1.0.0.7";
 const taskIdPattern = /^(?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$/;
 function newTaskId() {
     return "PSB-" + Date.now() + "-" + node.require("crypto").randomBytes(8).toString("hex");
@@ -2591,10 +2591,15 @@ function showElementEditor(entry,analysis) {
             :"背景复杂或没有独立候选。请点选相近颜色或沿真实轮廓描绘，不会按矩形输出。";
         render();
     };
-    const point=e=>{
-        const r=canvas.getBoundingClientRect(),scale=Math.min(r.width/w,r.height/h);
-        return {x:Math.max(0,Math.min(w-1,Math.round((e.clientX-r.left-(r.width-w*scale)/2)/scale))),
-            y:Math.max(0,Math.min(h-1,Math.round((e.clientY-r.top-(r.height-h*scale)/2)/scale)))};
+    const point=(e,start=false)=>{
+        const r=canvas.getBoundingClientRect();
+        const scale=Math.min(r.width*canvas.clientWidth/canvas.offsetWidth/w,r.height*canvas.clientHeight/canvas.offsetHeight/h);
+        const x=(e.clientX-r.left-(r.width-w*scale)/2)/scale,y=(e.clientY-r.top-(r.height-h*scale)/2)/scale;
+        // Ignore the margins of an object-fit:contain canvas, but allow a stroke to reach its edges.
+        if(start&&(x<0||y<0||x>=w||y>=h))return null;
+        // Polygon vertices mark pixel boundaries, including the bottom and right edges.
+        if(mode.value==="outline")return {x:Math.max(0,Math.min(w,x)),y:Math.max(0,Math.min(h,y))};
+        return {x:Math.max(0,Math.min(w-1,Math.floor(x))),y:Math.max(0,Math.min(h-1,Math.floor(y)))};
     };
     const addMask=(mask,id)=>{
         for(let i=0;i<mask.length;i++)if(mask[i]&&pixels[i*4+3])ids[i]=id;
@@ -2613,7 +2618,9 @@ function showElementEditor(entry,analysis) {
         brush=p;draw();
     };
     canvas.onpointerdown=e=>{
-        if(busy)return;const p=point(e),id=ids[p.y*w+p.x];
+        if(busy||e.button!==0||!e.isPrimary)return;
+        const p=point(e,true);if(!p)return;
+        const id=ids[p.y*w+p.x];
         if(mode.value==="select"){if(id){selected=id;render()}return;}
         if(mode.value==="merge"){
             if(!selected||!id||id===selected)return;
@@ -2629,13 +2636,13 @@ function showElementEditor(entry,analysis) {
         if(selected){brush=p;paint(p);draw();}
     };
     canvas.onpointermove=e=>{
-        if(busy)return;
+        if(busy||!e.isPrimary)return;
         if(points.length){points.push(point(e));draw();}
         else if(brush)stroke(point(e));
     };
-    canvas.onpointercancel=()=>{if(!busy&&(points.length||brush)){brush=null;points=[];restore()}};
+    canvas.onpointercancel=e=>{if(e.isPrimary&&!busy&&(points.length||brush)){brush=null;points=[];restore()}};
     canvas.onpointerup=e=>{
-        if(busy)return;
+        if(busy||!e.isPrimary)return;
         if(points.length){points.push(point(e));const path=points;points=[];addMask(P.polygonMask(path,w,h),next++);}
         else if(brush){stroke(point(e));brush=null;render();}
     };

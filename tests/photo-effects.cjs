@@ -19,6 +19,11 @@ assert(at(wide,1,5)>at(soft,1,5)&&at(soft,2,5)>at(rim,2,5),"shape changes fallof
 const brushData=new Uint8Array(w*h);for(let y=0;y<h;y++)for(let x=0;x<7;x++)brushData[y*w+x]=255;
 const brushed=P.subjectGlowLayer(mask,w,h,{...opts,direction:0,brush:{data:brushData,width:w,height:h}},field);
 assert(at(brushed,4,5)>0&&at(brushed,10,5)===0,"local brush mask controls light direction");
+const globalBrush=(data,neutral=128)=>P.subjectGlowLayer(mask,w,h,{...opts,direction:0,brush:{data,width:3,height:1,neutral}},field);
+assert.deepEqual(globalBrush([128,128,128]),soft,"global brush neutral level preserves the base halo");
+const ramp=globalBrush([255,128,0]);
+assert(at(ramp,4,5)>at(soft,4,5)&&at(ramp,10,5)<at(soft,10,5),"brush resamples across full resolution");
+assert.throws(()=>globalBrush([128,128,128],0),/画笔蒙版/);
 assert(P.subjectGlowLayer(mask,w,h,{...opts,intensity:0},field).every(x=>x===0));
 assert.throws(()=>P.subjectGlowDistance(new Uint8Array(w*h),w,h));
 assert.throws(()=>P.subjectGlowDistance(new Uint8Array(w*h).fill(255),w,h));
@@ -29,7 +34,7 @@ console.log("PASS local subject rim light, inside/outside, direction, three shap
 // Exercise actual JSX method in a mock Photoshop host; no installed Photoshop needed.
 const fs=require("node:fs"),vm=require("node:vm");
 const jsx=fs.readFileSync("panel/photoshop.jsx","utf8");
-const impl=jsx.slice(jsx.indexOf("        applyGlow:function"),jsx.indexOf("        studioCurves:function"));
+const impl=jsx.slice(jsx.indexOf("        glowMaskSource:function"),jsx.indexOf("        studioCurves:function"));
 const layerResult={},target={id:55},history={};
 const d={id:11,activeLayer:target,width:{as:()=>100},height:{as:()=>80},activeHistoryState:history};
 let dup=0,close=0;
@@ -37,8 +42,16 @@ const copy={width:{as:()=>100},height:{as:()=>80},activeLayer:{duplicate(t,where
 const app={activeDocument:d,open(){return copy}};
 const ctx={app,run:f=>f(),checkSession:s=>assert.equal(s,"test"),File:class{},ElementPlacement:{PLACEBEFORE:"before"},BlendMode:{SCREEN:"screen"},SaveOptions:{DONOTSAVECHANGES:"none"}};
 const methods=vm.runInNewContext("({"+impl+"})",ctx);
+assert.equal(methods.glowMaskSource(11,55),"alpha");
+d.selection={bounds:[2,3,20,40]};
+assert.equal(methods.glowMaskSource(11,55),"selection");
+assert.throws(()=>methods.glowMaskSource(11,56));
 assert.throws(()=>methods.applyGlow(11,56,100,80,"test","test"));
 assert.equal(dup,0);
+copy.width.as=()=>99;
+assert.throws(()=>methods.applyGlow(11,55,100,80,"test","test"),/尺寸不一致/);
+assert.equal(close,1);assert.equal(dup,0);assert.equal(app.activeDocument,d);assert.equal(d.activeLayer,target);
+copy.width.as=()=>100;
 methods.applyGlow(11,55,100,80,"test","test");
-assert.equal(dup,1);assert.equal(close,1);assert.equal(layerResult.blendMode,"screen");assert.equal(d.activeLayer,layerResult);assert.equal(app.activeDocument,d);
+assert.equal(dup,1);assert.equal(close,2);assert.equal(layerResult.blendMode,"screen");assert.equal(d.activeLayer,layerResult);assert.equal(app.activeDocument,d);
 console.log("PASS mock JSX target guard and independent SCREEN layer");

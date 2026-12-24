@@ -150,16 +150,18 @@ function Update-Exchange([switch]$Force) {
                 $tile.Dispose()
             }
             $grid.AutoScrollPosition = [Drawing.Point]::Empty
+            # Tiles are created after the form has already been scaled for display DPI.
+            $dpi = [BridgeGlass]::Density
             for ($i=$browser.page*12; $i -lt $count -and $i -lt ($browser.page+1)*12; $i++) {
                 $file = $album.files[$i]
-                $tile = Add-Button $file.LastWriteTime.ToString('MM-dd  HH:mm:ss') 0 0 144 $grid
-                $tile.Height = 142
+                $tile = Add-Button $file.LastWriteTime.ToString('MM-dd  HH:mm:ss') 0 0 ([int](144*$dpi)) $grid
+                $tile.Height = [int](142*$dpi)
                 $tile.Tag = $file.FullName
                 $tile.Font = $smallFont
                 $tile.TextImageRelation = 'ImageAboveText'
                 $tile.FlatAppearance.BorderSize = 0
                 [BridgeGlass]::Round($tile,12,$true)
-                try { [void](Set-PreviewImage $tile $file 104) } catch { $tile.Text = '图片暂不可用'; $tile.Enabled = $false }
+                try { [void](Set-PreviewImage $tile $file ([int](104*$dpi))) } catch { $tile.Text = '图片暂不可用'; $tile.Enabled = $false }
                 $tooltip.SetToolTip($tile,(Format-BridgeTaskName $file.Name))
                 $tile.Add_Click({ Open-ExchangeResult $this.Tag })
             }

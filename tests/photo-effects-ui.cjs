@@ -27,15 +27,22 @@ await page.evaluate(async()=>{
     window.sent=0;window.testDoc=12;
     host=async(name,args)=>{
         if(name==="context")return "27.6|"+window.testDoc+"|100|40|sim";
-        if(name==="traceTarget")return "13|photo"; if(name==="glowMaskSource")return "selection";
+        if(name==="traceTarget"){
+            if(window.delayTarget>0&&--window.delayTarget===0)await new Promise(resolve=>window.resumeTarget=resolve);
+            return "13|photo";
+        }
+        if(name==="glowMaskSource")return window.maskMode||"selection";
         if(name==="applyTrace"){window.applied=args;return "ok"}
-        if(name==="applyGlow"){window.glowApplied=args;return "ok"}
+        if(name==="applyGlow"){
+            if(window.pausePlacement)await new Promise(resolve=>window.resumePlacement=resolve);
+            window.glowApplied=args;return "ok";
+        }
         throw Error("Unexpected host call "+name)
     };
     window.confirm=()=>window.allow===true;
     loadLocalImage=async()=>im;
     window.mockPhoto={
-        imgPick:async()=>({name:"sim.png",nativePath:"photo.png"}),scratch:fn=>fn({nativePath:"sim"}),sample:async(j,d,l,name)=>name==="mask.png"?mi:im,
+        imgPick:async()=>({name:"sim.png",nativePath:"photo.png"}),scratch:fn=>fn({nativePath:"sim"}),sample:async(j,d,l,name)=>name==="mask.png"?(window.alphaImage||mi):im,
         request:async(t,setup)=>{
             window.sent++;t.attachments=[];if(setup)await setup({nativePath:"sim"},t);window.photoRequest=t;
             return {result:{optimizedPrompt:JSON.stringify({channels:Array(3).fill([0,25,64,120,190,225,255])})}}
@@ -73,26 +80,74 @@ try{
     await page.getByLabel("辉光颜色",{exact:true}).evaluate(e=>{e.value="#00ff00";e.dispatchEvent(new Event("input"))});
     await page.waitForTimeout(100);
     const g=await read(56,20);assert(g[1]>g[0]);
+    const canvas=page.locator(".trace-preview");
+    await canvas.scrollIntoViewIfNeeded();
+    await canvas.hover();await page.mouse.down();
+    await set("辉光强度",55);
+    await page.waitForTimeout(100);
+    assert.deepEqual(await read(56,20),[23,23,23,255],"hold original while the preview refreshes");
+    await page.mouse.up();await page.waitForTimeout(100);assert((await read(56,20))[1]>23);
     await page.getByLabel("光晕形状",{exact:true}).selectOption("wide");
     await page.getByRole("checkbox",{name:"仅在画笔涂过处发光"}).check();
     await page.waitForTimeout(100);assert.deepEqual(await read(56,20),[23,23,23,255]);
     await page.getByLabel("画笔模式",{exact:true}).selectOption("add");
     await set("画笔大小",100);
-    const canvas=page.locator(".trace-preview");await canvas.scrollIntoViewIfNeeded();await page.waitForTimeout(450);
+    await canvas.scrollIntoViewIfNeeded();await page.waitForTimeout(450);
     const pos=await canvas.boundingBox();await page.mouse.move(pos.x+pos.width*.56,pos.y+pos.height*.5);
     await page.mouse.down();await page.mouse.move(pos.x+pos.width*.56,pos.y+pos.height*.65,{steps:4});await page.mouse.up();
     await page.waitForTimeout(120);
     assert((await read(56,20))[1]>23,"brush restores local light");
     await click("撤销一笔");await page.waitForTimeout(100);assert.equal((await read(56,20))[1],23);
     await page.getByRole("checkbox",{name:"仅在画笔涂过处发光"}).uncheck();
+    await page.waitForTimeout(100);
+    const base=await read(56,20);
+    const touch=async()=>{
+        await canvas.scrollIntoViewIfNeeded();
+        const bounds=await canvas.boundingBox();
+        await page.mouse.click(bounds.x+bounds.width*.565,bounds.y+bounds.height*.5125);
+        await page.waitForTimeout(100);
+    };
+    await touch();
+    assert((await read(56,20))[1]>base[1],"add brush brightens the existing halo in global mode");
+    await click("撤销一笔");await page.waitForTimeout(100);assert.deepEqual(await read(56,20),base);
+    await page.getByLabel("画笔模式",{exact:true}).selectOption("erase");
+    await touch();assert((await read(56,20))[1]<base[1],"erase brush dims the existing halo");
+    await click("重置画笔");await page.waitForTimeout(100);assert.deepEqual(await read(56,20),base);
     await page.evaluate(()=>window.testDoc=16);
     await click("确认生成辉光图层");assert.equal(await page.evaluate(()=>window.glowApplied),undefined);
-    await page.evaluate(()=>window.testDoc=12);
-    await click("确认生成辉光图层");await page.waitForFunction(()=>window.glowApplied);
+    await page.evaluate(()=>{window.testDoc=12;window.pausePlacement=true});
+    await click("确认生成辉光图层");await page.waitForFunction(()=>window.resumePlacement);
+    assert(await page.locator("#studioClose").isDisabled());
+    assert(await page.getByRole("slider",{name:"辉光强度"}).isDisabled());
+    await page.keyboard.press("Escape");
+    assert(await page.locator("#studioDialog").isVisible());
+    await page.evaluate(()=>{window.pausePlacement=false;window.resumePlacement()});
+    await page.waitForFunction(()=>window.glowApplied&&!$("studioDialog").open);
     assert.deepEqual(await page.evaluate(()=>window.glowApplied.slice(0,5)),[12,13,100,40,"sim"]);
+    await page.evaluate(()=>{window.maskMode="alpha";$("photoGlow").click()});
+    await page.waitForFunction(()=>$("studioNote").textContent.includes("覆盖整个画布"));
+    assert(await page.getByRole("button",{name:"确认生成辉光图层"}).isDisabled());
+    await page.evaluate(async()=>{
+        const c=document.createElement("canvas");c.width=100;c.height=40;
+        const g=c.getContext("2d");g.fillStyle="#111";g.fillRect(45,5,10,30);
+        const im=new Image();im.src=c.toDataURL();await im.decode();
+        window.alphaImage=im;
+    });
+    await click("读取 / 更新人物轮廓");
+    await page.waitForFunction(()=>$("studioNote").textContent.includes("透明轮廓"));
+    assert((await read(44,20))[3]>0);
+    assert.deepEqual(await read(49,20),[17,17,17,255]);
+    assert.deepEqual(await read(0,0),[0,0,0,0]);
+    await page.evaluate(()=>{window.delayTarget=2;window.glowApplied=null});
+    await click("确认生成辉光图层");
+    await page.waitForFunction(()=>window.resumeTarget);
+    await click("取消");
+    await page.evaluate(()=>window.resumeTarget());
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(()=>window.glowApplied),null,"cancel during target validation must stop placement");
     assert.equal(await page.evaluate(()=>window.sent),1);
     assert.deepEqual(errors,[]);
-    console.log("PASS recipe-free reference trace, AI consent, subject rim live color/shape/direction/brush, wrong-document guard and placement");
+    console.log("PASS reference trace, simulated consent, subject glow selection/alpha, compare, brush add/erase/reset/undo, placement and cancellation");
 }catch(e){console.error(await page.locator("#studioNote").textContent());throw e}
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

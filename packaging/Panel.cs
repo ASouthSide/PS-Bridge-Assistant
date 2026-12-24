@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 [assembly:System.Reflection.AssemblyTitle("PS Bridge")]
 [assembly:System.Reflection.AssemblyVersion("1.0.0.7")]
 [assembly:System.Reflection.AssemblyFileVersion("1.0.0.7")]
-[assembly:System.Reflection.AssemblyInformationalVersion("1.0.0.7beta")]
+[assembly:System.Reflection.AssemblyInformationalVersion("1.0.0.7")]
 class PanelWatcher {
     static void Main(string[] args) {
         int id;

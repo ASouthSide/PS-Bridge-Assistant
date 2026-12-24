@@ -433,7 +433,8 @@ function subjectGlowLayer(mask,w,h,options={},field=null){
     if(![intensity,radius,angle,direction].every(Number.isFinite)||intensity<0||intensity>100||radius<1||radius>Math.max(w,h)||angle<0||angle>360||direction<0||direction>100||!/^#[0-9a-f]{6}$/i.test(color))throw Error("人物辉光参数无效。");
     const profiles={soft:[1,.2,.65],rim:[.42,.12,.8],wide:[1.5,.3,.5]},profile=profiles[shape];
     if(!profile)throw Error("未知辉光形状。");
-    if(brush&&(!Number.isInteger(brush.width)||!Number.isInteger(brush.height)||brush.width<1||brush.height<1||brush.data.length!==brush.width*brush.height))throw Error("画笔蒙版无效。");
+    const neutral=brush?.neutral??255;
+    if(brush&&(!Number.isInteger(brush.width)||!Number.isInteger(brush.height)||brush.width<1||brush.height<1||brush.data?.length!==brush.width*brush.height||!Number.isFinite(neutral)||neutral<=0||neutral>255))throw Error("画笔蒙版无效。");
     const n=w*h,result=new Uint8ClampedArray(n*4);if(!intensity)return result;
     field=field||subjectGlowDistance(mask,w,h);
     if(field.length!==n)throw Error("轮廓距离尺寸不一致。");
@@ -459,7 +460,7 @@ function subjectGlowLayer(mask,w,h,options={},field=null){
             if(brush){
                 const sx=x*bx,ix=Math.floor(sx),rx=sx-ix,jx=Math.min(brush.width-1,ix+1);
                 const b0=brush.data[row0+ix]*(1-rx)+brush.data[row0+jx]*rx,b1=brush.data[row1+ix]*(1-rx)+brush.data[row1+jx]*rx;
-                a*=(b0*(1-fracY)+b1*fracY)/255;
+                a*=(b0*(1-fracY)+b1*fracY)/neutral;
             }
             if(a<.5)continue;
             const k=i*4;result[k]=rgb[0];result[k+1]=rgb[1];result[k+2]=rgb[2];result[k+3]=a;
@@ -614,20 +615,33 @@ function lightRows(src,out,w,h,field,lights,start=0,end=h){
     const scale=Math.max(w,h),aspect=w/scale,vertical=h/scale;
     const lamps=lights.filter(l=>l.on&&l.power).map(l=>lightParams(l,w/h));
     const {surface,w:sw,h:sh}=field;
+    // Upsample between pixel centres. Blend the two source rows once per output row.
+    const resize=sw!==w||sh!==h,stride=3*sw,row=resize?new Float32Array(stride):surface;
     for(let y=start;y<end;y++){
-        const v=(y+.5)/h,off=Math.floor(v*sh)*sw;
+        const v=(y+.5)/h;
+        if(resize){
+            const sy=Math.max(0,v*sh-.5),top=Math.floor(sy),fy=sy-top;
+            const a=top*stride,b=Math.min(top+1,sh-1)*stride;
+            for(let k=0;k<stride;k++)row[k]=surface[a+k]+fy*(surface[b+k]-surface[a+k]);
+        }
         for(let x=0;x<w;x++){
-            const i=4*((y-start)*w+x),u=(x+.5)/w,k=3*(off+Math.floor(u*sw));
+            const i=4*((y-start)*w+x),u=(x+.5)/w;
             out[i+3]=src[i+3];
-            const nx=surface[k],ny=surface[k+1],norm=1/Math.sqrt(1+nx*nx+ny*ny);
+            const sx=resize?Math.max(0,u*sw-.5):x,left=Math.floor(sx),fx=sx-left;
+            const k=resize?3*left:3*(y*w+x),next=resize&&left<sw-1?k+3:k;
+            const nx=row[k]+fx*(row[next]-row[k]),ny=row[k+1]+fx*(row[next+1]-row[k+1]);
+            const height=row[k+2]+fx*(row[next+2]-row[k+2]),norm=1/Math.sqrt(1+nx*nx+ny*ny);
             let r=0,g=0,b=0;
             for(let j=0;j<lamps.length;j++){
                 const l=lamps[j],dx=(l.x-u)*aspect,dy=(l.y-v)*vertical;
+                const planar=dx*dx+dy*dy;
+                // Even a rotated square lies inside this bounding circle.
+                if(planar>=2*l.rad*l.rad)continue;
                 const a=Math.abs(dx*l.cos+dy*l.sin)/l.rad,c=Math.abs(dy*l.cos-dx*l.sin)/l.rad;
                 const d=l.shape===1?Math.max(a,c):l.shape===2?Math.max(a*.82,c*3):
-                    l.shape===3?Math.max(a,c,(a+c)*.707107):Math.sqrt(a*a+c*c);
+                    l.shape===3?Math.max(a,c,(a+c)*.707107):Math.sqrt(planar)/l.rad;
                 if(d>=1)continue;
-                const z=l.z-surface[k+2],dist=dx*dx+dy*dy+z*z;
+                const z=l.z-height,dist=planar+z*z;
                 const t=Math.min(1,(1-d)/l.soft),dot=Math.max(0,(nx*dx+ny*dy+z)*norm/Math.sqrt(dist));
                 const f=t*t*(3-2*t)*l.power*dot*z*z/dist;
                 r+=l.rgb[0]*f;g+=l.rgb[1]*f;b+=l.rgb[2]*f;

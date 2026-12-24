@@ -200,7 +200,7 @@ $logo.Add_Paint({
     $eventArgs.Graphics.DrawIcon($brandIcon, $sender.ClientRectangle)
 })
 $navigation.Controls.Add($logo)
-$bridgeVersion = if ($BridgeWindow) { [Windows.Forms.Application]::ProductVersion } else { '1.0.0.7beta' }
+$bridgeVersion = if ($BridgeWindow) { [Windows.Forms.Application]::ProductVersion } else { '1.0.0.7' }
 $brand = Add-Label 'PS Bridge' 48 12 137 25 $navigation
 $brandVersion = Add-Label ("v"+$bridgeVersion) 48 37 137 20 $navigation
 $brandVersion.Font = $smallFont

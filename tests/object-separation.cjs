@@ -8,12 +8,15 @@ for(const transparent of [true,false]){
     const a=image(transparent?[0,0,0,0]:[232,232,232,255]);
     // Two different objects touching and one disconnected object with an internal hole.
     rect(a,15,12,18,20,[220,45,25,255]);rect(a,33,12,18,20,[20,80,220,255]);
+    // Fine diagonal detail stays attached even when color splits the parent object.
+    rect(a,14,11,1,1,[129,120,32,255]);rect(a,13,10,1,1,[129,120,32,255]);
     rect(a,55,40,17,14,[20,160,25,255]);rect(a,59,44,5,4,transparent?[0,0,0,0]:[232,232,232,255]);
     const proposal=P.objectMask(a,w,h);
     assert.equal(proposal.kind,transparent?"alpha":"border");
     const {ids,regions}=P.objectComponents(proposal.mask,a,w,h);
     assert.equal(regions.length,3);
     assert.notEqual(ids[15*w+20],ids[15*w+35]);
+    assert.equal(ids[10*w+13],ids[15*w+20],"keep diagonal details belonging to a split object");
     assert.equal(ids[0],0);
     // Enclosed holes must be transparent for both alpha and uniform backgrounds.
     assert.equal(ids[45*w+60],0);

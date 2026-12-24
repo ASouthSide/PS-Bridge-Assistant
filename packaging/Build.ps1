@@ -17,7 +17,7 @@ if(!$NodeZip){
 if((Get-FileHash $NodeZip).Hash -ne '97CDE0E6F2BFC44422CDB37EA507CA06F257B8BD70852EE532D44684E46561FC'){throw 'Unexpected Node.js checksum'}
 $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $NodeZip))
 try{foreach($f in 'node.exe','LICENSE'){[IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry($ver+'/'+$f),(Join-Path $runtime $f))}}finally{$archive.Dispose()}
-$appFiles=@('Vault.ps1','Settings-Transfer.ps1','Settings-Archive.js','API-Settings.ps1','Bridge-API.js','Bridge-Exchange.ps1','Bridge-Gallery.ps1','Bridge-GUI.ps1','CodexWorker.js','Desktop-Order.ps1','Find-Codex.ps1','Gemini-App.ps1','Gemini-Usage.js','Glass.cs','Home-Settings.ps1','Image-Cache.js','Install-CEP.ps1','Jimeng-API.js','Jimeng-Web.js','Open-Bridge-GUI.vbs','Quota.js','Read-CodexUsage.js','Service-Usage.js','Start-Background.ps1','Support.ps1','bridge.ico','README.md','docs/promo-cover.jpg','docs/independent-development.md','docs/photo-effects.md','操作指南.md','默认预设-53条.json','panel/CSXS/manifest.xml','panel/panel-icon.png','panel/panel-small.png','panel/panel-small_x2.png','panel/panel-small@2X.png','panel/index.html','panel/tokens.css','panel/themes.css','panel/gradient.js','panel/shader-native.png','panel/shader-atlas.png','panel/main.js','panel/photoshop.jsx','panel/content-align.jsx','panel/elements.js','panel/studio.js','panel/pixels.js','panel/Hide-ResizeGripper.ps1')
+$appFiles=@('Vault.ps1','Settings-Transfer.ps1','Settings-Archive.js','API-Settings.ps1','Bridge-API.js','Bridge-Exchange.ps1','Bridge-Gallery.ps1','Bridge-GUI.ps1','CodexWorker.js','Desktop-Order.ps1','Find-Codex.ps1','Gemini-App.ps1','Gemini-Usage.js','Glass.cs','Home-Settings.ps1','Image-Cache.js','Install-CEP.ps1','Jimeng-API.js','Jimeng-Web.js','Open-Bridge-GUI.vbs','Quota.js','Read-CodexUsage.js','Service-Usage.js','Start-Background.ps1','Support.ps1','bridge.ico','README.md','README.en.md','docs/promo-cover.jpg','docs/independent-development.md','docs/photo-effects.md','操作指南.md','默认预设-53条.json','panel/CSXS/manifest.xml','panel/panel-icon.png','panel/panel-small.png','panel/panel-small_x2.png','panel/panel-small@2X.png','panel/index.html','panel/tokens.css','panel/themes.css','panel/gradient.js','panel/shader-native.png','panel/shader-atlas.png','panel/main.js','panel/photoshop.jsx','panel/content-align.jsx','panel/elements.js','panel/studio.js','panel/pixels.js','panel/Hide-ResizeGripper.ps1')
 $repo=[IO.Directory]::CreateDirectory((Join-Path $work 'source')).FullName
 function Copy-ReleaseFile($name,$dest){
     $from=Join-Path $src $name
@@ -122,7 +122,7 @@ try{
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$item.FullName,$entryName,[IO.Compression.CompressionLevel]::Optimal)
     }
 }finally{$zip.Dispose()}
-$setup=Join-Path $out 'PS-Bridge-1.0.0.7beta-win-x64.exe'
+$setup=Join-Path $out 'PS-Bridge-1.0.0.7-win-x64.exe'
 & $csc @common /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/resource:$package,payload" "/out:$setup" (Join-Path $PSScriptRoot 'Setup.cs') $deploy $exchangeSource
 if($LASTEXITCODE){throw 'Setup failed'}
 $test=Start-Process -FilePath $setup -ArgumentList '--verify' -Wait -WindowStyle Hidden -PassThru

@@ -896,11 +896,17 @@ async function relight(){
         const l=current(),p=P.lightParams(l,w/h);
         stats.textContent=l.on?"当前亮度 "+Math.round(p.power*100)+"% · 光斑半径 "+Math.round(p.rad*100)+"%":"已关闭这盏灯";
     }
-    function refresh(){if(!pending)pending=requestAnimationFrame(paint)}
+    function refresh(original=false){
+        if(compare!==original){
+            compare=original;before.textContent=compare?"效果":"原图";
+            stage.classList.toggle("before",compare);
+        }
+        if(!pending)pending=requestAnimationFrame(paint);
+    }
     const add=el(toolbar,"button","＋ 加灯");
     const remove=el(toolbar,"button","移除");
     const toggle=button(toolbar,"关闭灯",()=>{current().on=!current().on;select(active)});
-    const before=button(toolbar,"原图",()=>{compare=!compare;before.textContent=compare?"效果":"原图";stage.classList.toggle("before",compare);refresh()});
+    const before=button(toolbar,"原图",()=>refresh(!compare));
     add.onclick=addLamp;
     remove.onclick=()=>{if(lamps.length>1){lamps.splice(active,1);select(Math.min(active,lamps.length-1))}};
     function addLamp(){
@@ -928,7 +934,7 @@ async function relight(){
         });
     }
     function select(i){
-        active=i;const l=current();compare=false;before.textContent="原图";stage.classList.remove("before");
+        active=i;const l=current();
         toggle.textContent=l.on?"关闭灯":"开启灯";
         add.disabled=lamps.length===8;remove.disabled=lamps.length===1;
         color.value=l.color;shape.selectedIndex=l.shape;modifier.selectedIndex=l.mod;
@@ -950,7 +956,7 @@ async function relight(){
         syncMarkers();refresh();
     }
     stage.onpointerdown=e=>{
-        if(busy||compare)return;
+        if(busy||compare||e.button!==0||drag!==null)return;
         if(e.target.dataset.index!=null)select(+e.target.dataset.index);
         drag=e.pointerId;stage.setPointerCapture(drag);move(e);
     };
@@ -961,24 +967,30 @@ async function relight(){
         syncMarkers();refresh();
     }
     stage.onpointermove=move;
-    stage.onlostpointercapture=stage.onpointercancel=stage.onpointerup=()=>{drag=null};
+    stage.onlostpointercapture=stage.onpointercancel=stage.onpointerup=e=>{if(drag===e.pointerId)drag=null};
     addLamp();
     line("拖动灯点调整位置，滚轮调整滑杆。根据照片明暗估算表面，确认后新建像素图层。",wrap);
     const live=()=>dlg.open&&box.contains(wrap);
     button(controls,"应用打光",async()=>{
-        if(busy||!lamps.some(l=>l.on&&l.power))throw Error("请开启至少一盏有亮度的灯。");
+        if(busy)return;
+        const snapshot=lamps.filter(l=>l.on&&l.power).map(l=>({...l}));
+        if(!snapshot.length)throw Error("请开启至少一盏有亮度的灯。");
         if(doc.width*doc.height>40000000)throw Error("打光暂支持 4000 万像素以内的照片。");
-        busy=true;wrap.inert=true;wrap.style.pointerEvents="none";
-        drag=null;
-        const snapshot=lamps.map(l=>({...l}));
+        busy=true;drag=null;
+        const inputs=Array.from(wrap.querySelectorAll("button:enabled,input:enabled,select:enabled")).filter(e=>e!==cancel);
+        for(const e of inputs)e.disabled=true;
+        let out;
         try{
             await verify();
+            if(!live())return;
             await scratch(async j=>{
                 note("正在读取原图…");
                 const full=await sample(j,doc.id,id,"target.png");
                 if(!live())return;
                 const W=full.naturalWidth,H=full.naturalHeight;
-                const out=canvas(W,H),x=out.getContext("2d");
+                if(W!==doc.width||H!==doc.height)throw Error("画布已改变，请重新打开打光。");
+                out=canvas(W,H);
+                const x=out.getContext("2d",{willReadFrequently:true});
                 x.drawImage(full,0,0);
                 const step=Math.max(1,Math.floor(150000/W));
                 for(let y=0;y<H;y+=step){
@@ -989,14 +1001,32 @@ async function relight(){
                     note("正在渲染 "+Math.round(end/H*100)+"%");
                     await new Promise(resolve=>setTimeout(resolve,0));
                 }
-                await png(out,file(j,"result.png"));await verify();
                 if(!live())return;
-                await host("studioGrid",[doc.id,id,j.nativePath,"3D 打光 · "+snapshot.filter(l=>l.on).length+" 灯"]);
+                await png(out,file(j,"result.png"));
+                if(!live())return;
+                await verify();
+                if(!live())return;
+                // Photoshop cannot cancel a layer placement once it has started.
+                const blockClose=e=>e.preventDefault();
+                cancel.disabled=$("studioClose").disabled=true;
+                dlg.addEventListener("cancel",blockClose);
+                try{
+                    note("正在置入打光图层…");
+                    await host("studioGrid",[doc.id,id,j.nativePath,"3D 打光 · "+snapshot.length+" 灯"]);
+                }finally{
+                    dlg.removeEventListener("cancel",blockClose);
+                    cancel.disabled=$("studioClose").disabled=false;
+                }
                 if(live()){close();show("已生成独立打光图层")}
             });
-        }finally{busy=false;wrap.inert=false;wrap.style.pointerEvents=""}
+        }catch(e){if(live())throw e}
+        finally{
+            if(out)out.width=out.height=1;
+            for(const e of inputs)e.disabled=false;
+            busy=false;
+        }
     },"primary");
-    button(controls,"取消",close);
+    const cancel=button(controls,"取消",close);
 }
 async function colorTrace(){
     const {doc,sessionId}=await getContext();
@@ -1116,9 +1146,9 @@ async function photoGlow(){
     const edit=row(brushSection);
     button(edit,"撤销一笔",()=>{if(strokes.length){strokes.pop();rebuildBrush();queue()}});
     button(edit,"重置画笔",()=>{strokes=[];rebuildBrush();queue()});
-    const actions=row();let src,fullMask,previewMask,dist,brush,brushCtx,brushData,strokes=[],stroke=null,frame=0,busy=false;
-    function extract(im,w,h,mode){
-        const rgba=bodyPixels(im,w,h).data,m=new Uint8Array(w*h),c=mode==="selection"?0:3;
+    const actions=row();let src,fullMask,previewMask,dist,brush,brushCtx,brushData,strokes=[],stroke=null,frame=0,busy=false,comparing=false;
+    function extract(pixels,mode){
+        const rgba=pixels.data,m=new Uint8Array(pixels.width*pixels.height),c=mode==="selection"?0:3;
         for(let i=0,k=c;i<m.length;i++,k+=4)m[i]=rgba[k];
         return m;
     }
@@ -1138,13 +1168,15 @@ async function photoGlow(){
     }
     function syncBrush(){
         if(!brush)return;
+        if(!localOnly.checked&&!strokes.length){brushData=null;return}
         const rgba=brushCtx.getImageData(0,0,brush.width,brush.height).data,m=new Uint8Array(brush.width*brush.height);
         for(let i=0;i<m.length;i++)m[i]=rgba[i*4];
-        brushData={data:m,width:brush.width,height:brush.height};
+        brushData={data:m,width:brush.width,height:brush.height,neutral:localOnly.checked?255:128};
     }
     function rebuildBrush(){
         if(!brush)return;
-        brushCtx.fillStyle=localOnly.checked?"#000":"#fff";brushCtx.fillRect(0,0,brush.width,brush.height);
+        // Middle gray preserves the base halo and leaves room for both brush directions.
+        brushCtx.fillStyle=localOnly.checked?"#000":"#808080";brushCtx.fillRect(0,0,brush.width,brush.height);
         for(const entry of strokes){
             if(!entry.points.length)continue;
             const a=entry.points[0];stamp(a[0],a[1],entry);
@@ -1153,7 +1185,7 @@ async function photoGlow(){
         syncBrush();
     }
     function render(){
-        if(!src||!dist||!active()||!previewMask)return;
+        if(!src||!dist||!active()||!previewMask||comparing)return;
         const overlay=P.subjectGlowLayer(previewMask,src.width,src.height,options(src.width,src.height),dist);
         preview.getContext("2d").putImageData(new ImageData(P.glowPreview(src.data,overlay),src.width,src.height),0,0);
     }
@@ -1168,7 +1200,7 @@ async function photoGlow(){
     preview.onpointerdown=e=>{
         if(!src||!dist||busy||e.button!==0)return;
         preview.setPointerCapture(e.pointerId);
-        if(brushMode.value==="compare"){preview.getContext("2d").putImageData(src,0,0);return}
+        if(brushMode.value==="compare"){comparing=true;preview.getContext("2d").putImageData(src,0,0);return}
         if(!+brushPower.value)return;
         stroke={mode:brushMode.value,radius:Math.max(2,Math.round(Math.max(src.width,src.height)*+brushSize.value/1000)),power:+brushPower.value/100,points:[imagePoint(e)]};
         strokes.push(stroke);const a=stroke.points[0];stamp(a[0],a[1],stroke);queue();
@@ -1178,33 +1210,51 @@ async function photoGlow(){
         const b=imagePoint(e),a=stroke.points[stroke.points.length-1];segment(a,b,stroke);stroke.points.push(b);queue();
     };
     preview.onpointerup=preview.onlostpointercapture=preview.onpointercancel=()=>{
+        comparing=false;
         if(stroke){stroke=null;syncBrush()}queue();
     };
     const apply=button(actions,"确认生成辉光图层",async()=>{
         if(!src||!dist||!fullMask||+intensity.value===0)throw Error("请先读取人物轮廓并设定非零辉光强度。");
         busy=true;read.disabled=true;
+        const controls=settings.querySelectorAll("button,input,select");
+        controls.forEach(e=>e.disabled=true);
         try{
-            await verify();note("正在计算原画幅人物轮廓辉光…");
+            await verify();if(!active())return;
+            note("正在计算原画幅人物轮廓辉光…");
             await new Promise(r=>setTimeout(r,25));
-            const settings=options(doc.width,doc.height),layer=P.subjectGlowLayer(fullMask,doc.width,doc.height,settings);
+            if(!active())return;
+            const layer=P.subjectGlowLayer(fullMask,doc.width,doc.height,options(doc.width,doc.height),fullMask===previewMask?dist:null);
             if(!layer.some((v,i)=>i%4===3&&v))throw Error("当前没有可见辉光，请调高强度或加光画笔。");
             await scratch(async j=>{
                 const c=canvas(doc.width,doc.height);c.getContext("2d").putImageData(new ImageData(layer,doc.width,doc.height),0,0);
-                await png(c,file(j,"result.png"));c.width=c.height=1;await verify();
-                await host("applyGlow",[doc.id,target,doc.width,doc.height,sessionId,j.nativePath]);
+                try{await png(c,file(j,"result.png"))}finally{c.width=c.height=1}
+                if(!active())return;
+                await verify();if(!active())return;
+                // Once sent to Photoshop, layer placement cannot be cancelled.
+                const blockClose=e=>e.preventDefault();
+                cancel.disabled=$("studioClose").disabled=true;
+                dlg.addEventListener("cancel",blockClose);
+                try{await host("applyGlow",[doc.id,target,doc.width,doc.height,sessionId,j.nativePath])}
+                finally{
+                    dlg.removeEventListener("cancel",blockClose);
+                    cancel.disabled=$("studioClose").disabled=false;
+                }
             });
-            close();show("已建立独立人物轮廓辉光图层");
-        }finally{busy=false;read.disabled=false}
+            if(active()){close();show("已建立独立人物轮廓辉光图层")}
+        }catch(e){if(active())throw e}
+        finally{busy=false;read.disabled=false;controls.forEach(e=>e.disabled=false)}
     },"primary");
     const read=button(actions,"读取 / 更新人物轮廓",readSubject);
-    button(actions,"取消",close);apply.disabled=true;settings.hidden=true;
+    const cancel=button(actions,"取消",close);apply.disabled=true;settings.hidden=true;
     async function readSubject(){
         if(busy)return;
         busy=true;apply.disabled=true;
         // Retain a full-size mask snapshot. Preview and final export use the same contour, even if the user later changes the selection.
         try{
-            await verify();note("正在读取当前人物轮廓…");
+            await verify();if(!active())return;
+            note("正在读取当前人物轮廓…");
             const mode=await host("glowMaskSource",[doc.id,target]);
+            if(!active())return;
             const images=await scratch(async j=>{
                 const mask=await sample(j,doc.id,target,"mask.png",mode==="selection"?"lock":"");
                 const im=mode==="selection"?await sample(j,doc.id,target,"target.png","trace"):mask;
@@ -1214,9 +1264,9 @@ async function photoGlow(){
             const [maskImage,im]=images;
             if(maskImage.naturalWidth!==doc.width||maskImage.naturalHeight!==doc.height)throw Error("人物轮廓尺寸与画布不同。");
             const f=Math.min(1,1024/Math.max(im.naturalWidth,im.naturalHeight)),w=Math.max(1,Math.round(im.naturalWidth*f)),h=Math.max(1,Math.round(im.naturalHeight*f));
-            const m=extract(maskImage,w,h,mode),field=P.subjectGlowDistance(m,w,h);
-            fullMask=extract(maskImage,doc.width,doc.height,mode);
-            previewMask=m;dist=field;src=bodyPixels(im,w,h);
+            const pixels=bodyPixels(maskImage,w,h),m=extract(pixels,mode),field=P.subjectGlowDistance(m,w,h);
+            fullMask=w===doc.width&&h===doc.height?m:extract(bodyPixels(maskImage),mode);
+            previewMask=m;dist=field;src=im===maskImage?pixels:bodyPixels(im,w,h);comparing=false;
             preview.width=w;preview.height=h;preview.hidden=false;settings.hidden=false;
             brush=canvas(w,h);brushCtx=brush.getContext("2d");strokes=[];stroke=null;rebuildBrush();
             apply.disabled=false;render();note((mode==="selection"?"已读取 Photoshop 选区":"已读取人物图层透明轮廓")+" · 本地实时预览");

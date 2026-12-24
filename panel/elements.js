@@ -182,7 +182,9 @@ globalThis.PSBridgeElements = (() => {
                     }
                 }
             }
-            const list=segments.get(parent)||[];list.push({id:cid,n});segments.set(parent,list);
+            if(n>=20){
+                const list=segments.get(parent)||[];list.push({id:cid,n});segments.set(parent,list);
+            }
         }
         const retain=new Map(),parentDefault=new Map();let id=0;
         for(const r of base.regions){
@@ -191,17 +193,18 @@ globalThis.PSBridgeElements = (() => {
                 for(const s of significant)retain.set(s.id,++id);
             }else parentDefault.set(r.id,++id);
         }
-        let n=0;
+        let n=0,unassigned=0;
         for(let i=0;i<mask.length;i++){
             out[i]=parentDefault.get(base.ids[i])||retain.get(labels[i])||0;
             if(out[i])queue[n++]=i;
+            else if(labels[i])unassigned++;
         }
-        // Assign minor boundary islands to the nearest substantial region of
-        // their parent, never to a different parent or to the background.
-        for(let j=0;j<n;j++){
+        // Match components()' eight-connected support so diagonal details survive a split.
+        for(let j=0;j<n&&unassigned;j++){
             const p=queue[j],x=p%w,y=Math.floor(p/w);
-            for(const q of [x>0?p-1:-1,x<w-1?p+1:-1,y>0?p-w:-1,y<h-1?p+w:-1]){
-                if(q>=0&&base.ids[q]===base.ids[p]&&!out[q]){out[q]=out[p];queue[n++]=q;}
+            for(let v=Math.max(0,y-1);v<=Math.min(h-1,y+1);v++)for(let u=Math.max(0,x-1);u<=Math.min(w-1,x+1);u++){
+                const q=v*w+u;
+                if(!out[q]&&base.ids[q]===base.ids[p]){out[q]=out[p];queue[n++]=q;unassigned--;}
             }
         }
         return {ids:out,regions:regionsOf(out,w,h)};

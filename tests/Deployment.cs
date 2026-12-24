@@ -30,6 +30,22 @@ class DeploymentChecks {
             var art=Path.Combine(defaultExchange,"art.psd");File.WriteAllText(art,"original");
             var upgrade=new Deployment(sandbox);
             Require(upgrade.Upgrading&&upgrade.Home==d.Home&&upgrade.Exchange()==defaultExchange,"upgrade detection");
+            string panelHelper=Path.Combine(d.Panel,"PS Bridge Panel.exe");
+            string mainExe=Path.Combine(d.Home,Deployment.App);
+            string inventory=Path.Combine(d.Home,Deployment.Inventory);
+            var originalTime=File.GetLastWriteTimeUtc(inventory);
+            foreach(string locked in new[]{panelHelper,mainExe}){
+                bool warned=false;
+                using(var running=File.Open(locked,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                    try{upgrade.Install(stage);}
+                    catch(IOException ex){warned=ex.Message.Contains(Path.GetFileName(locked))&&
+                        ex.Message.Contains(locked==panelHelper?"Photoshop":"PS Bridge");}
+                }
+                Require(warned&&!Directory.Exists(stage+".rollback")&&
+                    File.GetLastWriteTimeUtc(inventory)==originalTime&&File.ReadAllText(art)=="original",
+                    "locked application must stop upgrade before first write");
+            }
+            Console.WriteLine("PASS panel and desktop locks prevent partial upgrades before file replacement");
             var original=upgrade.Home;
             var target=upgrade.ProgramFolder(Path.Combine(sandbox,"新程序 目录"));
             Require(target==Path.Combine(sandbox,@"新程序 目录\PS Bridge") && upgrade.ProgramFolder(target)==target,"choose parent or app folder");
@@ -41,6 +57,11 @@ class DeploymentChecks {
             try{upgrade.Install(stage);}catch(IOException){blocked=true;}
             Require(blocked && File.ReadAllText(conflict)=="foreign" && File.Exists(Path.Combine(original,"PS Bridge.exe")),"conflict");
             File.Delete(conflict);
+            blocked=false;
+            using(var running=File.Open(mainExe,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                try{upgrade.Install(stage);}catch(IOException){blocked=true;}
+            }
+            Require(blocked&&!File.Exists(conflict)&&!Directory.Exists(stage+".rollback"),"locked relocation");
             upgrade.Install(stage);
             upgrade=new Deployment(sandbox);
             Require(upgrade.Home==target && upgrade.Exchange()==defaultExchange && File.ReadAllText(art)=="original","move and keep artwork");

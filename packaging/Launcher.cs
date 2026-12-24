@@ -15,7 +15,7 @@ using System.Collections.Generic;
 [assembly: AssemblyCompany("南城pp")]
 [assembly: AssemblyVersion("1.0.0.7")]
 [assembly: AssemblyFileVersion("1.0.0.7")]
-[assembly: AssemblyInformationalVersion("1.0.0.7beta")]
+[assembly: AssemblyInformationalVersion("1.0.0.7")]
 
 public sealed class BridgeApplication : Form {
     static readonly string Home=AppDomain.CurrentDomain.BaseDirectory;

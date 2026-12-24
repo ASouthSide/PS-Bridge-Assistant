@@ -9,7 +9,7 @@ using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
 internal sealed class Deployment {
-    internal const string Version="1.0.0.7beta", Name="PS Bridge", Id="local.ps.gpt.bridge.cep", Record="psgpt-install-state.json";
+    internal const string Version="1.0.0.7", Name="PS Bridge", Id="local.ps.gpt.bridge.cep", Record="psgpt-install-state.json";
     internal const string App="PS Bridge.exe", RemoveExe="Uninstall.exe", Inventory="installed-files.txt";
     internal string Home;
     string installedHome;
@@ -197,6 +197,17 @@ internal sealed class Deployment {
     static void Copy(string src,string dst){
         Safe(dst);Directory.CreateDirectory(Path.GetDirectoryName(dst));File.Copy(src,dst,true);
     }
+    // Check write access without creating or truncating files. A running CEP helper can
+    // still hold the installed executable after the desktop assistant has exited.
+    static void CheckReplaceable(string path,bool panel){
+        if(!File.Exists(path))return;
+        try{
+            using(File.Open(path,FileMode.Open,FileAccess.Write,FileShare.Read)){}
+        }catch(IOException ex){
+            throw new IOException("无法更新 "+Path.GetFileName(path)+"。"+
+                (panel?"请保存工作并退出 Photoshop 后重试。":"请从托盘退出 PS Bridge 后重试。"),ex);
+        }
+    }
     internal void Install(string stage,string selected=null){
         var saved=Original();
         string root=BridgeDirectory.Normalize(selected??Exchange());
@@ -216,6 +227,9 @@ internal sealed class Deployment {
         var files=Directory.GetFiles(stage,"*",SearchOption.AllDirectories).Select(x=>x.Substring(stage.Length+1)).ToArray();
         if(!files.Contains(App)||!files.Contains(RemoveExe))throw new IOException("程序文件不完整。");
         foreach(var f in files)if(File.Exists(Owned(Home,f))&&!previous.Contains(f))throw new IOException("不能覆盖其他文件 "+f);
+        foreach(var f in panelFiles)CheckReplaceable(Owned(Panel,f),true);
+        foreach(var f in previous)CheckReplaceable(Owned(Home,f),false);
+        foreach(var f in retired)CheckReplaceable(Owned(prior,f),false);
         string backup=stage+".rollback";
         Safe(backup);
         Directory.CreateDirectory(backup);
