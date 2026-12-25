@@ -1,0 +1,71 @@
+﻿1
+00:00:00,000 --> 00:00:02,370
+Can you relight a portrait after the shoot?
+
+2
+00:00:02,380 --> 00:00:02,980
+Yes!
+
+3
+00:00:03,000 --> 00:00:04,620
+Select the portrait layer.
+
+4
+00:00:04,620 --> 00:00:06,400
+Open 3D Lighting.
+
+5
+00:00:06,400 --> 00:00:08,270
+Drag the blue light.
+
+6
+00:00:08,350 --> 00:00:10,680
+See how it catches the hair?
+
+7
+00:00:11,000 --> 00:00:12,900
+Now add an orange light
+
+8
+00:00:12,900 --> 00:00:14,640
+for a touch of warmth.
+
+9
+00:00:15,000 --> 00:00:16,040
+Select the subject.
+
+10
+00:00:16,040 --> 00:00:17,160
+Add a soft glow.
+
+11
+00:00:17,160 --> 00:00:18,390
+If a spot is too bright,
+
+12
+00:00:18,390 --> 00:00:20,000
+brush away a little of the glow.
+
+13
+00:00:20,000 --> 00:00:21,480
+Take these three stars.
+
+14
+00:00:21,480 --> 00:00:23,000
+Split them into separate layers.
+
+15
+00:00:23,000 --> 00:00:25,000
+Now you can move them one by one.
+
+16
+00:00:25,000 --> 00:00:26,270
+Here’s the original.
+
+17
+00:00:26,270 --> 00:00:28,000
+Here it is with the lights on.
+
+18
+00:00:28,000 --> 00:00:31,900
+Here are the settings for both lights.

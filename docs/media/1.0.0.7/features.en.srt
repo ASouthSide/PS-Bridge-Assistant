@@ -1,0 +1,79 @@
+﻿1
+00:00:00,060 --> 00:00:01,530
+Borrow the colors of this sunset
+
+2
+00:00:01,560 --> 00:00:03,070
+for this portrait.
+
+3
+00:00:03,120 --> 00:00:04,480
+Open Color Match.
+
+4
+00:00:04,500 --> 00:00:06,300
+Pick a sunset photo.
+
+5
+00:00:06,330 --> 00:00:07,810
+Drag the strength slider right.
+
+6
+00:00:07,840 --> 00:00:09,040
+The skin tones warm up.
+
+7
+00:00:09,080 --> 00:00:10,360
+Press and hold to see the original.
+
+8
+00:00:10,370 --> 00:00:12,390
+Release to see the change.
+
+9
+00:00:12,460 --> 00:00:13,560
+Once you apply it,
+
+10
+00:00:13,600 --> 00:00:15,920
+you can still edit the curves separately.
+
+11
+00:00:16,010 --> 00:00:18,010
+Faces out of alignment?
+
+12
+00:00:18,050 --> 00:00:19,410
+On both images,
+
+13
+00:00:19,430 --> 00:00:20,910
+mark the corner of the eye first,
+
+14
+00:00:20,930 --> 00:00:22,670
+then the silver hoop.
+
+15
+00:00:22,720 --> 00:00:23,420
+Look!
+
+16
+00:00:23,460 --> 00:00:24,440
+They line up.
+
+17
+00:00:24,530 --> 00:00:25,810
+For the whole set,
+
+18
+00:00:25,880 --> 00:00:27,760
+use one shared prompt.
+
+19
+00:00:27,800 --> 00:00:29,180
+Want a different look?
+
+20
+00:00:29,220 --> 00:00:31,880
+Give just this photo its own prompt.

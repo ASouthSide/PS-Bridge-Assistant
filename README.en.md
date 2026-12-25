@@ -6,13 +6,36 @@ Light a portrait in Photoshop, add a rim glow on a separate Screen layer, or tur
 
 **[Download for Windows](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe)**　·　[SHA-256](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe.sha256)　·　[Release notes](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.7)　·　[Full guide in Chinese](操作指南.md)
 
+## Portrait edits in two short videos
+
+Each vertical short runs 32 seconds with Mandarin narration, original music and on-screen Chinese captions. Select a preview to download the video.
+
+| [![Relight a portrait · 32-second MP4](docs/media/1.0.0.7/social-en.jpg)](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Social-9x16.mp4) | [![Borrow a sunset · 32-second MP4](docs/media/1.0.0.7/features-en.jpg)](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Features-9x16.mp4) |
+| :---: | :---: |
+| **Two lights, rim glow and separate layers** | **Color matching, two-point alignment and batch prompts** |
+| [Video](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Social-9x16.mp4) · [Cover](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Social-9x16-Cover.jpg) · [English SRT](docs/media/1.0.0.7/social.en.srt) · [中文 SRT](docs/media/1.0.0.7/social.zh-CN.srt) | [Video](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Features-9x16.mp4) · [Cover](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Features-9x16-Cover.jpg) · [English SRT](docs/media/1.0.0.7/features.en.srt) · [中文 SRT](docs/media/1.0.0.7/features.zh-CN.srt) |
+
+[Download the nine PNGs](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Features-Posters.zip) · [View the contact sheet](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Features-Overview.jpg) · [Social media kit](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Social-Kit.zip) · [SHA-256](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Social-Media.sha256)
+
+<details>
+<summary>Browse the nine illustrated steps in Chinese</summary>
+
+| [![01 · Borrow a sunset](docs/media/1.0.0.7/gallery/01-coast.jpg)](docs/media/1.0.0.7/gallery/01-coast.jpg)<br>01 · Borrow a sunset | [![02 · Match color](docs/media/1.0.0.7/gallery/02-color.jpg)](docs/media/1.0.0.7/gallery/02-color.jpg)<br>02 · Match color | [![03 · Align two points](docs/media/1.0.0.7/gallery/03-align.jpg)](docs/media/1.0.0.7/gallery/03-align.jpg)<br>03 · Align two points |
+| :---: | :---: | :---: |
+| [![04 · Weight references](docs/media/1.0.0.7/gallery/04-references.jpg)](docs/media/1.0.0.7/gallery/04-references.jpg)<br>04 · Weight references | [![05 · Save presets](docs/media/1.0.0.7/gallery/05-presets.jpg)](docs/media/1.0.0.7/gallery/05-presets.jpg)<br>05 · Save presets | [![06 · Batch prompts](docs/media/1.0.0.7/gallery/06-batch.jpg)](docs/media/1.0.0.7/gallery/06-batch.jpg)<br>06 · Batch prompts |
+| [![07 · Smart Objects and masks](docs/media/1.0.0.7/gallery/07-masks.jpg)](docs/media/1.0.0.7/gallery/07-masks.jpg)<br>07 · Smart Objects and masks | [![08 · Compare results](docs/media/1.0.0.7/gallery/08-compare.jpg)](docs/media/1.0.0.7/gallery/08-compare.jpg)<br>08 · Compare results | [![09 · Lock cached results](docs/media/1.0.0.7/gallery/09-cache.jpg)](docs/media/1.0.0.7/gallery/09-cache.jpg)<br>09 · Lock cached results |
+
+The examples use synthetic photos and sample tasks. The panel matches color locally at strength 65. For alignment, mark the same eye corner and earring in both layers. The batch example stops before submission.
+
+</details>
+
 ## Portrait lighting in 84 seconds
 
 [![Two lights on a portrait. Download the landscape walkthrough.](docs/media/1.0.0.7/portrait-en.jpg)](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-16x9.mp4)
 
-**[Landscape video · 16∶9](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-16x9.mp4)** · **[Portrait video · 9∶16](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-9x16.mp4)** · [Illustrated guide](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Guide.jpg) · [Nine posters](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Posters.zip) · [Full media kit](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Press-Kit.zip)
+**[Landscape video · 16∶9](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-16x9.mp4)** · **[Portrait video · 9∶16](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-9x16.mp4)** · [Illustrated guide](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Guide.jpg) · [Nine posters](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Posters.zip) · [Walkthrough kit](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Press-Kit.zip)
 
-Follow one portrait from the connection check to a layered composition. Both videos are silent, with Chinese instructions on screen and an optional English subtitle track. The guide and posters are in Chinese. Download the [English SRT](docs/media/1.0.0.7/walkthrough.en.srt), [Chinese SRT](docs/media/1.0.0.7/walkthrough.zh-CN.srt) or [media checksums](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Media.sha256).
+Follow one portrait from the connection check to a layered composition. Both 84-second walkthroughs are silent, with Chinese instructions on screen and an optional English subtitle track. The guide and posters are in Chinese. Download the [English SRT](docs/media/1.0.0.7/walkthrough.en.srt), [Chinese SRT](docs/media/1.0.0.7/walkthrough.zh-CN.srt) or [media checksums](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Media.sha256).
 
 | 00:05 | 00:13 | 00:20 | 00:42 | 00:57 | 01:11 |
 | --- | --- | --- | --- | --- | --- |

@@ -6,13 +6,36 @@
 
 **[下载 Windows 安装包](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe)**　·　[SHA-256](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe.sha256)　·　[版本说明](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.7)　·　[使用指南](操作指南.md)
 
+## 人像修图演示 · 两支有声短片
+
+每支 32 秒，竖屏，配普通话旁白、原创音乐和中文字幕。点击封面下载视频。
+
+| [![给人像补光，点击下载 32 秒视频](docs/media/1.0.0.7/social-zh.jpg)](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Social-9x16.mp4) | [![把晚霞借给人像，点击下载 32 秒视频](docs/media/1.0.0.7/features-zh.jpg)](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Features-9x16.mp4) |
+| :---: | :---: |
+| **双灯布光、人物辉光、星芒分层** | **参考图追色、人物两点对齐、多文档改词** |
+| [视频](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Social-9x16.mp4) · [封面](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Social-9x16-Cover.jpg) · [中文字幕](docs/media/1.0.0.7/social.zh-CN.srt) · [英文字幕](docs/media/1.0.0.7/social.en.srt) | [视频](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Features-9x16.mp4) · [封面](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Features-9x16-Cover.jpg) · [中文字幕](docs/media/1.0.0.7/features.zh-CN.srt) · [英文字幕](docs/media/1.0.0.7/features.en.srt) |
+
+[下载九图 PNG](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Features-Posters.zip) · [看九图总览](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Features-Overview.jpg) · [下载有声宣传套件](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Social-Kit.zip) · [SHA-256](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Social-Media.sha256)
+
+<details>
+<summary>展开九图，点击单张查看大图</summary>
+
+| [![01 · 把晚霞借给人像](docs/media/1.0.0.7/gallery/01-coast.jpg)](docs/media/1.0.0.7/gallery/01-coast.jpg)<br>01 · 把晚霞借给人像 | [![02 · 取一张照片的色调](docs/media/1.0.0.7/gallery/02-color.jpg)](docs/media/1.0.0.7/gallery/02-color.jpg)<br>02 · 取一张照片的色调 | [![03 · 人物两点对齐](docs/media/1.0.0.7/gallery/03-align.jpg)](docs/media/1.0.0.7/gallery/03-align.jpg)<br>03 · 人物两点对齐 |
+| :---: | :---: | :---: |
+| [![04 · 逐张调整参考强度](docs/media/1.0.0.7/gallery/04-references.jpg)](docs/media/1.0.0.7/gallery/04-references.jpg)<br>04 · 逐张调整参考强度 | [![05 · 保存提示词和参数](docs/media/1.0.0.7/gallery/05-presets.jpg)](docs/media/1.0.0.7/gallery/05-presets.jpg)<br>05 · 保存提示词和参数 | [![06 · 多文档分别改词](docs/media/1.0.0.7/gallery/06-batch.jpg)](docs/media/1.0.0.7/gallery/06-batch.jpg)<br>06 · 多文档分别改词 |
+| [![07 · 智能对象与蒙版](docs/media/1.0.0.7/gallery/07-masks.jpg)](docs/media/1.0.0.7/gallery/07-masks.jpg)<br>07 · 智能对象与蒙版 | [![08 · 并排选片和置入](docs/media/1.0.0.7/gallery/08-compare.jpg)](docs/media/1.0.0.7/gallery/08-compare.jpg)<br>08 · 并排选片和置入 | [![09 · 成图缓存锁定](docs/media/1.0.0.7/gallery/09-cache.jpg)](docs/media/1.0.0.7/gallery/09-cache.jpg)<br>09 · 成图缓存锁定 |
+
+演示使用合成照片和示例任务。追色在本地预览，强度设为 65。对齐时在两层上依次点同侧眼角和耳环。批量改词演示到提交前为止。
+
+</details>
+
 ## 84 秒看懂人像布光
 
 [![PS Bridge 双灯人像演示，点击下载横屏视频](docs/media/1.0.0.7/portrait-zh.jpg)](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-16x9.mp4)
 
-**[横屏视频 · 16∶9](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-16x9.mp4)**　·　**[竖屏视频 · 9∶16](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-9x16.mp4)**　·　[图文长图](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Guide.jpg)　·　[九张竖版海报](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Posters.zip)　·　[完整宣传套件](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Press-Kit.zip)
+**[横屏视频 · 16∶9](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-16x9.mp4)**　·　**[竖屏视频 · 9∶16](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-9x16.mp4)**　·　[图文长图](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Guide.jpg)　·　[九张竖版海报](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Posters.zip)　·　[布光教程套件](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Press-Kit.zip)
 
-从一张照片开始，跟着演示完成连接、布光和分层。两版视频均为无声演示，画面内有中文步骤，播放器可选英文字幕。另附 [中文 SRT](docs/media/1.0.0.7/walkthrough.zh-CN.srt)、[English SRT](docs/media/1.0.0.7/walkthrough.en.srt) 和 [文件校验值](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Media.sha256)。
+从一张照片开始，跟着演示完成连接、布光和分层。这两支 84 秒视频均为无声演示，画面内有中文步骤，播放器可选英文字幕。另附 [中文 SRT](docs/media/1.0.0.7/walkthrough.zh-CN.srt)、[English SRT](docs/media/1.0.0.7/walkthrough.en.srt) 和 [文件校验值](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Media.sha256)。
 
 | 00:05 | 00:13 | 00:20 | 00:42 | 00:57 | 01:11 |
 | --- | --- | --- | --- | --- | --- |
