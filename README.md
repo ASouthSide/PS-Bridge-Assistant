@@ -6,6 +6,32 @@
 
 **[下载 Windows 安装包](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe)**　·　[SHA-256](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe.sha256)　·　[版本说明](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.7)　·　[使用指南](操作指南.md)
 
+## 84 秒看懂人像布光
+
+[![PS Bridge 双灯人像演示，点击下载横屏视频](docs/media/1.0.0.7/portrait-zh.jpg)](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-16x9.mp4)
+
+**[横屏视频 · 16∶9](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-16x9.mp4)**　·　**[竖屏视频 · 9∶16](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Walkthrough-9x16.mp4)**　·　[图文长图](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Guide.jpg)　·　[九张竖版海报](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Posters.zip)　·　[完整宣传套件](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Press-Kit.zip)
+
+从一张照片开始，跟着演示完成连接、布光和分层。两版视频均为无声演示，画面内有中文步骤，播放器可选英文字幕。另附 [中文 SRT](docs/media/1.0.0.7/walkthrough.zh-CN.srt)、[English SRT](docs/media/1.0.0.7/walkthrough.en.srt) 和 [文件校验值](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Media.sha256)。
+
+| 00:05 | 00:13 | 00:20 | 00:42 | 00:57 | 01:11 |
+| --- | --- | --- | --- | --- | --- |
+| 检测连接 | 选择素材 | 冷暖双灯 | 辉光与画笔 | 拆分星芒 | 前后对比 |
+
+<details>
+<summary>查看九图预览与示例参数</summary>
+
+[![九张竖版图解，点击下载原尺寸 PNG](docs/media/1.0.0.7/nine.jpg)](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Posters.zip)
+
+| 灯位 | 颜色 | 形状与附件 | 亮度 | 大小 | 高度 | 旋转 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 左上 | `#36A1FF` | 八角形、柔光箱 | 126 | 43 | 48 | 32° |
+| 右侧 | `#FF6824` | 条形、柔光箱 | 115 | 36 | 45 | 338° |
+
+人物辉光用「宽柔漫射」，强度 80，半径 67，方向 312°。示范使用合成人像、透明星芒和隔离环境中的示例连接状态。打光、辉光与轮廓检测使用本版本地算法。星芒示例从已有成图开始。
+
+</details>
+
 ## 第一次使用
 
 1. **安装两端。** 保存工作并关闭 Photoshop。升级时从托盘退出旧助手，运行安装包，保留原程序位置和交接目录。新安装默认使用 `D:\Program Files\PS Bridge` 和其中的 `Exchange` 子目录，可自行更改。
@@ -34,7 +60,7 @@
 
 ## 环境、数据和费用
 
-- 支持目标为 Windows x64、.NET Framework 4.8、Windows PowerShell 5.1 和提供 CEP 11/12 的 Photoshop 23.x–27.x。本轮实测 Photoshop 27.6.0。不同版本菜单可能不同。
+- 支持目标为 Windows x64、.NET Framework 4.8、Windows PowerShell 5.1 和提供 CEP 11/12 的 Photoshop 23.x–27.x。本轮在 Photoshop 27.6.0 上通过了 31 项检查，包括八灯打光、选区辉光和图层置入。不同版本菜单可能不同。
 - 安装包未进行商业代码签名。安装器会为当前用户启用 CSXS.11 和 CSXS.12 的 `PlayerDebugMode`，同一运行时也可加载其他未签名扩展，请只安装可信扩展。
 - 需要联网生成时，在助手的「API 设置」配置供应商或连接受支持的客户端。先核对提交内容，外部服务可能收费。AI 追色需确认后才向所选服务发送两张缩略图。使用 Gemini App 静默渠道前请从托盘退出普通客户端，超时后先检查原会话。
 - API 配置由当前 Windows 用户的 DPAPI 保护。跨设备迁移请使用「主页设置」的加密导出和导入。用量记录、偏好和交接文件保存在本机，额度提醒不阻止调用。

@@ -1,0 +1,126 @@
+1
+00:00:00,000 --> 00:00:02,666
+Relight a portrait in Photoshop with two lights.
+
+2
+00:00:02,700 --> 00:00:04,966
+Keep the glow and stars on separate layers.
+
+3
+00:00:05,000 --> 00:00:08,466
+Open the desktop assistant. Look
+for Running in Bridge status.
+
+4
+00:00:08,500 --> 00:00:12,966
+In Photoshop, open Window > Extensions (Legacy)
+> PS Bridge. Choose Connection > Check connection.
+
+5
+00:00:13,000 --> 00:00:16,466
+For a generation task, choose
+inputs in the References tab.
+
+6
+00:00:16,500 --> 00:00:19,966
+Use one input or combine several.
+Review the materials before sending.
+
+7
+00:00:20,000 --> 00:00:22,766
+For local lighting, select an RGB photo layer.
+
+8
+00:00:22,800 --> 00:00:25,966
+Under Generate, expand Layer
+adjustments and choose 3D lighting.
+
+9
+00:00:26,000 --> 00:00:28,666
+Set the first light to blue.
+Choose Octagon and Softbox.
+
+10
+00:00:28,700 --> 00:00:31,466
+Drag the light and watch it
+move across the hair and cheek.
+
+11
+00:00:31,500 --> 00:00:33,966
+Place it at the upper left.
+Set its brightness and size.
+
+12
+00:00:34,000 --> 00:00:37,166
+Click Add light and place
+the second light on the right.
+
+13
+00:00:37,200 --> 00:00:39,666
+Choose warm orange and the strip
+shape. Rotate it to 338 degrees.
+
+14
+00:00:39,700 --> 00:00:41,966
+Click Apply lighting to
+create a new pixel layer.
+
+15
+00:00:42,000 --> 00:00:45,766
+Select the subject in Photoshop, or
+use a cutout layer with transparency.
+
+16
+00:00:45,800 --> 00:00:49,966
+Open Subject glow. Adjust the
+color, radius and direction.
+
+17
+00:00:50,000 --> 00:00:53,166
+Try brushing out the shoulder glow.
+Click Undo stroke to restore it.
+
+18
+00:00:53,200 --> 00:00:56,966
+Confirm to create a separate
+glow layer in Screen mode.
+
+19
+00:00:57,000 --> 00:01:00,966
+In Pending, open a transparent star
+result. Choose Split into layers.
+
+20
+00:01:01,000 --> 00:01:04,966
+Click Detect objects. Check the
+outlines and refine edges as needed.
+
+21
+00:01:05,000 --> 00:01:07,966
+Name the objects and click Create
+layers. Multiple objects form a group.
+
+22
+00:01:08,000 --> 00:01:10,966
+Expand the task group. Use the
+Photoshop Move tool on one star.
+
+23
+00:01:11,000 --> 00:01:13,966
+Toggle layer visibility to compare
+the original and the finished portrait.
+
+24
+00:01:14,000 --> 00:01:16,966
+The original stays intact. Adjust
+glow opacity or move the stars later.
+
+25
+00:01:17,000 --> 00:01:20,466
+Scan the code to open PS
+Bridge 1.0.0.7 on GitHub.
+
+26
+00:01:20,500 --> 00:01:23,966
+The Windows x64 installer includes the
+desktop assistant and the Photoshop panel.
