@@ -6,6 +6,13 @@
 
 **[下载 Windows 安装包](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe)**　·　[SHA-256](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe.sha256)　·　[版本说明](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.7)　·　[使用指南](操作指南.md)
 
+## 产品宣传片 · 83 秒
+
+
+https://github.com/user-attachments/assets/89377313-a324-487e-831f-0357c072a317
+
+1080p 横屏有声宣传片，点击播放器即可观看。　·　[下载原画](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Promo-16x9.mp4)
+
 ## 人像修图演示 · 两支有声短片
 
 每支 32 秒，竖屏，配普通话旁白、原创音乐和中文字幕。点击封面下载视频。

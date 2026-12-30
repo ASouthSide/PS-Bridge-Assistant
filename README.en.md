@@ -6,6 +6,13 @@ Light a portrait in Photoshop, add a rim glow on a separate Screen layer, or tur
 
 **[Download for Windows](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe)**　·　[SHA-256](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe.sha256)　·　[Release notes](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.7)　·　[Full guide in Chinese](操作指南.md)
 
+## Product film · 83 seconds
+
+
+https://github.com/user-attachments/assets/89377313-a324-487e-831f-0357c072a317
+
+1080p landscape film with audio. Play directly above.　·　[Download the original](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-Promo-16x9.mp4)
+
 ## Portrait edits in two short videos
 
 Each vertical short runs 32 seconds with Mandarin narration, original music and on-screen Chinese captions. Select a preview to download the video.
