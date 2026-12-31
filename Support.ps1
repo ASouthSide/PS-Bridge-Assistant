@@ -89,21 +89,21 @@ function Show-BridgeGuide {
     try{[void]$win.ShowDialog($form)}finally{$win.Dispose()}
 }
 $refreshMeters=New-Object BridgeRefreshButton
-$refreshMeters.SetBounds(874,626,42,42)
+$refreshMeters.SetBounds(905,646,42,42)
 $refreshMeters.Anchor='Bottom,Right'
 $workspace.Controls.Add($refreshMeters)
 $tooltip.SetToolTip($refreshMeters,'刷新额度')
 $refreshMeters.Add_Click({Request-QuotaRefresh})
-$guideButton=Add-Button '使用教程' 8 266 171 $navigation
+$guideButton=Add-Button '使用教程' 10 266 180 $navigation
 Set-NavigationItem $guideButton 0xE82D
 $guideButton.Add_Click({Show-BridgeGuide})
-$feedbackButton=Add-Button '反馈与帮助' 8 314 171 $navigation
+$feedbackButton=Add-Button '反馈与帮助' 10 314 180 $navigation
 Set-NavigationItem $feedbackButton 0xE939
 $feedbackButton.Add_Click({Show-BridgeHelp})
-$authorText=Add-Label '制作人  南城pp' 22 364 154 28 $navigation
+$authorText=Add-Label '制作人  南城pp' 24 364 162 26 $navigation
 $authorText.UseCompatibleTextRendering=$true
-$authorText.Font=$navFont
+$authorText.Font=$smallFont
 $authorText.ForeColor=$theme.Muted
-$projectButton=Add-Button 'GitHub 项目' 8 398 171 $navigation
+$projectButton=Add-Button 'GitHub 项目' 10 398 180 $navigation
 Set-NavigationItem $projectButton 0xE71B
 $projectButton.Add_Click({Start-Process -FilePath $projectUrl})

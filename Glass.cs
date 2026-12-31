@@ -3,20 +3,233 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
+using System.Collections.Generic;
 
 public sealed class BridgeLabel : Label {
+    string iconName;
+    public string IconName {
+        get { return iconName; }
+        set { if(iconName==value)return; iconName=value; Invalidate(); }
+    }
     public BridgeLabel() {
         UseCompatibleTextRendering=true;
         UseMnemonic=false;
         SetStyle(ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint|ControlStyles.ResizeRedraw,true);
     }
     protected override void OnPaint(PaintEventArgs e){
-        e.Graphics.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAlias;
+        var g=e.Graphics;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+        g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAlias;
+        if(!String.IsNullOrEmpty(iconName)){
+            float s=Math.Min(Height-4,Math.Max(14f,15.5f*BridgeGlass.Density));
+            if(String.IsNullOrEmpty(Text) || Text=="？"){
+                var rect=new RectangleF((Width-s)/2f,(Height-s)/2f,s,s);
+                BridgeIcons.Draw(g,iconName,rect,ForeColor);
+                return;
+            }
+            var iconRect=new RectangleF(0,(Height-s)/2f,s,s);
+            BridgeIcons.Draw(g,iconName,iconRect,iconName=="photo"||iconName=="terminal"||iconName=="folder"||iconName=="grid"?BridgeGlass.Accent:ForeColor);
+            int pad=(int)Math.Ceiling(s+6*BridgeGlass.Density);
+            BridgeGlass.DrawLine(g,Text,Font,new Rectangle(pad,0,Math.Max(1,Width-pad),Height),ForeColor,false);
+            return;
+        }
         base.OnPaint(e);
     }
     protected override void OnTextChanged(EventArgs e){
         base.OnTextChanged(e);
         Invalidate();
+    }
+}
+
+// Apple SF Symbols inspired crisp anti-aliased vector icon renderer (16x16 coordinate space).
+public static class BridgeIcons {
+    public static void Draw(Graphics g, string name, RectangleF bounds, Color color){
+        if(String.IsNullOrEmpty(name) || bounds.Width<4 || bounds.Height<4)return;
+        var state=g.Save();
+        try{
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+            float size=Math.Min(bounds.Width,bounds.Height);
+            g.TranslateTransform(bounds.X+(bounds.Width-size)/2f,bounds.Y+(bounds.Height-size)/2f);
+            g.ScaleTransform(size/16f,size/16f);
+            using(var pen=new Pen(color,1.45f)){
+                pen.StartCap=pen.EndCap=LineCap.Round;
+                pen.LineJoin=LineJoin.Round;
+                using(var brush=new SolidBrush(color)){
+                    switch(name){
+                        case "home":
+                            g.DrawLines(pen,new[]{new PointF(2.2f,7.6f),new PointF(8f,2.6f),new PointF(13.8f,7.6f)});
+                            g.DrawLines(pen,new[]{new PointF(4f,6.8f),new PointF(4f,13.4f),new PointF(12f,13.4f),new PointF(12f,6.8f)});
+                            g.DrawLines(pen,new[]{new PointF(6.8f,13.4f),new PointF(6.8f,9.6f),new PointF(9.2f,9.6f),new PointF(9.2f,13.4f)});
+                            break;
+                        case "photo":
+                            using(var r=BridgeGlass.Shape(new Rectangle(2,3,12,10),2))g.DrawPath(pen,r);
+                            g.FillEllipse(brush,4.5f,5.2f,2f,2f);
+                            g.DrawLines(pen,new[]{new PointF(2.8f,11.6f),new PointF(6.2f,8.4f),new PointF(8.6f,10.4f),new PointF(11.1f,7.6f),new PointF(13.6f,10.6f)});
+                            break;
+                        case "folder":
+                            g.DrawLines(pen,new[]{new PointF(2f,4.5f),new PointF(2f,12.8f),new PointF(14f,12.8f),new PointF(14f,5.4f),new PointF(8.1f,5.4f),new PointF(6.6f,3.6f),new PointF(2.6f,3.6f),new PointF(2f,4.5f)});
+                            break;
+                        case "folderFill":
+                            using(var fp=new GraphicsPath()){
+                                fp.AddLines(new[]{new PointF(1.8f,4.3f),new PointF(2.4f,3.4f),new PointF(6.5f,3.4f),new PointF(8f,5.1f),new PointF(13.8f,5.1f),new PointF(14.3f,5.8f),new PointF(14.3f,12.5f),new PointF(13.6f,13.2f),new PointF(2.4f,13.2f),new PointF(1.8f,12.5f)});
+                                fp.CloseFigure();
+                                using(var fill=new SolidBrush(Color.FromArgb(BridgeGlass.IsDark?175:145,color)))g.FillPath(fill,fp);
+                                g.DrawPath(pen,fp);
+                            }
+                            break;
+                        case "book":
+                            g.DrawLines(pen,new[]{new PointF(8f,4.2f),new PointF(8f,13f)});
+                            g.DrawBezier(pen,8f,4.2f,6.2f,3.1f,3.8f,3.1f,2.2f,4f);
+                            g.DrawBezier(pen,8f,13f,6.2f,12f,3.8f,12f,2.2f,12.8f);
+                            g.DrawLine(pen,2.2f,4f,2.2f,12.8f);
+                            g.DrawBezier(pen,8f,4.2f,9.8f,3.1f,12.2f,3.1f,13.8f,4f);
+                            g.DrawBezier(pen,8f,13f,9.8f,12f,12.2f,12f,13.8f,12.8f);
+                            g.DrawLine(pen,13.8f,4f,13.8f,12.8f);
+                            break;
+                        case "chat":
+                            using(var r=BridgeGlass.Shape(new Rectangle(2,2,12,9),3))g.DrawPath(pen,r);
+                            g.DrawLines(pen,new[]{new PointF(5f,11f),new PointF(4.4f,13.6f),new PointF(7.6f,11f)});
+                            g.FillEllipse(brush,5.2f,5.8f,1.4f,1.4f);g.FillEllipse(brush,7.4f,5.8f,1.4f,1.4f);g.FillEllipse(brush,9.6f,5.8f,1.4f,1.4f);
+                            break;
+                        case "link":
+                            g.DrawArc(pen,2.2f,5.2f,5.6f,5.6f,90,180);
+                            g.DrawLine(pen,5f,5.2f,7f,5.2f);g.DrawLine(pen,5f,10.8f,7f,10.8f);
+                            g.DrawArc(pen,8.2f,5.2f,5.6f,5.6f,270,180);
+                            g.DrawLine(pen,9f,5.2f,11f,5.2f);g.DrawLine(pen,9f,10.8f,11f,10.8f);
+                            g.DrawLine(pen,6.2f,8f,9.8f,8f);
+                            break;
+                        case "sliders":
+                            g.DrawLine(pen,2.4f,4.5f,13.6f,4.5f);g.DrawLine(pen,2.4f,8f,13.6f,8f);g.DrawLine(pen,2.4f,11.5f,13.6f,11.5f);
+                            g.FillEllipse(brush,4.5f,3.1f,2.8f,2.8f);g.FillEllipse(brush,9.2f,6.6f,2.8f,2.8f);g.FillEllipse(brush,5.6f,10.1f,2.8f,2.8f);
+                            break;
+                        case "gear":
+                            g.DrawEllipse(pen,5.8f,5.8f,4.4f,4.4f);
+                            g.DrawEllipse(pen,3.3f,3.3f,9.4f,9.4f);
+                            for(int k=0;k<8;k++){
+                                double a=k*Math.PI/4.0;
+                                g.DrawLine(pen,(float)(8+4.6*Math.Cos(a)),(float)(8+4.6*Math.Sin(a)),(float)(8+6.4*Math.Cos(a)),(float)(8+6.4*Math.Sin(a)));
+                            }
+                            break;
+                        case "moon":
+                            using(var mp=new GraphicsPath()){
+                                mp.AddArc(2.8f,2.5f,10.4f,10.4f,42,252);
+                                mp.AddArc(6.2f,1.6f,8.2f,8.2f,225,-145);
+                                mp.CloseFigure();
+                                g.DrawPath(pen,mp);
+                            }
+                            break;
+                        case "sun":
+                            g.DrawEllipse(pen,5.4f,5.4f,5.2f,5.2f);
+                            for(int k=0;k<8;k++){
+                                double a=k*Math.PI/4.0;
+                                g.DrawLine(pen,(float)(8+4.2*Math.Cos(a)),(float)(8+4.2*Math.Sin(a)),(float)(8+6.1*Math.Cos(a)),(float)(8+6.1*Math.Sin(a)));
+                            }
+                            break;
+                        case "play":
+                            g.FillPolygon(brush,new[]{new PointF(4.4f,3.2f),new PointF(13.2f,8f),new PointF(4.4f,12.8f)});
+                            break;
+                        case "terminal":
+                            using(var r=BridgeGlass.Shape(new Rectangle(2,3,12,10),2))g.DrawPath(pen,r);
+                            g.DrawLines(pen,new[]{new PointF(4.5f,6.2f),new PointF(6.8f,8f),new PointF(4.5f,9.8f)});
+                            g.DrawLine(pen,8.2f,10f,11.2f,10f);
+                            break;
+                        case "copy":
+                            using(var r1=BridgeGlass.Shape(new Rectangle(5,5,8,9),2))g.DrawPath(pen,r1);
+                            g.DrawLines(pen,new[]{new PointF(10.5f,4.5f),new PointF(10.5f,2.8f),new PointF(3.5f,2.8f),new PointF(3.5f,11f),new PointF(4.8f,11f)});
+                            break;
+                        case "compare":
+                            using(var r=BridgeGlass.Shape(new Rectangle(2,3,12,10),2))g.DrawPath(pen,r);
+                            g.DrawLine(pen,8f,1.8f,8f,14.2f);
+                            g.DrawLine(pen,4.5f,8f,6.3f,8f);g.DrawLine(pen,9.7f,8f,11.5f,8f);
+                            break;
+                        case "prev":
+                            g.DrawLines(pen,new[]{new PointF(10f,3.6f),new PointF(5.5f,8f),new PointF(10f,12.4f)});
+                            break;
+                        case "next":
+                            g.DrawLines(pen,new[]{new PointF(6f,3.6f),new PointF(10.5f,8f),new PointF(6f,12.4f)});
+                            break;
+                        case "eye":
+                            g.DrawBezier(pen,2f,8f,5f,3.4f,11f,3.4f,14f,8f);
+                            g.DrawBezier(pen,2f,8f,5f,12.6f,11f,12.6f,14f,8f);
+                            g.DrawEllipse(pen,6.3f,6.3f,3.4f,3.4f);
+                            break;
+                        case "trash":
+                            g.DrawLine(pen,2.6f,4.5f,13.4f,4.5f);
+                            g.DrawLines(pen,new[]{new PointF(5.8f,4.5f),new PointF(6.2f,2.6f),new PointF(9.8f,2.6f),new PointF(10.2f,4.5f)});
+                            g.DrawLines(pen,new[]{new PointF(4f,4.5f),new PointF(4.7f,13.2f),new PointF(11.3f,13.2f),new PointF(12f,4.5f)});
+                            g.DrawLine(pen,6.7f,7f,6.9f,11f);g.DrawLine(pen,9.3f,7f,9.1f,11f);
+                            break;
+                        case "refresh":
+                            g.DrawArc(pen,3f,3f,10f,10f,-25,295);
+                            g.DrawLines(pen,new[]{new PointF(11.5f,2.5f),new PointF(12.2f,5.6f),new PointF(9.1f,5.8f)});
+                            break;
+                        case "layers":
+                            g.DrawPolygon(pen,new[]{new PointF(8f,2.5f),new PointF(13.6f,5.6f),new PointF(8f,8.7f),new PointF(2.4f,5.6f)});
+                            g.DrawLines(pen,new[]{new PointF(2.4f,8.4f),new PointF(8f,11.5f),new PointF(13.6f,8.4f)});
+                            g.DrawLines(pen,new[]{new PointF(2.4f,11.1f),new PointF(8f,14f),new PointF(13.6f,11.1f)});
+                            break;
+                        case "board":
+                            using(var r=BridgeGlass.Shape(new Rectangle(2,2,12,12),2))g.DrawPath(pen,r);
+                            g.DrawLine(pen,5f,5.5f,11f,5.5f);g.DrawLine(pen,5f,8.5f,11f,8.5f);g.DrawLine(pen,5f,11.5f,8.6f,11.5f);
+                            break;
+                        case "up":
+                            g.DrawLine(pen,8f,12.8f,8f,3.6f);
+                            g.DrawLines(pen,new[]{new PointF(4.4f,7.2f),new PointF(8f,3.4f),new PointF(11.6f,7.2f)});
+                            break;
+                        case "down":
+                            g.DrawLine(pen,8f,3.2f,8f,12.4f);
+                            g.DrawLines(pen,new[]{new PointF(4.4f,8.8f),new PointF(8f,12.6f),new PointF(11.6f,8.8f)});
+                            break;
+                        case "external":
+                            g.DrawLines(pen,new[]{new PointF(9.4f,2.8f),new PointF(13.2f,2.8f),new PointF(13.2f,6.6f)});
+                            g.DrawLine(pen,7.2f,8.8f,13f,3f);
+                            g.DrawLines(pen,new[]{new PointF(11.8f,9.2f),new PointF(11.8f,13.2f),new PointF(2.8f,13.2f),new PointF(2.8f,4.2f),new PointF(6.8f,4.2f)});
+                            break;
+                        case "spark":
+                            using(var sp=new GraphicsPath()){
+                                sp.AddBezier(8f,2f,8.7f,6.2f,9.8f,7.3f,14f,8f);
+                                sp.AddBezier(14f,8f,9.8f,8.7f,8.7f,9.8f,8f,14f);
+                                sp.AddBezier(8f,14f,7.3f,9.8f,6.2f,8.7f,2f,8f);
+                                sp.AddBezier(2f,8f,6.2f,7.3f,7.3f,6.2f,8f,2f);
+                                g.DrawPath(pen,sp);
+                            }
+                            break;
+                        case "check":
+                            g.DrawLines(pen,new[]{new PointF(3f,8.4f),new PointF(6.4f,11.8f),new PointF(13.2f,4.4f)});
+                            break;
+                        case "plus":
+                            g.DrawLine(pen,8f,3.2f,8f,12.8f);g.DrawLine(pen,3.2f,8f,12.8f,8f);
+                            break;
+                        case "gauge":
+                            g.DrawArc(pen,2.6f,3.2f,10.8f,10.8f,140,260);
+                            g.DrawLine(pen,8f,8.8f,11.2f,5.6f);
+                            g.FillEllipse(brush,6.9f,7.7f,2.2f,2.2f);
+                            break;
+                        case "help":
+                            g.DrawEllipse(pen,2.2f,2.2f,11.6f,11.6f);
+                            g.DrawArc(pen,5.9f,4.7f,4.2f,3.6f,180,225);
+                            g.DrawLine(pen,8f,8.5f,8f,9.4f);
+                            g.FillEllipse(brush,7.2f,10.7f,1.6f,1.6f);
+                            break;
+                        case "grid":
+                            using(var r1=BridgeGlass.Shape(new Rectangle(2,2,5,5),1))g.DrawPath(pen,r1);
+                            using(var r2=BridgeGlass.Shape(new Rectangle(9,2,5,5),1))g.DrawPath(pen,r2);
+                            using(var r3=BridgeGlass.Shape(new Rectangle(2,9,5,5),1))g.DrawPath(pen,r3);
+                            using(var r4=BridgeGlass.Shape(new Rectangle(9,9,5,5),1))g.DrawPath(pen,r4);
+                            break;
+                        case "file":
+                            g.DrawLines(pen,new[]{new PointF(4f,2.4f),new PointF(9.6f,2.4f),new PointF(12.6f,5.4f),new PointF(12.6f,13.6f),new PointF(4f,13.6f),new PointF(4f,2.4f)});
+                            g.DrawLines(pen,new[]{new PointF(9.4f,2.4f),new PointF(9.4f,5.6f),new PointF(12.6f,5.6f)});
+                            break;
+                        case "close":
+                            g.DrawLine(pen,4.2f,4.2f,11.8f,11.8f);g.DrawLine(pen,11.8f,4.2f,4.2f,11.8f);
+                            break;
+                    }
+                }
+            }
+        } finally { g.Restore(state); }
     }
 }
 
@@ -62,11 +275,58 @@ public sealed class BridgeImagePage : BridgePage {
     }
 }
 
+// macOS-style smooth capsule progress bar for quota cards.
+public sealed class BridgeProgressBar : Control {
+    double pct;
+    Color fillColor=Color.Empty;
+    public double Percent {
+        get { return pct; }
+        set {
+            double clamped=Math.Max(0,Math.Min(100,value));
+            if(Math.Abs(pct-clamped)<0.01)return;
+            pct=clamped; Invalidate();
+        }
+    }
+    public Color FillColor {
+        get { return fillColor; }
+        set { if(fillColor==value)return; fillColor=value; Invalidate(); }
+    }
+    public BridgeProgressBar(){
+        SetStyle(ControlStyles.SupportsTransparentBackColor|ControlStyles.UserPaint|
+            ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        BackColor=Color.Transparent;
+        TabStop=false;
+    }
+    protected override void OnPaint(PaintEventArgs e){
+        var g=e.Graphics;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+        int w=Width,h=Height;
+        if(w<4 || h<2)return;
+        int r=Math.Max(2,h/2);
+        var trackRect=new Rectangle(0,0,w-1,h-1);
+        using(var track=BridgeGlass.Shape(trackRect,r))
+        using(var bg=new SolidBrush(BridgeGlass.IsDark?Color.FromArgb(62,62,68):Color.FromArgb(229,229,234))){
+            g.FillPath(bg,track);
+            int fillW=(int)Math.Round(w*pct/100.0);
+            if(fillW>=2){
+                fillW=Math.Max(h,Math.Min(w,fillW));
+                var c=fillColor.IsEmpty?BridgeGlass.Accent:fillColor;
+                var fillRect=new Rectangle(0,0,Math.Max(2,fillW-1),h-1);
+                using(var fillPath=BridgeGlass.Shape(fillRect,r))
+                using(var br=new LinearGradientBrush(fillRect,BridgeGlass.Tint(c,18),c,0f)){
+                    g.FillPath(br,fillPath);
+                }
+            }
+        }
+    }
+}
+
 // One HWND and one paint operation for all four lines. No transparent
 // children can refresh independently while the previous page is visible.
 public sealed class BridgeMeterCard : Control {
-    static readonly int[] full={8,26,36,24,62,22,84,22};
-    static readonly int[] dense={4,22,27,20,48,20,69,20};
+    static readonly int[] full={10,26,38,24,64,20,86,20};
+    static readonly int[] dense={6,22,28,20,49,19,70,19};
     string[] lines={"","","",""};
     bool missing,compact;
     public Font HeadingFont {get;set;}
@@ -74,7 +334,7 @@ public sealed class BridgeMeterCard : Control {
         SetStyle(ControlStyles.Opaque|ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
             ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
         AccessibleRole=AccessibleRole.StaticText;
-        BridgeGlass.Round(this,16,false);
+        BridgeGlass.Round(this,14,false);
     }
     public void SetLayout(bool small,int height){
         if(compact!=small || Height!=height){compact=small;Height=height;Invalidate();}
@@ -88,13 +348,27 @@ public sealed class BridgeMeterCard : Control {
     }
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.PixelOffsetMode=PixelOffsetMode.HighQuality;
         g.Clear(BridgeGlass.Paper);
+        var rect=new Rectangle(0,0,Width-1,Height-1);
+        using(var path=BridgeGlass.Shape(rect,14)){
+            using(var fill=new SolidBrush(BridgeGlass.Paper))g.FillPath(fill,path);
+            using(var rim=new Pen(BridgeGlass.Hairline,1f))g.DrawPath(rim,path);
+        }
+        using(var topLight=new Pen(BridgeGlass.IsDark?Color.FromArgb(24,255,255,255):Color.FromArgb(220,255,255,255),1f)){
+            g.DrawLine(topLight,14,1,Math.Max(15,Width-15),1);
+        }
         var metrics=compact?dense:full;
         double scale=Height/(compact?94.0:116.0);
         int pad=(int)Math.Round(16*scale);
-        var muted=BridgeGlass.Tone("muted","#526278");
+        int dotSize=Math.Max(6,(int)Math.Round(7*scale));
+        var muted=BridgeGlass.Tone("muted","#6E6E73");
+        int dotY=(int)Math.Round((metrics[0]+metrics[1]*0.5)*scale)-dotSize/2;
+        using(var dot=new SolidBrush(missing?muted:BridgeGlass.Accent))g.FillEllipse(dot,pad,dotY,dotSize,dotSize);
         for(int i=0;i<4;i++){
-            var area=new Rectangle(pad,(int)Math.Round(metrics[i*2]*scale),Math.Max(1,Width-2*pad),
+            int left=i==0?pad+dotSize+(int)Math.Round(8*scale):pad;
+            var area=new Rectangle(left,(int)Math.Round(metrics[i*2]*scale),Math.Max(1,Width-left-pad),
                 (int)Math.Round(metrics[i*2+1]*scale));
             var color=i==0?BridgeGlass.Ink:i==1 && !missing?BridgeGlass.Accent:muted;
             BridgeGlass.DrawLine(g,lines[i],i==0?HeadingFont??Font:Font,area,color);
@@ -111,8 +385,12 @@ public sealed class BridgeMeterCounter : Control {
     }
     protected override void OnTextChanged(EventArgs e){base.OnTextChanged(e);Invalidate();}
     protected override void OnPaint(PaintEventArgs e){
-        e.Graphics.Clear(BridgeGlass.Paper);
-        BridgeGlass.DrawLine(e.Graphics,Text,Font,ClientRectangle,ForeColor,true);
+        var g=e.Graphics;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.Clear(BridgeGlass.Paper);
+        using(var path=BridgeGlass.Shape(new Rectangle(0,0,Width-1,Height-1),10))
+        using(var pen=new Pen(BridgeGlass.Hairline,1f))g.DrawPath(pen,path);
+        BridgeGlass.DrawLine(g,Text,Font,ClientRectangle,ForeColor,true);
     }
 }
 
@@ -128,10 +406,13 @@ public sealed class BridgeMeterArrow : Button {
     protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;Invalidate();}
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
-        g.Clear(Enabled && (hover || Focused)?BridgeGlass.Wash:BridgeGlass.Paper);
         g.SmoothingMode=SmoothingMode.AntiAlias;
-        float x=Width*.5f,y=Height*.5f,k=Height*.1f,d=Text=="‹"?-k:k;
-        using(var p=new Pen(Enabled?BridgeGlass.Accent:BridgeGlass.Tone("muted","#526278"),Math.Max(1,Height*.055f))){
+        Color bg=Enabled && (hover || Focused)?BridgeGlass.Wash:BridgeGlass.Paper;
+        g.Clear(bg);
+        using(var path=BridgeGlass.Shape(new Rectangle(0,0,Width-1,Height-1),10))
+        using(var pen=new Pen(BridgeGlass.Hairline,1f))g.DrawPath(pen,path);
+        float x=Width*.5f,y=Height*.5f,k=Height*.11f,d=Text=="‹"?-k:k;
+        using(var p=new Pen(Enabled?BridgeGlass.Accent:BridgeGlass.Tone("muted","#6E6E73"),Math.Max(1.2f,Height*.055f))){
             p.StartCap=p.EndCap=LineCap.Round;
             p.LineJoin=LineJoin.Round;
             g.DrawLines(p,new[]{new PointF(x-d*.5f,y-k),new PointF(x+d*.5f,y),new PointF(x-d*.5f,y+k)});
@@ -171,15 +452,16 @@ public sealed class BridgeRefreshButton : Button {
     protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;Invalidate();}
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.PixelOffsetMode=PixelOffsetMode.HighQuality;
         float scale=Math.Min(Width,Height)/44f;
         g.ScaleTransform(scale,scale);
         Color ink=BridgeGlass.Accent;
-        Color shade=hover||Focused?BridgeGlass.Wash:BridgeGlass.Paper;
-        using(var glass=new LinearGradientBrush(new Rectangle(0,0,44,44),Color.FromArgb(244,BridgeGlass.Paper),
-                Color.FromArgb(203,BridgeGlass.Wash),60f))
+        Color top=hover||Focused?BridgeGlass.Wash:BridgeGlass.Paper;
+        Color bot=hover||Focused?BridgeGlass.Tint(BridgeGlass.Wash,-8):BridgeGlass.Inset;
+        using(var glass=new LinearGradientBrush(new Rectangle(0,0,44,44),top,bot,90f))
             g.FillEllipse(glass,1,1,42,42);
-        using(var wash=new SolidBrush(Color.FromArgb(hover||Focused?155:56,shade)))g.FillEllipse(wash,2,2,40,40);
-        using(var sheen=new Pen(Color.FromArgb(158,Color.White),1.2f))g.DrawArc(sheen,2,2,40,40,195,125);
+        using(var border=new Pen(BridgeGlass.Hairline,1.1f))g.DrawEllipse(border,1.2f,1.2f,41.6f,41.6f);
+        using(var sheen=new Pen(Color.FromArgb(BridgeGlass.IsDark?42:180,Color.White),1.1f))g.DrawArc(sheen,2.5f,2.5f,39,39,200,140);
         g.TranslateTransform(22,22);
         if(Busy){
             if(BridgeMotion.Active)g.RotateTransform((float)(clock.Elapsed.TotalMilliseconds%1000)*.36f);
@@ -192,21 +474,333 @@ public sealed class BridgeRefreshButton : Button {
         }else{
             using(var pen=new Pen(ink,2.2f)){
                 pen.StartCap=pen.EndCap=LineCap.Round;pen.LineJoin=LineJoin.Round;
-                g.DrawArc(pen,-9,-9,18,18,-3,315);
-                g.DrawLines(pen,new[]{new PointF(6,-11),new PointF(6,-6.5f),new PointF(1.5f,-6.5f)});
+                g.DrawArc(pen,-8.5f,-8.5f,17,17,-3,315);
+                g.DrawLines(pen,new[]{new PointF(5.5f,-10.5f),new PointF(5.5f,-6f),new PointF(1f,-6f)});
             }
         }
     }
     protected override void Dispose(bool disposing){if(disposing)ticker.Dispose();base.Dispose(disposing);}
 }
 
+// Apple macOS custom-rendered button with crisp anti-aliased rounded chrome.
 public sealed class BridgeButton : Button {
-    public BridgeButton(){UseCompatibleTextRendering=true;}
-    protected override void OnPaint(PaintEventArgs e){
-        e.Graphics.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAlias;
-        base.OnPaint(e);
+    bool hover,down;
+    public bool IsPrimary { get; set; }
+    public bool IsNav { get; set; }
+    public bool IsDanger { get; set; }
+    public bool IsPill { get; set; }
+    public bool IsActive { get; set; }
+    public bool IsGalleryTile { get; set; }
+    public string IconName { get; set; }
+    public BridgeButton(){
+        UseCompatibleTextRendering=true;
+        SetStyle(ControlStyles.SupportsTransparentBackColor|ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
+            ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        FlatStyle=FlatStyle.Flat;
+        FlatAppearance.BorderSize=0;
     }
     protected override bool ShowFocusCues { get { return false; } }
+    protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
+    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;down=false;Invalidate();}
+    protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left){down=true;Invalidate();}}
+    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);if(down){down=false;Invalidate();}}
+    protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);Invalidate();}
+    protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
+    protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
+    protected override void OnPaint(PaintEventArgs e){
+        var g=e.Graphics;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+        g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        int w=Width,h=Height;
+        if(w<2 || h<2)return;
+        bool primary=IsPrimary || BackColor.ToArgb()==BridgeGlass.Accent.ToArgb();
+        bool danger=IsDanger || ForeColor.ToArgb()==BridgeGlass.Tone("error","#D70015").ToArgb();
+        bool nav=IsNav || (TextImageRelation==TextImageRelation.ImageBeforeText && Parent!=null && Parent.Width<260*BridgeGlass.Density && !primary);
+        bool tile=IsGalleryTile || TextImageRelation==TextImageRelation.ImageAboveText;
+        int radius=IsPill?Math.Max(10,h/2):tile?12:nav?10:10;
+        var rect=new Rectangle(0,0,w-1,h-1);
+        Color canvasBg=Parent!=null && Parent.BackColor.A==255?Parent.BackColor:BridgeGlass.Tone("canvas",BridgeGlass.IsDark?"#1C1C1E":"#F5F5F7");
+        if(Parent!=null && Parent.BackColor.A<255) base.OnPaintBackground(e);
+        else g.Clear(canvasBg);
+        Color topFill,botFill,borderCol,textCol;
+        if(!Enabled){
+            topFill=botFill=BridgeGlass.IsDark?Color.FromArgb(46,46,50):Color.FromArgb(240,240,244);
+            borderCol=BridgeGlass.Hairline;
+            textCol=BridgeGlass.Tone("tertiary","#8E8E93");
+        } else if(primary){
+            Color baseAcc=BridgeGlass.Accent;
+            Color darkAcc=BridgeGlass.Tone("accent-dark",BridgeGlass.IsDark?"#0066D6":"#0062D6");
+            if(down){ topFill=BridgeGlass.Tint(darkAcc,-10); botFill=BridgeGlass.Tint(darkAcc,-18); }
+            else if(hover){ topFill=BridgeGlass.Tint(baseAcc,14); botFill=baseAcc; }
+            else { topFill=BridgeGlass.Tint(baseAcc,6); botFill=darkAcc; }
+            borderCol=Color.FromArgb(BridgeGlass.IsDark?70:45,Color.Black);
+            textCol=Color.White;
+        } else if(nav){
+            bool active=IsActive || BackColor.ToArgb()==BridgeGlass.Wash.ToArgb();
+            if(active){
+                topFill=botFill=BridgeGlass.Wash;
+                borderCol=Color.FromArgb(BridgeGlass.IsDark?50:32,BridgeGlass.Accent);
+                textCol=BridgeGlass.Accent;
+            } else if(down){
+                topFill=botFill=BridgeGlass.Wash;
+                borderCol=Color.Transparent;
+                textCol=BridgeGlass.Ink;
+            } else if(hover){
+                topFill=botFill=BridgeGlass.Tone("hover",BridgeGlass.IsDark?"#3A3A3F":"#E5E5EA");
+                borderCol=Color.Transparent;
+                textCol=BridgeGlass.Ink;
+            } else {
+                topFill=botFill=canvasBg;
+                borderCol=Color.Transparent;
+                textCol=BridgeGlass.Tone("muted","#6E6E73");
+            }
+        } else if(danger){
+            Color err=BridgeGlass.Tone("error","#D70015");
+            Color errBg=BridgeGlass.Tone("error-bg",BridgeGlass.IsDark?"#3D1F21":"#FFEBEA");
+            topFill=botFill=down?BridgeGlass.Tint(errBg,BridgeGlass.IsDark?18:-16):hover?BridgeGlass.Tint(errBg,BridgeGlass.IsDark?10:-8):errBg;
+            borderCol=Color.FromArgb(BridgeGlass.IsDark?72:56,err);
+            textCol=err;
+        } else {
+            Color baseSurf=BackColor==Color.Transparent?BridgeGlass.Paper:BackColor;
+            if(down){ topFill=botFill=BridgeGlass.Wash; }
+            else if(hover){ topFill=botFill=BridgeGlass.Tone("hover",BridgeGlass.IsDark?"#3A3A3F":"#E7E7EC"); }
+            else {
+                topFill=BridgeGlass.IsDark?BridgeGlass.Tint(baseSurf,4):baseSurf;
+                botFill=BridgeGlass.IsDark?baseSurf:BridgeGlass.Tint(baseSurf,-3);
+            }
+            borderCol=Focused?BridgeGlass.Accent:BridgeGlass.Hairline;
+            textCol=ForeColor.ToArgb()==BridgeGlass.Accent.ToArgb()?BridgeGlass.Accent:
+                ForeColor.ToArgb()==BridgeGlass.Tone("muted","#6E6E73").ToArgb()?ForeColor:BridgeGlass.Ink;
+        }
+        using(var path=BridgeGlass.Shape(rect,radius)){
+            if(topFill==botFill){
+                using(var br=new SolidBrush(topFill))g.FillPath(br,path);
+            } else {
+                using(var br=new LinearGradientBrush(rect,topFill,botFill,90f))g.FillPath(br,path);
+            }
+            if(primary && Enabled){
+                using(var sheen=new Pen(Color.FromArgb(72,Color.White),1f))
+                    g.DrawLine(sheen,radius,1,Math.Max(radius+1,w-radius-1),1);
+            } else if(!nav && Enabled && !BridgeGlass.IsDark){
+                using(var sheen=new Pen(Color.FromArgb(190,Color.White),1f))
+                    g.DrawLine(sheen,radius,1,Math.Max(radius+1,w-radius-1),1);
+            }
+            if(borderCol!=Color.Transparent){
+                using(var pen=new Pen(borderCol,Focused && !nav && !primary?1.6f:1f))g.DrawPath(pen,path);
+            }
+        }
+        if(tile && Image!=null){
+            int imgPad=Math.Max(6,(int)Math.Round(8*BridgeGlass.Density));
+            int textH=Math.Max(20,(int)Math.Round(24*BridgeGlass.Density));
+            var imgBox=new Rectangle(imgPad,imgPad,Math.Max(1,w-2*imgPad),Math.Max(1,h-textH-imgPad-2));
+            int iw=Image.Width,ih=Image.Height;
+            float sc=Math.Min((float)imgBox.Width/Math.Max(1,iw),(float)imgBox.Height/Math.Max(1,ih));
+            int dw=Math.Max(1,(int)Math.Round(iw*sc)),dh=Math.Max(1,(int)Math.Round(ih*sc));
+            int dx=imgBox.X+(imgBox.Width-dw)/2,dy=imgBox.Y+(imgBox.Height-dh)/2;
+            using(var well=BridgeGlass.Shape(imgBox,8))
+            using(var wb=new SolidBrush(BridgeGlass.Inset))g.FillPath(wb,well);
+            g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+            g.DrawImage(Image,new Rectangle(dx,dy,dw,dh));
+            var textRect=new Rectangle(6,h-textH-2,Math.Max(1,w-12),textH);
+            BridgeGlass.DrawLine(g,Text,Font,textRect,textCol,true);
+            return;
+        }
+        int padL=Math.Max(Padding.Left,nav?14:(w<84*BridgeGlass.Density?5:10));
+        int padR=Math.Max(Padding.Right,nav?10:(w<84*BridgeGlass.Density?5:10));
+        bool hasVector=!String.IsNullOrEmpty(IconName);
+        if(hasVector){
+            bool tight=!nav && w<84*BridgeGlass.Density;
+            float iconSize=Math.Min(h-10,Math.Max(11.5f,(nav?15.5f:(tight?12f:14f))*BridgeGlass.Density));
+            float gap=Math.Max(3f,(tight?3.5f:6f)*BridgeGlass.Density);
+            bool center=!nav && (TextAlign==ContentAlignment.MiddleCenter || TextAlign==ContentAlignment.TopCenter || TextAlign==ContentAlignment.BottomCenter);
+            Color iconCol=primary?Color.White:textCol;
+            if(!nav && !primary && !danger && IconName=="folder")iconCol=BridgeGlass.Accent;
+            if(center){
+                Size textSize=TextRenderer.MeasureText(Text,Font);
+                float total=iconSize+gap+Math.Min(textSize.Width,Math.Max(0,w-padL-padR-iconSize-gap));
+                float sx=Math.Max(padL,(w-total)/2f);
+                BridgeIcons.Draw(g,IconName,new RectangleF(sx,(h-iconSize)/2f,iconSize,iconSize),iconCol);
+                int tx=(int)Math.Ceiling(sx+iconSize+gap);
+                BridgeGlass.DrawLine(g,Text,Font,new Rectangle(tx,0,Math.Max(1,w-tx-padR),h),textCol,false);
+            } else {
+                BridgeIcons.Draw(g,IconName,new RectangleF(padL,(h-iconSize)/2f,iconSize,iconSize),iconCol);
+                int tx=(int)Math.Ceiling(padL+iconSize+gap+2);
+                BridgeGlass.DrawLine(g,Text,Font,new Rectangle(tx,0,Math.Max(1,w-tx-padR),h),textCol,false);
+            }
+            return;
+        }
+        if(Image!=null && TextImageRelation==TextImageRelation.ImageBeforeText){
+            int iy=(h-Image.Height)/2;
+            g.DrawImage(Image,padL,iy,Image.Width,Image.Height);
+            int tx=padL+Image.Width+4;
+            var textRect=new Rectangle(tx,0,Math.Max(1,w-tx-padR),h);
+            BridgeGlass.DrawLine(g,Text,Font,textRect,textCol,false);
+        } else {
+            bool center=TextAlign==ContentAlignment.MiddleCenter || TextAlign==ContentAlignment.TopCenter || TextAlign==ContentAlignment.BottomCenter;
+            var textRect=new Rectangle(padL,0,Math.Max(1,w-padL-padR),h);
+            BridgeGlass.DrawLine(g,Text,Font,textRect,textCol,center);
+        }
+    }
+}
+
+// macOS Photos-style horizontal thumbnail filmstrip for fast gallery scrubbing.
+public sealed class BridgeFilmstrip : Control {
+    readonly List<string> paths=new List<string>();
+    readonly List<string> labels=new List<string>();
+    readonly Dictionary<string,Bitmap> thumbs=new Dictionary<string,Bitmap>(StringComparer.OrdinalIgnoreCase);
+    int selected=-1,hovered=-1,scrollX=0;
+    public event EventHandler SelectedIndexChanged;
+    public int SelectedIndex {
+        get { return selected; }
+        set {
+            int next=value<0||value>=paths.Count?-1:value;
+            if(selected==next)return;
+            selected=next;
+            EnsureVisible(selected);
+            Invalidate();
+        }
+    }
+    public BridgeFilmstrip(){
+        SetStyle(ControlStyles.Opaque|ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
+            ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        Cursor=Cursors.Hand;
+        AccessibleName="成图缩略图胶片条";
+    }
+    int TileWidth { get { return Math.Max(64,(int)Math.Round(76*BridgeGlass.Density)); } }
+    int TileGap { get { return Math.Max(6,(int)Math.Round(8*BridgeGlass.Density)); } }
+    int Pad { get { return Math.Max(8,(int)Math.Round(10*BridgeGlass.Density)); } }
+    int MaxScroll {
+        get {
+            int total=Pad*2+paths.Count*TileWidth+Math.Max(0,paths.Count-1)*TileGap;
+            return Math.Max(0,total-ClientSize.Width);
+        }
+    }
+    public void SetEntries(string[] filePaths,string[] captions,int current){
+        paths.Clear();labels.Clear();
+        if(filePaths!=null){
+            for(int i=0;i<filePaths.Length;i++){
+                paths.Add(filePaths[i]);
+                labels.Add(captions!=null && i<captions.Length?captions[i]:"");
+            }
+        }
+        var keep=new HashSet<string>(paths,StringComparer.OrdinalIgnoreCase);
+        var stale=new List<string>();
+        foreach(var kv in thumbs)if(!keep.Contains(kv.Key))stale.Add(kv.Key);
+        foreach(var k in stale){thumbs[k].Dispose();thumbs.Remove(k);}
+        selected=current>=0 && current<paths.Count?current:(paths.Count>0?0:-1);
+        scrollX=Math.Max(0,Math.Min(scrollX,MaxScroll));
+        EnsureVisible(selected);
+        Invalidate();
+    }
+    void EnsureVisible(int index){
+        if(index<0||index>=paths.Count)return;
+        int stride=TileWidth+TileGap;
+        int left=Pad+index*stride;
+        int right=left+TileWidth;
+        if(left<scrollX+Pad)scrollX=Math.Max(0,left-Pad);
+        else if(right>scrollX+ClientSize.Width-Pad)scrollX=Math.Min(MaxScroll,right-ClientSize.Width+Pad);
+    }
+    Bitmap GetThumb(string file){
+        Bitmap bmp;
+        if(thumbs.TryGetValue(file,out bmp))return bmp;
+        try {
+            using(var src=Image.FromFile(file)){
+                int lim=Math.Max(96,(int)Math.Round(120*BridgeGlass.Density));
+                double sc=Math.Min(1.0,(double)lim/Math.Max(src.Width,src.Height));
+                bmp=new Bitmap(src,Math.Max(1,(int)Math.Round(src.Width*sc)),Math.Max(1,(int)Math.Round(src.Height*sc)));
+                thumbs[file]=bmp;
+                return bmp;
+            }
+        } catch { return null; }
+    }
+    int HitIndex(int x){
+        int stride=TileWidth+TileGap;
+        int rel=x+scrollX-Pad;
+        if(rel<0)return -1;
+        int idx=rel/stride;
+        if(idx<0||idx>=paths.Count)return -1;
+        return (rel%stride)<=TileWidth?idx:-1;
+    }
+    protected override void OnMouseMove(MouseEventArgs e){
+        base.OnMouseMove(e);
+        int idx=HitIndex(e.X);
+        if(idx!=hovered){hovered=idx;Invalidate();}
+    }
+    protected override void OnMouseLeave(EventArgs e){
+        base.OnMouseLeave(e);
+        if(hovered!=-1){hovered=-1;Invalidate();}
+    }
+    protected override void OnMouseDown(MouseEventArgs e){
+        base.OnMouseDown(e);
+        if(e.Button!=MouseButtons.Left)return;
+        int idx=HitIndex(e.X);
+        if(idx>=0 && idx!=selected){
+            selected=idx;
+            EnsureVisible(selected);
+            Invalidate();
+            if(SelectedIndexChanged!=null)SelectedIndexChanged(this,EventArgs.Empty);
+        }
+    }
+    protected override void OnMouseWheel(MouseEventArgs e){
+        base.OnMouseWheel(e);
+        int step=(TileWidth+TileGap)*2;
+        int next=Math.Max(0,Math.Min(MaxScroll,scrollX-(e.Delta>0?step:-step)));
+        if(next!=scrollX){scrollX=next;Invalidate();}
+    }
+    protected override void OnSizeChanged(EventArgs e){
+        base.OnSizeChanged(e);
+        scrollX=Math.Max(0,Math.Min(scrollX,MaxScroll));
+        EnsureVisible(selected);
+    }
+    protected override void OnPaint(PaintEventArgs e){
+        var g=e.Graphics;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+        g.Clear(BridgeGlass.Paper);
+        using(var frame=BridgeGlass.Shape(new Rectangle(0,0,Width-1,Height-1),12))
+        using(var pen=new Pen(BridgeGlass.Hairline,1f))g.DrawPath(pen,frame);
+        if(paths.Count==0){
+            BridgeGlass.DrawLine(g,"生成后的作品将按时间顺序排列在此",Font,ClientRectangle,BridgeGlass.Tone("muted","#6E6E73"),true);
+            return;
+        }
+        int tw=TileWidth,gap=TileGap,pad=Pad,stride=tw+gap;
+        int th=Math.Max(28,Height-pad*2);
+        int first=Math.Max(0,(scrollX-pad)/stride);
+        int last=Math.Min(paths.Count-1,(scrollX+Width)/stride+1);
+        for(int i=first;i<=last;i++){
+            int x=pad+i*stride-scrollX;
+            var rect=new Rectangle(x,pad,tw,th);
+            bool isSel=i==selected,isHov=i==hovered;
+            using(var card=BridgeGlass.Shape(rect,9)){
+                using(var bg=new SolidBrush(BridgeGlass.Inset))g.FillPath(bg,card);
+                var bmp=GetThumb(paths[i]);
+                if(bmp!=null){
+                    var state=g.Save();
+                    g.SetClip(card,CombineMode.Intersect);
+                    float sc=Math.Max((float)rect.Width/bmp.Width,(float)rect.Height/bmp.Height);
+                    float dw=bmp.Width*sc,dh=bmp.Height*sc;
+                    g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(bmp,rect.X+(rect.Width-dw)/2f,rect.Y+(rect.Height-dh)/2f,dw,dh);
+                    g.Restore(state);
+                }
+                if(isSel){
+                    using(var ring=new Pen(BridgeGlass.Accent,2.5f))g.DrawPath(ring,card);
+                } else if(isHov){
+                    using(var ring=new Pen(Color.FromArgb(140,BridgeGlass.Accent),1.5f))g.DrawPath(ring,card);
+                } else {
+                    using(var ring=new Pen(BridgeGlass.Hairline,1f))g.DrawPath(ring,card);
+                }
+            }
+        }
+    }
+    protected override void Dispose(bool disposing){
+        if(disposing){
+            foreach(var kv in thumbs)kv.Value.Dispose();
+            thumbs.Clear();
+        }
+        base.Dispose(disposing);
+    }
 }
 
 public sealed class BridgeCombo : ComboBox {
@@ -244,13 +838,15 @@ public sealed class BridgeLogView : RichTextBox {
             // Index the control's own LF-normalized text, independent of visual wrapping.
             string content = Text;
             int start = 0;
+            Color errCol = BridgeGlass.Tone("error", BridgeGlass.IsDark ? "#FF453A" : "#D70015");
+            Color okCol = BridgeGlass.Tone("live", BridgeGlass.IsDark ? "#30D158" : "#248A3D");
             foreach (string line in content.Split('\n')) {
                 var header = Header.Match(line);
                 if (header.Success) {
                     string level = header.Groups[1].Value.ToUpperInvariant();
                     if (level == "ERROR" || level == "SUCCESS" || Completed.IsMatch(line.Substring(header.Length))) {
                         Select(start, line.Length);
-                        SelectionColor = level == "ERROR" ? Color.FromArgb(215, 0, 21) : Color.FromArgb(29, 143, 86);
+                        SelectionColor = level == "ERROR" ? errCol : okCol;
                     }
                 }
                 start += line.Length + 1;
@@ -290,9 +886,9 @@ public sealed class BridgeLogView : RichTextBox {
         DetectUrls = false;
         ScrollBars = RichTextBoxScrollBars.Vertical;
         BorderStyle = BorderStyle.None;
-        Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular, GraphicsUnit.Point);
-        BackColor = Color.White;
-        ForeColor = Color.FromArgb(23, 34, 56);
+        Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
+        BackColor = BridgeGlass.Paper;
+        ForeColor = BridgeGlass.Ink;
         Dock = DockStyle.Fill;
     }
     protected override void OnHandleCreated(EventArgs e) {
@@ -360,8 +956,10 @@ public sealed class BridgeLeaf : Control {
         Invalidate();
     }
     protected override void OnPaint(PaintEventArgs e){
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         using(var pen=new Pen(BridgeGlass.Accent,2.5f)){
-            for(int i=0;i<7;i++)e.Graphics.DrawLine(pen,3+i*4,19,3+i*4,19-current[i]*.42f);
+            pen.StartCap=pen.EndCap=LineCap.Round;
+            for(int i=0;i<7;i++)e.Graphics.DrawLine(pen,3+i*4,18,3+i*4,18-current[i]*.38f);
         }
     }
     protected override void Dispose(bool disposing){if(disposing)timer.Dispose();base.Dispose(disposing);}
@@ -387,9 +985,9 @@ public sealed class BridgeEye : Button {
         SetBounds(frame.Width-38,1,36,frame.Height-2);
         Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Right;
         Cursor=Cursors.Hand;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;
-        BackColor=frame.BackColor;ForeColor=Color.FromArgb(63,73,91);
+        BackColor=frame.BackColor;ForeColor=BridgeGlass.Tone("muted","#6E6E73");
         frame.Controls.Add(this);
-        BridgeGlass.Round(this,10,false);
+        BridgeGlass.Round(this,8,false);
         frame.Leave+=delegate{Mask();};
         if(dialog!=null)dialog.Deactivate+=Deactivate;
         field.VisibleChanged+=delegate{if(!field.Visible)Mask();};
@@ -427,10 +1025,10 @@ public sealed class BridgeEye : Button {
         base.Dispose(disposing);
     }
     protected override void OnPaint(PaintEventArgs e){
-        var g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
+        var g=e.Graphics;g.Clear(BridgeGlass.Paper);g.SmoothingMode=SmoothingMode.AntiAlias;
         if(Focused && ShowFocusCues)using(var focus=new SolidBrush(BridgeGlass.Accent))g.FillRectangle(focus,4,Height-2,Math.Max(1,Width-8),2);
         g.TranslateTransform(Width/2f,Height/2f);g.ScaleTransform(1,blink);
-        using(var pen=new Pen(ForeColor,1.65f)){
+        using(var pen=new Pen(BridgeGlass.Tone("muted","#6E6E73"),1.65f)){
             pen.StartCap=pen.EndCap=LineCap.Round;
             g.DrawBezier(pen,-9,0,-3,-8.7f,3,-8.7f,9,0);
             g.DrawBezier(pen,-9,0,-3,8.7f,3,8.7f,9,0);
@@ -491,8 +1089,9 @@ public sealed class BridgeCompareView : Control {
     protected override void OnMouseWheel(MouseEventArgs e){ZoomBy(Math.Pow(1.18,e.Delta/120.0));base.OnMouseWheel(e);}
     protected override void OnDoubleClick(EventArgs e){ResetView();base.OnDoubleClick(e);}
     protected override void OnPaint(PaintEventArgs e){
-        var g=e.Graphics;g.Clear(BridgeGlass.Paper);
-        int gap=8,head=28,half=reference==null?Width:(Width-gap)/2;
+        var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.Clear(BridgeGlass.Paper);
+        int gap=10,head=32,half=reference==null?Width:(Width-gap)/2;
         if(half<1 || Height<=head+2)return;
         var left=new Rectangle(0,head,half,Height-head);
         var right=new Rectangle(half+gap,head,Width-half-gap,Height-head);
@@ -506,7 +1105,7 @@ public sealed class BridgeCompareView : Control {
         }
     }
     void PaintImage(Graphics g,Bitmap image,Size size,Rectangle area,double scale){
-        using(var background=new SolidBrush(BridgeGlass.Inset))g.FillRectangle(background,area);
+        using(var background=new SolidBrush(BridgeGlass.IsDark?Color.FromArgb(24,24,26):BridgeGlass.Inset))g.FillRectangle(background,area);
         if(image==null){
             BridgeGlass.DrawLine(g,"未保存或已清理，不能进行原图对比",Font,area,BridgeGlass.Ink,true);return;
         }
@@ -541,7 +1140,6 @@ public sealed class BridgeFloatBall : Form {
         DoubleBuffered=true;
         var work=Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
         Location=ClampToScreen(new Point(work.Right-Width-18,work.Top+work.Height/2),work,Size);
-
     }
     protected override bool ShowWithoutActivation { get { return true; } }
     protected override CreateParams CreateParams {
@@ -568,18 +1166,17 @@ public sealed class BridgeFloatBall : Form {
             g.PixelOffsetMode=PixelOffsetMode.HighQuality;
             float inset=Math.Max(1.5f,Width/54f);
             var circle=new RectangleF(inset,inset,Width-2*inset,Height-2*inset);
-            using(var fill=new LinearGradientBrush(circle,BridgeGlass.Paper,BridgeGlass.Wash,90f))
+            using(var fill=new LinearGradientBrush(circle,BridgeGlass.Paper,BridgeGlass.Inset,90f))
                 g.FillEllipse(fill,circle);
-            using(var pen=new Pen(Color.FromArgb(145,BridgeGlass.Accent),Math.Max(1f,Width/64f)))
+            using(var pen=new Pen(Color.FromArgb(160,BridgeGlass.Accent),Math.Max(1.2f,Width/50f)))
                 g.DrawEllipse(pen,circle);
             int d=(int)(Width*.65);
-                        // A PNG-backed icon avoids the WinForms/GDI+ ICO-to-PArgb corruption.
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
             g.DrawImage(logo,new Rectangle((Width-d)/2,(Height-d)/2,d,d));
         }
         return image;
     }
-    void RefreshBall(){
+    public void RefreshBall(){
         if(!IsHandleCreated || IsDisposed)return;
         using(var image=RenderBall()){
             IntPtr screen=GetDC(IntPtr.Zero),memory=IntPtr.Zero,bmp=IntPtr.Zero,previous=IntPtr.Zero;
@@ -645,7 +1242,6 @@ public sealed class BridgeCompositionField : TextBox {
     }
     protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);SetComposing(false);}
     protected override void OnKeyDown(KeyEventArgs e){
-        // Leave Escape and Return to the native IME candidate UI.
         if(!Composing)base.OnKeyDown(e);
     }
 }
@@ -699,7 +1295,8 @@ public sealed class BridgeSearch : Panel {
         if(Field.Composing)return;
         int h=(int)((Height-5)*sy);
         pill=new Rectangle(1,(Height-h)/2,(int)((Width-4)*.94*stretch),h);
-        Field.BackColor=expanded?BridgeGlass.Wash:BridgeGlass.Paper;
+        Field.BackColor=expanded?BridgeGlass.Paper:BridgeGlass.Inset;
+        Field.ForeColor=BridgeGlass.Ink;
         Field.SetBounds(34,(Height-Field.PreferredHeight)/2,Math.Max(1,pill.Width-66),Field.PreferredHeight);
         Invalidate();
     }
@@ -708,11 +1305,12 @@ public sealed class BridgeSearch : Panel {
         var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
         using(var p=BridgeGlass.Shape(pill,pill.Height/2))
         using(var b=new SolidBrush(Field.BackColor))
-        using(var edge=new Pen(expanded?BridgeGlass.Accent:Color.LightGray)){
+        using(var edge=new Pen(expanded?BridgeGlass.Accent:BridgeGlass.Hairline,expanded?1.5f:1f)){
             g.FillPath(b,p);
+            g.DrawPath(edge,p);
         }
         int cy=Height/2;
-        using(var pen=new Pen(BridgeGlass.Accent,1.8f)){
+        using(var pen=new Pen(expanded?BridgeGlass.Accent:BridgeGlass.Tone("muted","#6E6E73"),1.8f)){
             g.DrawEllipse(pen,13,cy-7,11,11);g.DrawLine(pen,22,cy+2,27,cy+7);
             if(Field.TextLength>0){
                 int x=pill.Right-16;
@@ -854,10 +1452,13 @@ public sealed class BridgeDrag : Control {
             if(y+h<0 || y>Height)continue;
             int shrink=up?0:(int)(pressure[i]*h*.24);
             var r=new Rectangle(4,(int)y+1+shrink/2,Width-10,h-shrink-2);
-            using(var shape=BridgeGlass.Shape(r,Math.Min(12,r.Height/2)))
+            using(var shape=BridgeGlass.Shape(r,Math.Min(10,r.Height/2)))
             using(var b=new SolidBrush(up?BridgeGlass.Wash:list.BackColor)){
                 g.FillPath(b,shape);
-                if(up)using(var mark=new SolidBrush(BridgeGlass.Accent))g.FillRectangle(mark,r.Left+2,r.Top+6,3,r.Height-12);
+                if(up){
+                    using(var rim=new Pen(Color.FromArgb(90,BridgeGlass.Accent),1f))g.DrawPath(rim,shape);
+                    using(var mark=new SolidBrush(BridgeGlass.Accent))g.FillRectangle(mark,r.Left+2,r.Top+6,3,r.Height-12);
+                }
             }
             r.Inflate(-10,0);
             BridgeGlass.DrawLine(g,list.GetItemText(list.Items[i]),Font,r,up?BridgeGlass.Accent:BridgeGlass.Ink);
@@ -891,27 +1492,30 @@ public sealed class BridgeChecklist : CheckedListBox {
         using(var bg=new SolidBrush(BackColor))g.FillRectangle(bg,r);
         if((e.State&DrawItemState.Selected)!=0){
             using(var band=BridgeGlass.Shape(r,7))
-            using(var b=new SolidBrush(Color.FromArgb(25,BridgeGlass.Accent)))g.FillPath(b,band);
+            using(var b=new SolidBrush(Color.FromArgb(30,BridgeGlass.Accent)))g.FillPath(b,band);
         }
         double t=e.Index==changing?elapsed.Elapsed.TotalMilliseconds:450;
         float phase=BridgeMotion.Ease(t/450,0,0,.58,1)*3;
         int dx=(int)Math.Round(phase<1?5*phase:phase<2?5-(phase-1)*7:-2+(phase-2)*2);
-        int h=Math.Min(17,r.Height-4),x=r.X+6+dx,y=r.Y+(r.Height-h)/2;
+        int h=Math.Min(17,r.Height-4),x=r.X+8+dx,y=r.Y+(r.Height-h)/2;
         bool on=GetItemChecked(e.Index);
         float progress=BridgeMotion.Spring(t,350);
         float scale=on?progress:1-progress;
-        using(var check=BridgeGlass.Shape(new Rectangle(x,y,h,h),4))
-        using(var edge=new Pen(BridgeGlass.Accent))
+        using(var check=BridgeGlass.Shape(new Rectangle(x,y,h,h),5))
+        using(var edge=new Pen(BridgeGlass.Accent,1.3f))
         using(var fill=new SolidBrush(BridgeGlass.Accent)){
             if(on)g.FillPath(fill,check);else g.DrawPath(edge,check);
         }
         if(scale>0){
             var state=g.Save();g.TranslateTransform(x+h/2f,y+h/2f);g.ScaleTransform(scale,scale);
-            using(var p=new Pen(on?Color.White:BridgeGlass.Accent,1.7f))g.DrawLines(p,new[]{new Point(-4,0),new Point(-1,3),new Point(5,-3)});
+            using(var p=new Pen(on?Color.White:BridgeGlass.Accent,1.8f)){
+                p.StartCap=p.EndCap=LineCap.Round;
+                g.DrawLines(p,new[]{new Point(-4,0),new Point(-1,3),new Point(5,-3)});
+            }
             g.Restore(state);
         }
-        r.X=x+h+8;r.Width=Width-r.X-12;
-        BridgeGlass.DrawLine(g,GetItemText(Items[e.Index]),Font,r,ForeColor);
+        r.X=x+h+10;r.Width=Width-r.X-12;
+        BridgeGlass.DrawLine(g,GetItemText(Items[e.Index]),Font,r,BridgeGlass.Ink);
         if(Focused && (e.State&DrawItemState.Focus)!=0)e.DrawFocusRectangle();
     }
     protected override void Dispose(bool disposing){if(disposing)timer.Dispose();base.Dispose(disposing);}
@@ -946,14 +1550,19 @@ public sealed class BridgeChip : CheckBox {
         int width=(int)(Width*scale),height=(int)(Height*scale);
         var r=new Rectangle((Width-width)/2,(Height-height)/2,width-1,height-1);
         Color ink=Checked?BridgeGlass.Accent:BridgeGlass.Ink;
-        using(var p=BridgeGlass.Shape(r,14))
-        using(var b=new SolidBrush(Checked?BridgeGlass.Wash:BridgeGlass.Paper)){
+        using(var p=BridgeGlass.Shape(r,Math.Max(10,height/2)))
+        using(var b=new SolidBrush(Checked?BridgeGlass.Wash:BridgeGlass.Inset))
+        using(var rim=new Pen(Checked?Color.FromArgb(110,BridgeGlass.Accent):BridgeGlass.Hairline,1f)){
             g.FillPath(b,p);
+            g.DrawPath(rim,p);
         }
         int pad=Math.Max(0,(int)(amount*18)),x=r.X+12,y=Height/2;
         if(pad>0){
             var s=g.Save();g.SetClip(new Rectangle(x,0,pad,Height));
-            using(var p=new Pen(ink,2))g.DrawLines(p,new[]{new Point(x,y),new Point(x+4,y+4),new Point(x+11,y-4)});
+            using(var p=new Pen(ink,2)){
+                p.StartCap=p.EndCap=LineCap.Round;
+                g.DrawLines(p,new[]{new Point(x,y),new Point(x+4,y+4),new Point(x+11,y-4)});
+            }
             g.Restore(s);
         }
         r.X+=12+pad;r.Width-=22+pad;
@@ -995,18 +1604,18 @@ public sealed class BridgeToggle : CheckBox {
         using(var track=BridgeGlass.Shape(new Rectangle(0,y,w,h),h/2))
         {
             var state=g.Save();g.SetClip(track,CombineMode.Intersect);
-            Color muted=BridgeGlass.Tone("muted","#57667A");
-            using(var b=new SolidBrush(BridgeGlass.Tone("line","#D4DBE6")))g.FillPath(b,track);
+            Color muted=BridgeGlass.Tone("muted","#6E6E73");
+            using(var b=new SolidBrush(BridgeGlass.Tone("line",BridgeGlass.IsDark?"#3D3D42":"#DDDDE3")))g.FillPath(b,track);
             float x=h/2f+left*(w-h),cy=y+h/2f,r=60*z*right;
             if(r>0)using(var b=new SolidBrush(BridgeGlass.Wash))g.FillEllipse(b,x-r,cy-r,2*r,2*r);
             using(var b=new SolidBrush(Checked&&Enabled?BridgeGlass.Accent:muted)){
                 g.FillEllipse(b,w-x-1.25f*z,cy-1.25f*z,2.5f*z,2.5f*z);
                 r=9.5f*z;g.FillEllipse(b,x-r,cy-r,2*r,2*r);
             }
-            r=3.25f*z;using(var b=new SolidBrush(BridgeGlass.Paper))g.FillEllipse(b,x-r,cy-r,2*r,2*r);
+            r=3.25f*z;using(var b=new SolidBrush(Color.White))g.FillEllipse(b,x-r,cy-r,2*r,2*r);
             g.Restore(state);
         }
-        int inset=w+(int)(7*z);
+        int inset=w+(int)(8*z);
         BridgeGlass.DrawLine(g,Text,Font,new Rectangle(inset,0,Width-inset,Height),Enabled?ForeColor:SystemColors.GrayText);
         if(Focused && ShowFocusCues)using(var focus=new SolidBrush(BridgeGlass.Accent))g.FillRectangle(focus,4,Height-2,Math.Max(1,Width-8),2);
     }
@@ -1053,11 +1662,12 @@ public sealed class BridgeSlider : TrackBar {
         int pad=(int)(Math.Max(18,Height/3)/scale),w=(int)(Width/scale)-2*pad;
         int dx=(int)Math.Round(Position*w);
         using(var rail=BridgeGlass.Shape(new Rectangle(pad,39,w,6),3)){
-            using(var railBg=new SolidBrush(BridgeGlass.Wash))g.FillPath(railBg,rail);
+            using(var railBg=new SolidBrush(BridgeGlass.Tone("line","#DDDDE3")))g.FillPath(railBg,rail);
             if(dx>0)using(var ink=new SolidBrush(BridgeGlass.Accent))g.FillRectangle(ink,pad,39,dx,6);
         }
         g.TranslateTransform(pad+dx,42);
-        g.FillEllipse(Brushes.White,-10,-10,20,20);g.DrawEllipse(Focused?Pens.DimGray:Pens.Silver,-10,-10,20,20);
+        g.FillEllipse(Brushes.White,-10,-10,20,20);
+        using(var rim=new Pen(Focused?BridgeGlass.Accent:BridgeGlass.Hairline,1.3f))g.DrawEllipse(rim,-10,-10,20,20);
         g.RotateTransform((float)Tilt);
         using(var b=new SolidBrush(BridgeGlass.Accent))
         using(var bubble=BridgeGlass.Shape(new Rectangle(-17,-40,34,20),7)){
@@ -1165,14 +1775,35 @@ public sealed class BridgeFeedback : Control {
 }
 
 public static class BridgeGlass {
-    public static bool Native;
+    static string themeId = "mac-light";
+    public static string ThemeId {
+        get { return themeId; }
+        set {
+            string v = (value ?? "mac-light").Trim().ToLowerInvariant();
+            if (v != "mac-light" && v != "mac-dark" && v != "atlas" && v != "native") v = "mac-light";
+            themeId = v;
+        }
+    }
+    public static bool Native {
+        get { return themeId == "native"; }
+        set { themeId = value ? "native" : "atlas"; }
+    }
+    public static bool IsDark { get { return themeId == "mac-dark"; } }
     public static bool Frost=true;
     public static bool UseFrost { get { return Frost && !SystemInformation.HighContrast; } }
-    public static Color Accent { get { return Tone("accent",Native?"#8C5418":"#105EB3"); } }
-    public static Color Paper { get { return Tone("surface","#F6FAFF"); } }
-    public static Color Wash { get { return Tone("selected","#D8E9FF"); } }
-    public static Color Inset { get { return Tone("inset","#E9F1FC"); } }
-    public static Color Ink { get { return Tone("ink","#172238"); } }
+    public static Color Accent { get { return Tone("accent",IsDark?"#0A84FF":(themeId=="native"?"#8C5418":themeId=="atlas"?"#105EB3":"#007AFF")); } }
+    public static Color Paper { get { return Tone("surface",IsDark?"#2C2C2E":(themeId=="native"?"#FFF9F2":themeId=="atlas"?"#F6FAFF":"#FFFFFF")); } }
+    public static Color Wash { get { return Tone("selected",IsDark?"#1C3A5E":(themeId=="native"?"#F6E3C7":themeId=="atlas"?"#D8E9FF":"#DCEBFF")); } }
+    public static Color Inset { get { return Tone("inset",IsDark?"#36363A":(themeId=="native"?"#F7EDE0":themeId=="atlas"?"#E9F1FC":"#F2F2F7")); } }
+    public static Color Ink { get { return Tone("ink",IsDark?"#F5F5F7":"#1D1D1F"); } }
+    public static Color Hairline { get { return Tone("line",IsDark?"#3D3D42":"#DDDDE3"); } }
+
+    public static Color Tint(Color c, int delta){
+        return Color.FromArgb(c.A,
+            Math.Max(0,Math.Min(255,c.R+delta)),
+            Math.Max(0,Math.Min(255,c.G+delta)),
+            Math.Max(0,Math.Min(255,c.B+delta)));
+    }
 
     public static void Menu(ContextMenuStrip menu){
         menu.ShowImageMargin=menu.ShowCheckMargin=false;
@@ -1180,7 +1811,7 @@ public static class BridgeGlass {
         menu.Renderer=new FrostMenu { RoundedEdges=false };
         menu.SizeChanged+=delegate{
             if(menu.ClientSize.Width>0 && menu.ClientSize.Height>0)
-                using(var path=Shape(menu.ClientRectangle,15))menu.Region=new Region(path);
+                using(var path=Shape(menu.ClientRectangle,14))menu.Region=new Region(path);
         };
         menu.Opening+=delegate {
             menu.BackColor=SystemInformation.HighContrast?SystemColors.Menu:Paper;
@@ -1192,12 +1823,15 @@ public static class BridgeGlass {
         protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e){
             var r=e.ToolStrip.ClientRectangle;
             if(r.Width<1 || r.Height<1)return;
-            // Keep GDI text on an opaque surface. Native acrylic can composite
-            // the glyphs as transparent pixels on a ToolStrip drop-down.
             e.Graphics.Clear(e.ToolStrip.BackColor);
-            if(!UseFrost)return;
-            FrostBackground(e.Graphics,r);
-            using(var b=new LinearGradientBrush(r,Color.FromArgb(196,Paper),Color.FromArgb(147,Inset),55f))e.Graphics.FillRectangle(b,r);
+            if(UseFrost){
+                FrostBackground(e.Graphics,r);
+                using(var b=new LinearGradientBrush(r,Color.FromArgb(IsDark?228:220,Paper),Color.FromArgb(IsDark?210:196,Inset),90f))
+                    e.Graphics.FillRectangle(b,r);
+            }
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var path=Shape(new Rectangle(0,0,r.Width-1,r.Height-1),14))
+            using(var pen=new Pen(Hairline,1f))e.Graphics.DrawPath(pen,path);
         }
         protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e){}
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e){
@@ -1208,10 +1842,10 @@ public static class BridgeGlass {
             if(r.Width<1 || r.Height<1)return;
             e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
             using(var b=new SolidBrush(SystemInformation.HighContrast?SystemColors.Highlight:Wash))
-            using(var path=Shape(r,9))e.Graphics.FillPath(b,path);
+            using(var path=Shape(r,8))e.Graphics.FillPath(b,path);
         }
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
-            var color=!e.Item.Enabled?Tone("muted","#637083"):e.Item.Selected?Accent:Ink;
+            var color=!e.Item.Enabled?Tone("muted","#6E6E73"):e.Item.Selected?Accent:Ink;
             if(SystemInformation.HighContrast)
                 color=!e.Item.Enabled?SystemColors.GrayText:e.Item.Selected?SystemColors.HighlightText:SystemColors.MenuText;
             DrawLine(e.Graphics,e.Text,e.TextFont,e.TextRectangle,color);
@@ -1219,44 +1853,58 @@ public static class BridgeGlass {
     }
     static string shaderFolder;
     static Bitmap backdrop;
-    static bool warm;
+    static string backdropTheme;
     static void FrostBackground(Graphics g, Rectangle bounds){
-        if(backdrop==null || warm!=Native){
+        if(backdrop==null || backdropTheme!=themeId){
             if(backdrop!=null)backdrop.Dispose();
             backdrop=new Bitmap(640,420);
-            warm=Native;
+            backdropTheme=themeId;
             using(var b=Graphics.FromImage(backdrop)){
-                b.Clear(Tone("frost","#F3F8FF"));
-                Glow(b,new Rectangle(188,-228,790,530),Color.FromArgb(220,Tone("bloom","#ABCFFF")));
-                Glow(b,new Rectangle(-330,16,740,562),Color.FromArgb(202,Tone("cool","#A9EAE4")));
-                Glow(b,new Rectangle(218,146,674,572),Color.FromArgb(215,Tone("haze","#D6CEFF")));
-                // Local ShaderGradient render. WinForms never needs a browser or a WebGL context.
-                if(shaderFolder!=null){
-                    var file=System.IO.Path.Combine(shaderFolder,Native?"shader-native.png":"shader-atlas.png");
-                    try{
-                        if(System.IO.File.Exists(file)){
-                            using(var shader=new Bitmap(file))b.DrawImageUnscaled(shader,0,0);
-                            using(var frost=new SolidBrush(Color.FromArgb(168,Tone("frost","#F3F8FF"))))
-                                b.FillRectangle(frost,0,0,640,420);
-                        }
-                    }catch(System.IO.IOException){}catch(ArgumentException){}catch(OutOfMemoryException){}
+                if(themeId=="atlas" || themeId=="native"){
+                    b.Clear(Tone("frost",themeId=="native"?"#FFF8F1":"#F3F8FF"));
+                    Glow(b,new Rectangle(188,-228,790,530),Color.FromArgb(220,Tone("bloom",themeId=="native"?"#F8CC99":"#ABCFFF")));
+                    Glow(b,new Rectangle(-330,16,740,562),Color.FromArgb(202,Tone("cool",themeId=="native"?"#BFE3DF":"#A9EAE4")));
+                    Glow(b,new Rectangle(218,146,674,572),Color.FromArgb(215,Tone("haze",themeId=="native"?"#E9DDFD":"#D6CEFF")));
+                    if(shaderFolder!=null){
+                        var file=System.IO.Path.Combine(shaderFolder,themeId=="native"?"shader-native.png":"shader-atlas.png");
+                        try{
+                            if(System.IO.File.Exists(file)){
+                                using(var shader=new Bitmap(file))b.DrawImageUnscaled(shader,0,0);
+                                using(var frost=new SolidBrush(Color.FromArgb(168,Tone("frost","#F3F8FF"))))
+                                    b.FillRectangle(frost,0,0,640,420);
+                            }
+                        }catch(System.IO.IOException){}catch(ArgumentException){}catch(OutOfMemoryException){}
+                    }
+                } else if(IsDark){
+                    b.Clear(Tone("canvas","#1C1C1E"));
+                    Glow(b,new Rectangle(220,-180,680,460),Color.FromArgb(62,Tone("bloom","#1B365D")));
+                    Glow(b,new Rectangle(-240,80,580,480),Color.FromArgb(46,Tone("cool","#183B3E")));
+                    Glow(b,new Rectangle(180,190,620,440),Color.FromArgb(42,Tone("haze","#2B2445")));
+                } else {
+                    b.Clear(Tone("canvas","#F5F5F7"));
+                    Glow(b,new Rectangle(210,-220,760,500),Color.FromArgb(115,Tone("bloom","#C7E0FF")));
+                    Glow(b,new Rectangle(-280,40,660,500),Color.FromArgb(72,Tone("cool","#C6ECE8")));
+                    Glow(b,new Rectangle(240,170,620,480),Color.FromArgb(78,Tone("haze","#DFDAFF")));
                 }
             }
         }
         g.DrawImage(backdrop,bounds);
     }
-    static readonly System.Collections.Generic.Dictionary<string,Color> tokens=new System.Collections.Generic.Dictionary<string,Color>();
+    static readonly Dictionary<string,Color> tokens=new Dictionary<string,Color>();
     public static void LoadDesign(string path) {
         shaderFolder=path;
         string palette=System.IO.Path.Combine(path,"tokens.css");
         if(System.IO.File.Exists(palette)){
+            string content=System.IO.File.ReadAllText(palette);
+            int darkBlock=content.IndexOf("@media(prefers-color-scheme:dark)");
+            if(darkBlock>0)content=content.Substring(0,darkBlock);
             foreach(System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
-                System.IO.File.ReadAllText(palette),@"--([\w-]+): (#[a-fA-F0-9]{6});"))
-                if(!tokens.ContainsKey(m.Groups[1].Value))tokens[m.Groups[1].Value]=ColorTranslator.FromHtml(m.Groups[2].Value);
+                content,@"--([\w-]+):\s*(#[a-fA-F0-9]{6});"))
+                tokens[m.Groups[1].Value]=ColorTranslator.FromHtml(m.Groups[2].Value);
         }
     }
     public static Color Tone(string name,string fallback){
-        Color c;return tokens.TryGetValue((Native?"native-":"atlas-")+name,out c)?c:ColorTranslator.FromHtml(fallback);
+        Color c;return tokens.TryGetValue(themeId+"-"+name,out c)?c:ColorTranslator.FromHtml(fallback);
     }
     static readonly System.Reflection.PropertyInfo DoubleBufferedProp =
         typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
@@ -1288,11 +1936,18 @@ public static class BridgeGlass {
         };
         c.SizeChanged += resize;
         resize(c, EventArgs.Empty);
-        if (line && c is Button) c.Paint += delegate(object sender, PaintEventArgs e) {
-            if (!c.Focused || c.Height < 14) return;
-            using(var b=new SolidBrush(Accent))
-            using(var bar=Shape(new Rectangle(3,7,3,c.Height-14),2))e.Graphics.FillPath(b,bar);
-        };
+        if (line && !(c is Button)) {
+            c.Paint += delegate(object sender, PaintEventArgs e) {
+                if (c.Width < 4 || c.Height < 4) return;
+                bool activeFocus = c.ContainsFocus;
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                var r = new Rectangle(0, 0, c.Width - 1, c.Height - 1);
+                using (var path = Shape(r, radius))
+                using (var pen = new Pen(activeFocus ? Accent : Hairline, activeFocus ? 1.8f : 1f))
+                    g.DrawPath(pen, path);
+            };
+        }
     }
 
     static void Glow(Graphics g, Rectangle rect, Color color) {
@@ -1318,15 +1973,23 @@ public static class BridgeGlass {
             if(!card){
                 if(BridgeAppearance.Paint(g,c.ClientRectangle))return;
                 if(UseFrost){FrostBackground(g,c.ClientRectangle);return;}
+                using(var b=new SolidBrush(Tone("canvas",IsDark?"#1C1C1E":"#F5F5F7")))g.FillRectangle(b,c.ClientRectangle);
+                if(themeId=="native"){
+                    Glow(g,new Rectangle(-w/2,-h/2,2*w,h),Color.FromArgb(230,Tone("mist","#DCE5EB")));
+                    Glow(g,new Rectangle(w/2,-h/2,w,h),Color.FromArgb(178,Tone("glow","#F2C97A")));
+                }
+                return;
             }
-            using(var b=new SolidBrush(card?Paper:Tone("canvas","#EAF3FF")))g.FillRectangle(b,c.ClientRectangle);
-            if(!card && Native){
-                Glow(g,new Rectangle(-w/2,-h/2,2*w,h),Color.FromArgb(230,Tone("mist","#DCE5EB")));
-                Glow(g,new Rectangle(w/2,-h/2,w,h),Color.FromArgb(178,Tone("glow","#F2C97A")));
+            var rect=new Rectangle(0,0,w-1,h-1);
+            using(var path=Shape(rect,14)){
+                using(var b=new SolidBrush(Paper))g.FillPath(b,path);
+                using(var topLight=new Pen(IsDark?Color.FromArgb(24,255,255,255):Color.FromArgb(230,255,255,255),1f))
+                    g.DrawLine(topLight,14,1,Math.Max(15,w-15),1);
+                using(var rim=new Pen(Hairline,1f))g.DrawPath(rim,path);
             }
         };
         c.SizeChanged += delegate { c.Invalidate(); };
-        if (card) {c.BackColor=Paper;Round(c, 16, true);}
+        if (card) {c.BackColor=Paper;Round(c, 14, false);}
     }
 
     // Small vector marks keep the card headings distinct even without colour.
@@ -1336,26 +1999,26 @@ public static class BridgeGlass {
             var state = g.Save();
             try {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TranslateTransform(15, 11);
-                Color ink = kind == 0 ? Color.FromArgb(12,117,103) :
-                    kind == 1 ? Color.FromArgb(7,95,197) : Color.FromArgb(109,72,198);
-                using(var path = Shape(new Rectangle(0,0,25,25),8))
-                using(var bg = new SolidBrush(Color.FromArgb(24,ink))) g.FillPath(bg,path);
-                using(var pen = new Pen(ink,1.65f)) {
+                g.TranslateTransform(16, 12);
+                Color ink = kind == 0 ? Tone("live", IsDark ? "#30D158" : "#248A3D") :
+                    kind == 1 ? Accent : (IsDark ? Color.FromArgb(191,90,242) : Color.FromArgb(143,72,216));
+                using(var path = Shape(new Rectangle(0,0,26,26),8))
+                using(var bg = new SolidBrush(Color.FromArgb(IsDark?44:24,ink))) g.FillPath(bg,path);
+                using(var pen = new Pen(ink,1.7f)) {
                     pen.StartCap = pen.EndCap = LineCap.Round;
                     pen.LineJoin = LineJoin.Round;
                     if(kind==0) {
                         g.DrawLines(pen,new Point[]{new Point(5,13),new Point(9,13),new Point(11,6),
-                            new Point(14,19),new Point(16,12),new Point(20,12)});
+                            new Point(14,20),new Point(17,12),new Point(21,12)});
                     } else if(kind==1) {
-                        g.DrawArc(pen,6,6,13,13,-70,300);
-                        g.DrawLine(pen,13,12,17,8);
+                        g.DrawArc(pen,6,6,14,14,-70,300);
+                        g.DrawLine(pen,13,13,18,8);
                     } else {
                         using(var star=new GraphicsPath()) {
-                            star.AddBezier(12.5f,5,13.5f,10,15,11.5f,20,12.5f);
-                            star.AddBezier(20,12.5f,15,13.5f,13.5f,15,12.5f,20);
-                            star.AddBezier(12.5f,20,11.5f,15,10,13.5f,5,12.5f);
-                            star.AddBezier(5,12.5f,10,11.5f,11.5f,10,12.5f,5);
+                            star.AddBezier(13f,5,14f,10.5f,15.5f,12,21,13f);
+                            star.AddBezier(21,13f,15.5f,14,14f,15.5f,13f,21);
+                            star.AddBezier(13f,21,12f,15.5f,10.5f,14,5,13f);
+                            star.AddBezier(5,13f,10.5f,12,12f,10.5f,13f,5);
                             g.DrawPath(pen,star);
                         }
                     }
@@ -1368,11 +2031,12 @@ public static class BridgeGlass {
         label.Paint += delegate(object sender, PaintEventArgs e) {
             var g = e.Graphics;
             var size = TextRenderer.MeasureText(label.Text, label.Font);
-            int x=label.Width-size.Width-14, y=(label.Height-8)/2;
+            int x=label.Width-size.Width-16, y=(label.Height-8)/2;
             if(x<4)return;
             g.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var halo=new SolidBrush(Color.FromArgb(28,18,150,95)))g.FillEllipse(halo,x-3,y-3,14,14);
-            using(var dot=new SolidBrush(Color.FromArgb(18,130,88)))g.FillEllipse(dot,x,y,8,8);
+            Color live=Tone("live",IsDark?"#30D158":"#248A3D");
+            using(var halo=new SolidBrush(Color.FromArgb(42,live)))g.FillEllipse(halo,x-3,y-3,14,14);
+            using(var dot=new SolidBrush(live))g.FillEllipse(dot,x,y,8,8);
         };
     }
 
@@ -1386,8 +2050,8 @@ public static class BridgeGlass {
                 g.SmoothingMode=SmoothingMode.AntiAlias;
                 int x=w/2-22,y=baseline-54;
                 using(var tile=Shape(new Rectangle(x,y,44,44),13))
-                using(var bg=new SolidBrush(Color.FromArgb(233,242,254)))g.FillPath(bg,tile);
-                using(var p=new Pen(Color.FromArgb(54,103,173),1.6f))
+                using(var bg=new SolidBrush(Wash))g.FillPath(bg,tile);
+                using(var p=new Pen(Accent,1.6f))
                 using(var image=Shape(new Rectangle(x+10,y+12,24,20),4)){
                     g.DrawPath(p,image);
                     g.DrawEllipse(p,x+15,y+16,4,4);
@@ -1404,20 +2068,33 @@ public static class BridgeGlass {
         bool selected = (e.State & DrawItemState.Selected) != 0;
         var r = e.Bounds;
         using (var bg = new SolidBrush(list.BackColor)) e.Graphics.FillRectangle(bg, r);
-        r.Inflate(-3, -2);
+        r.Inflate(-4, -2);
         if (selected) {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            using (var path = Shape(r, 10))
+            using (var path = Shape(r, 9))
             using (var b = new SolidBrush(Wash))
                 e.Graphics.FillPath(b, path);
             using (var accent = Shape(new Rectangle(r.Left + 2, r.Top + 8, 3, Math.Max(10, r.Height - 16)), 2))
             using (var ab = new SolidBrush(Accent))
                 e.Graphics.FillPath(ab, accent);
         }
+        string raw = list.GetItemText(list.Items[e.Index]);
+        bool isDir = raw.StartsWith("›  ");
+        bool isFileEntry = !isDir && raw.StartsWith("   ");
+        if (isDir || isFileEntry) {
+            string clean = raw.Substring(3);
+            float sz = Math.Min(r.Height - 8, 15f * Density);
+            string kind = isDir ? "folderFill" : (clean.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || clean.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || clean.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ? "photo" : "file");
+            Color icoCol = isDir ? Accent : (selected ? Accent : Tone("muted", "#6E6E73"));
+            BridgeIcons.Draw(e.Graphics, kind, new RectangleF(r.Left + 10, r.Top + (r.Height - sz) / 2f, sz, sz), icoCol);
+            int tx = r.Left + 10 + (int)Math.Ceiling(sz + 7 * Density);
+            BridgeGlass.DrawLine(e.Graphics, clean, list.Font, new Rectangle(tx, r.Top, Math.Max(1, r.Right - tx - 8), r.Height), selected ? Accent : Ink);
+            return;
+        }
         r.Inflate(-11, 0);
-        BridgeGlass.DrawLine(e.Graphics, list.GetItemText(list.Items[e.Index]), list.Font, r,
-            selected ? Accent : Tone("ink","#172238"));
+        BridgeGlass.DrawLine(e.Graphics, raw, list.Font, r,
+            selected ? Accent : Ink);
     }
 
     public static void DrawLine(Graphics g,string text,Font font,Rectangle bounds,Color color,bool center=false){
@@ -1438,15 +2115,16 @@ public static class BridgeGlass {
     public static void Style(Control container) {
         if(container is Form){
             BridgeAppearance.RoundWindow((Form)container);
-            if(container.BackColor.ToArgb()==SystemColors.Control.ToArgb())container.BackColor=Tone("canvas","#EAF3FF");
+            BridgeAppearance.SyncWindowTheme((Form)container, IsDark);
+            if(container.BackColor.ToArgb()==SystemColors.Control.ToArgb())container.BackColor=Tone("canvas",IsDark?"#1C1C1E":"#F5F5F7");
             container.ForeColor=Ink;
         }
         EnableDoubleBuffer(container);
         var children = new Control[container.Controls.Count];
         container.Controls.CopyTo(children, 0);
         foreach (Control c in children) {
-            if (c is BridgeRefreshButton || c is BridgeMeterArrow || c is BridgeMeterCard || c is BridgeMeterCounter) continue;
-            if (c is BridgeLogView) { c.BackColor=Paper;continue; }
+            if (c is BridgeRefreshButton || c is BridgeMeterArrow || c is BridgeMeterCard || c is BridgeMeterCounter || c is BridgeProgressBar || c is BridgeFilmstrip) continue;
+            if (c is BridgeLogView) { c.BackColor=Paper; c.ForeColor=Ink; continue; }
             if (c is BridgeSearch) continue;
             if(c is NumericUpDown || c is ListView){
                 c.BackColor=Paper;c.ForeColor=Ink;
@@ -1456,44 +2134,34 @@ public static class BridgeGlass {
             }
             var button = c as Button;
             if (button != null) {
-                if(button.TextImageRelation==TextImageRelation.ImageBeforeText && button.FlatAppearance.BorderSize==0){
-                    Round(c,12,false);continue;
+                var bb = button as BridgeButton;
+                bool isNav = (bb != null && bb.IsNav) || (button.TextImageRelation==TextImageRelation.ImageBeforeText && button.FlatAppearance.BorderSize==0);
+                if(isNav){
+                    Round(c,10,false);continue;
                 }
-                bool primary=button.BackColor.ToArgb()==Accent.ToArgb();
+                bool primary = (bb != null && bb.IsPrimary) || button.BackColor.ToArgb()==Accent.ToArgb();
                 button.FlatStyle=FlatStyle.Flat;
                 button.FlatAppearance.BorderSize = 0;
                 if(!primary){
                     if(button.BackColor.ToArgb()==SystemColors.Control.ToArgb() || button.BackColor==Color.White)button.BackColor=Paper;
-                    button.FlatAppearance.MouseOverBackColor=Tone("hover","#E4EFFF");
+                    button.FlatAppearance.MouseOverBackColor=Tone("hover",IsDark?"#3A3A3F":"#E7E7EC");
                     button.FlatAppearance.MouseDownBackColor=Wash;
-                    Color rest=button.BackColor,ink=button.ForeColor;
-                    bool paper=false,themedInk=false;
-                    button.GotFocus+=delegate{
-                        rest=button.BackColor;ink=button.ForeColor;
-                        paper=rest.ToArgb()==Paper.ToArgb();
-                        themedInk=ink.ToArgb()==Ink.ToArgb()||ink==SystemColors.ControlText;
-                        button.BackColor=Wash;
-                        if(themedInk)button.ForeColor=Accent;
-                    };
-                    button.LostFocus+=delegate{
-                        if(button.BackColor.ToArgb()==Wash.ToArgb())button.BackColor=paper?Paper:rest;
-                        if(button.ForeColor.ToArgb()==Accent.ToArgb())button.ForeColor=themedInk?Ink:ink;
-                    };
                 }
-                Round(c, 12, !primary);
+                Round(c, (bb != null && bb.IsPill) ? Math.Max(10, c.Height/2) : 10, false);
             } else if (c is Label || c is CheckBox || c is TableLayoutPanel) {
                 EnableDoubleBuffer(c);
                 c.BackColor = Color.Transparent;
             } else if (c is PictureBox) {
-                Round(c, 14, true);
+                Round(c, 12, true);
             } else if (c is ListBox) {
                 EnableDoubleBuffer(c);
-                if(c.BackColor.ToArgb()!=Tone("well","#EFF5FD").ToArgb())c.BackColor=Paper;
+                if(c.BackColor.ToArgb()!=Tone("well",IsDark?"#242426":"#EBEBF0").ToArgb())c.BackColor=Paper;
+                c.ForeColor=Ink;
                 if (!(c is CheckedListBox)) {
                     var list = (ListBox)c;
                     list.HorizontalScrollbar = false;
                     list.DrawMode = DrawMode.OwnerDrawFixed;
-                    list.ItemHeight = (int)Math.Round(40*Density);
+                    list.ItemHeight = (int)Math.Round(38*Density);
                     list.DrawItem += DrawService;
                 }
                 Round(c, 12, false);
@@ -1501,7 +2169,6 @@ public static class BridgeGlass {
                 var box = c as TextBox;
                 if (box == null) ((ComboBox)c).FlatStyle = FlatStyle.Flat;
                 var frame = new Panel();
-                // A native ComboBox can acquire its final font and item height only after reparenting.
                 int fieldHeight=box==null ? Math.Max(c.Height,((ComboBox)c).PreferredHeight) : c.Height;
                 if(box==null || !box.Multiline)fieldHeight=(int)Math.Round(fieldHeight/Density);
                 frame.SetBounds(c.Left, c.Top - 4, c.Width, fieldHeight + 8);
@@ -1512,7 +2179,7 @@ public static class BridgeGlass {
                 container.Controls.Add(frame);
                 if (box != null) box.BorderStyle = BorderStyle.None;
                 frame.Controls.Add(c);
-                int inset = box == null ? 6 : 9;
+                int inset = box == null ? 6 : 10;
                 c.SetBounds(inset, (frame.Height - c.Height) / 2, frame.Width - 2 * inset, c.Height);
                 c.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
                 if(box==null || !box.Multiline){
@@ -1546,6 +2213,19 @@ public static class BridgeGlass {
 
 public static class BridgeAppearance {
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int size);
+    public static void SyncWindowTheme(Form form, bool dark){
+        if(form==null)return;
+        EventHandler apply=delegate{
+            if(!form.IsHandleCreated)return;
+            int flag=dark?1:0;
+            try {
+                if(DwmSetWindowAttribute(form.Handle,20,ref flag,4)!=0)
+                    DwmSetWindowAttribute(form.Handle,19,ref flag,4);
+            } catch(DllNotFoundException){}
+        };
+        if(form.IsHandleCreated)apply(null,null);
+        else form.HandleCreated+=apply;
+    }
     public static void RoundWindow(Form form){
         if(form==null)return;
         EventHandler apply=delegate{
@@ -1583,7 +2263,7 @@ public static class BridgeAppearance {
                         int p=pixels[index+(Math.Min(size-1,Math.Max(0,pos+d))-pos)*step];
                         a+=(p>>24)&255;r+=(p>>16)&255;g+=(p>>8)&255;b+=p&255;
                     }
-                    temp[index]=(a/11<<24)|(r/11<<16)|(g/11<<8)|b/11;
+                    temp[index]=(a/11<<24)|(r/11<<16)|(g/11<<8)|(b/11);
                 }
                 var swap=pixels;pixels=temp;temp=swap;
             }
@@ -1591,7 +2271,7 @@ public static class BridgeAppearance {
         } finally {result.UnlockBits(data);}
         return result;
     }
-    static Color color=Color.FromArgb(228,239,255);
+    static Color color=Color.FromArgb(245,245,247);
     static int effect=0,strength=38;
     static string source="";
     static BridgeAppearance(){
@@ -1626,7 +2306,7 @@ public static class BridgeAppearance {
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
             g.DrawImage(image,(r.Width-w)/2,(r.Height-h)/2,w,h);
         }
-        using(var veil=new SolidBrush(Color.FromArgb(255-strength*(BridgeGlass.UseFrost?160:255)/100,BridgeGlass.UseFrost?BridgeGlass.Tone("frost","#F3F8FF"):BridgeGlass.Paper)))g.FillRectangle(veil,r);
+        using(var veil=new SolidBrush(Color.FromArgb(255-strength*(BridgeGlass.UseFrost?160:255)/100,BridgeGlass.UseFrost?BridgeGlass.Tone("frost","#F5F6F9"):BridgeGlass.Paper)))g.FillRectangle(veil,r);
         if(effect==2)using(var b=new LinearGradientBrush(r,Color.FromArgb(108,255,255,255),Color.FromArgb(64,136,184,255),45f))g.FillRectangle(b,r);
         return true;
     }
@@ -1642,7 +2322,7 @@ public static class BridgeAppearance {
             effects.Items.AddRange(new object[]{"默认柔光","原色","柔光渐变","磨砂模糊"});effects.SelectedIndex=effect;effects.SetBounds(22,215,145,38);
             var label=new Label();label.SetBounds(181,209,220,26);
             var mix=new BridgeSlider{Maximum=80,Value=strength,TickStyle=TickStyle.None};mix.SetBounds(172,237,233,56);
-            var save=new BridgeButton{Text="保存",DialogResult=DialogResult.OK};save.SetBounds(293,300,115,43);
+            var save=new BridgeButton{Text="保存",DialogResult=DialogResult.OK,IsPrimary=true};save.SetBounds(293,300,115,43);
             var cancel=new BridgeButton{Text="取消",DialogResult=DialogResult.Cancel};cancel.SetBounds(173,300,110,43);
             var reset=new BridgeButton{Text="恢复默认"};reset.SetBounds(22,300,115,43);
             win.Controls.AddRange(new Control[]{preview,pick,tint,clear,effects,label,mix,save,cancel,reset});
@@ -1660,7 +2340,7 @@ public static class BridgeAppearance {
             clear.Click+=delegate{source="";load();};
             effects.SelectedIndexChanged+=delegate{effect=effects.SelectedIndex;load();};
             mix.ValueChanged+=delegate{if(effect==0)effects.SelectedIndex=1;refresh();};
-            reset.Click+=delegate{source="";color=Color.FromArgb(228,239,255);mix.Value=38;effects.SelectedIndex=0;load();};
+            reset.Click+=delegate{source="";color=Color.FromArgb(245,245,247);mix.Value=38;effects.SelectedIndex=0;load();};
             refresh();BridgeGlass.Surface(win,false);BridgeGlass.Style(win);win.CancelButton=cancel;
             if(win.ShowDialog(owner)==DialogResult.OK){
                 try{

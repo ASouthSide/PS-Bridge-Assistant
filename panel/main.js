@@ -854,18 +854,22 @@ function installPanelDesign(){
     const html=document.documentElement;
     $("panelVersion").textContent=$("aboutVersion").textContent="v"+panelVersion;
     const theme=$("themeSwitch");
+    const themeOrder=["atlas","native","mac-light","mac-dark"];
+    const themeNames={"atlas":"晴蓝","native":"暖雾","mac-light":"Mac 浅色","mac-dark":"Mac 深色"};
     function updateHint(){
-        const next=html.dataset.design==="atlas"?"暖雾":"晴蓝";
-        theme.title="切换到 "+next+" · Shift + 单击"+(html.dataset.glass==="true"?"关闭":"开启")+"背景磨砂";
+        const cur=html.dataset.design;
+        const next=themeOrder[(themeOrder.indexOf(cur)+1)%themeOrder.length];
+        theme.title="切换到 "+themeNames[next]+" · Shift + 单击"+(html.dataset.glass==="true"?"关闭":"开启")+"背景磨砂";
     }
     function apply(design){
-        html.dataset.design=design;
-        theme.querySelector("span").textContent=design==="atlas"?"晴蓝":"暖雾";
+        const valid=themeOrder.includes(design)?design:"atlas";
+        html.dataset.design=valid;
+        theme.querySelector("span").textContent=themeNames[valid];
         updateHint();
         requestAnimationFrame(()=>syncTabIndicator(true));
     }
     html.dataset.glass=String(preferences.getItem("ps-gpt-panel-frost")!=="0");
-    apply(preferences.getItem("ps-gpt-panel-design")==="native"?"native":"atlas");
+    apply(preferences.getItem("ps-gpt-panel-design")||"atlas");
     theme.onclick=e=>{
         if(e.shiftKey){
             const enabled=html.dataset.glass!=="true";
@@ -874,7 +878,8 @@ function installPanelDesign(){
             updateHint();
             return;
         }
-        apply(html.dataset.design==="native"?"atlas":"native");
+        const idx=themeOrder.indexOf(html.dataset.design);
+        apply(themeOrder[(idx+1)%themeOrder.length]);
         preferences.setItem("ps-gpt-panel-design",html.dataset.design);
     };
     $("quickSearch").onclick=()=>$("findPreset").click();

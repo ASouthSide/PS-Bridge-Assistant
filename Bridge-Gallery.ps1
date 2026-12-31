@@ -6,50 +6,72 @@ $gallery.Anchor = $workspace.Anchor
 $gallery.BackColor = $theme.Canvas
 $gallery.Visible = $false
 $form.Controls.Add($gallery)
-$galleryTitle = Add-Label '成图预览' 22 14 300 42 $gallery
+$galleryTitle = Add-Label '成图预览' 24 14 260 40 $gallery
 $galleryTitle.Font = $displayFont
-$folderButton = Add-Button '打开成图目录' 766 18 136 $gallery
+$folderButton = Add-Button '打开成图目录' 795 18 140 $gallery
+$folderButton.IconName = 'folder'
 $folderButton.Anchor = 'Top,Right'
-$compareButton = Add-Button '放大对比' 620 18 136 $gallery
+$compareButton = Add-Button '放大对比' 653 18 132 $gallery
+$compareButton.IconName = 'compare'
 $compareButton.Anchor = 'Top,Right'
 $compareButton.Enabled = $false
-$previous = Add-Button '上一张' 24 70 90 $gallery
-$nextImage = Add-Button '下一张' 812 70 90 $gallery
+$previous = Add-Button '上一张' 24 66 96 $gallery
+$previous.IconName = 'prev'
+$nextImage = Add-Button '下一张' 839 66 96 $gallery
+$nextImage.IconName = 'next'
 $nextImage.Anchor = 'Top,Right'
 $resultSelect = New-Object BridgeCombo
 $resultSelect.DropDownStyle = 'DropDownList'
 $resultSelect.FlatStyle = 'Flat'
-$resultSelect.SetBounds(126,75,674,30)
+$resultSelect.SetBounds(130,70,699,28)
 $resultSelect.Anchor = 'Top,Left,Right'
 $resultSelect.AccessibleName = '成图记录'
 $gallery.Controls.Add($resultSelect)
 $picture = New-Object Windows.Forms.PictureBox
 $picture.SizeMode = 'Zoom'
 $picture.BackColor = $theme.Surface
-$picture.SetBounds(24,122,878,390)
+$picture.SetBounds(24,114,911,354)
 $picture.Anchor = 'Top,Bottom,Left,Right'
 $gallery.Controls.Add($picture)
 $emptyView = Add-Label '暂无成图，生成完成后将自动显示在这里。' 0 0 200 40 $picture
 $emptyView.Dock = 'Fill'
 $emptyView.TextAlign = 'MiddleCenter'
 $emptyView.ForeColor = $theme.Muted
-$imageInfo = Add-Label '' 24 520 878 30 $gallery
+$filmstrip = New-Object BridgeFilmstrip
+$filmstrip.SetBounds(24,478,911,82)
+$filmstrip.Anchor = 'Bottom,Left,Right'
+$filmstrip.Font = $smallFont
+$gallery.Controls.Add($filmstrip)
+$filmstrip.Add_SelectedIndexChanged({
+    if (!$album.busy -and $filmstrip.SelectedIndex -ge 0 -and $filmstrip.SelectedIndex -lt $resultSelect.Items.Count -and $resultSelect.SelectedIndex -ne $filmstrip.SelectedIndex) {
+        $resultSelect.SelectedIndex = $filmstrip.SelectedIndex
+    }
+})
+$imageInfo = Add-Label '' 24 568 911 26 $gallery
 $imageInfo.Anchor = 'Bottom,Left,Right'
 $imageInfo.AutoEllipsis = $true
+$imageInfo.Font = $smallFont
 $imageInfo.ForeColor = $theme.Muted
-$notice = Add-Label '' 24 552 878 48 $gallery
+$notice = Add-Label '' 24 596 911 32 $gallery
 $notice.Anchor = 'Bottom,Left,Right'
+$notice.Font = $smallFont
 $notice.ForeColor = $theme.Accent
 $notice.AutoEllipsis = $true
-$copyButton = Add-Button '复制选项' 24 616 104 $gallery
-$viewOriginal = Add-Button '查看原图' 140 616 110 $gallery
-$clearButton = Add-Button '删除缓存' 262 616 110 $gallery
+$copyButton = Add-Button '复制选项' 24 640 112 $gallery
+$copyButton.IconName = 'copy'
+$viewOriginal = Add-Button '查看原图' 146 640 112 $gallery
+$viewOriginal.IconName = 'eye'
+$clearButton = Add-Button '删除缓存' 268 640 112 $gallery
+$clearButton.IsDanger = $true
+$clearButton.IconName = 'trash'
 $clearButton.ForeColor = $theme.Error
 foreach ($btn in $copyButton,$viewOriginal,$clearButton) { $btn.Anchor = 'Bottom,Left' }
-$placeButton = Add-Button '确认置入 PS' 764 616 138 $gallery -Primary
+$placeButton = Add-Button '确认置入 PS' 791 640 144 $gallery -Primary
+$placeButton.IconName = 'layers'
 $placeButton.Anchor = 'Bottom,Right'
 $placeButton.Enabled = $false
-$retryButton = Add-Button '重新生成' 624 616 128 $gallery
+$retryButton = Add-Button '重新生成' 651 640 128 $gallery
+$retryButton.IconName = 'refresh'
 $retryButton.Anchor = 'Bottom,Right'
 $resultsButton.Add_Click({ Show-BridgePage $true })
 $folderButton.Add_Click({
@@ -147,6 +169,7 @@ function Show-AlbumEntry {
         }
     } catch { $emptyView.Text = '预览加载失败，请检查原图。' }
     $emptyView.Visible = !$picture.Image
+    if ($filmstrip -and $filmstrip.SelectedIndex -ne $idx) { $filmstrip.SelectedIndex = $idx }
     $placeButton.Enabled = $copyButton.Enabled = $viewOriginal.Enabled = $compareButton.Enabled = [bool]$picture.Image
     $retryButton.Enabled = [bool]$picture.Image -and !$album.pending
 }
@@ -180,6 +203,11 @@ function Update-ResultList([switch]$Force) {
                 if ($entry.Name -eq $album.selected.Name -and ($gallery.Visible -or $album.latest -eq $items[0].Name)) { $index = $n }
             }
             if ($items.Count) { $resultSelect.SelectedIndex = $index }
+            if ($filmstrip) {
+                $fPaths = [string[]]@($items | ForEach-Object { $_.FullName })
+                $fCaps = [string[]]@($items | ForEach-Object { $_.LastWriteTime.ToString('HH:mm') })
+                $filmstrip.SetEntries($fPaths, $fCaps, $(if ($items.Count) { $index } else { -1 }))
+            }
             $album.latest = $items[0].Name
             Show-AlbumEntry
             [void](Set-PreviewImage $latestPicture $items[0] 720)
@@ -275,6 +303,7 @@ function Show-AlbumCompare($entry) {
         $hintHeader=Add-Label '缩放对比' 22 12 128 36 $win
         $hintHeader.Font=$displayFont
         $compareHelp=Add-Label '？' 156 17 28 28 $win
+        $compareHelp.IconName='help'
         $compareHelp.Cursor=[Windows.Forms.Cursors]::Help
         $tooltip.SetToolTip($compareHelp,'滚轮缩放，两侧拖动同步；双击复位。预览最长边 4096 像素，完整成图请用查看原图。任务参考图不一定是完整原片。')
         $plus=Add-Button '放大' 420 12 92 $win

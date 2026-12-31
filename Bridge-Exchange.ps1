@@ -4,9 +4,10 @@ $exchangePage.Anchor = $workspace.Anchor
 $exchangePage.BackColor = $theme.Canvas
 $exchangePage.Visible = $false
 $form.Controls.Add($exchangePage)
-$exchangeTitle = Add-Label '交接目录' 22 14 190 42 $exchangePage
+$exchangeTitle = Add-Label '交接目录' 24 14 190 40 $exchangePage
 $exchangeTitle.Font = $displayFont
-$jobBoard = Add-Button '任务看板' 410 18 125 $exchangePage
+$jobBoard = Add-Button '任务看板' 423 18 122 $exchangePage
+$jobBoard.IconName = 'board'
 $jobBoard.Anchor = 'Top,Right'
 $jobBoard.Add_Click({
     $win=New-BridgeDialog '任务看板' 840 540
@@ -55,11 +56,15 @@ $jobBoard.Add_Click({
     [BridgeGlass]::Style($win)
     try{& $refresh; $tick.Start();[void]$win.ShowDialog($form)}finally{$tick.Stop();$tick.Dispose();$win.Dispose()}
 })
-$upDir = Add-Button '上一级' 550 18 90 $exchangePage
-$reloadDir = Add-Button '刷新' 650 18 80 $exchangePage
-$systemDir = Add-Button '在资源管理器打开' 740 18 162 $exchangePage
+$upDir = Add-Button '上一级' 555 18 96 $exchangePage
+$upDir.IconName = 'up'
+$reloadDir = Add-Button '刷新' 661 18 86 $exchangePage
+$reloadDir.IconName = 'refresh'
+$systemDir = Add-Button '在资源管理器打开' 757 18 178 $exchangePage
+$systemDir.IconName = 'external'
 foreach ($button in $upDir,$reloadDir,$systemDir) { $button.Anchor = 'Top,Right' }
-$changeDirectory = Add-Button '更改目录' 775 62 127 $exchangePage
+$changeDirectory = Add-Button '更改目录' 808 62 127 $exchangePage
+$changeDirectory.IconName = 'folder'
 $changeDirectory.Anchor = 'Top,Right'
 $changeDirectory.Visible = [bool]$BridgeWindow
 $changeDirectory.Add_Click({
@@ -76,30 +81,35 @@ $changeDirectory.Add_Click({
         [void][Windows.Forms.MessageBox]::Show($form,$_.Exception.GetBaseException().Message,'更改交接目录失败')
     } finally { $chooser.Dispose() }
 })
-$dirPath = Add-Label $root 24 61 740 32 $exchangePage
+$dirPath = Add-Label $root 24 62 770 32 $exchangePage
 $dirPath.Anchor = 'Top,Left,Right'
 $dirPath.AutoEllipsis = $true
 $dirPath.ForeColor = $theme.Muted
-$filesTitle = Add-Label '目录内容' 24 103 210 34 $exchangePage
-$gridTitle = Add-Label '成图' 273 103 480 34 $exchangePage
+$filesTitle = Add-Label '目录内容' 24 104 210 32 $exchangePage
+$filesTitle.IconName = 'folder'
+$gridTitle = Add-Label '成图' 274 104 480 32 $exchangePage
+$gridTitle.IconName = 'grid'
 $filesTitle.Font = $gridTitle.Font = $headingFont
 $dirFiles = New-Object Windows.Forms.ListBox
-$dirFiles.SetBounds(24,146,231,454)
+$dirFiles.SetBounds(24,144,232,478)
 $dirFiles.BorderStyle = 'None'
 $dirFiles.IntegralHeight = $false
 $dirFiles.Anchor = 'Top,Bottom,Left'
 $exchangePage.Controls.Add($dirFiles)
 $grid = New-Object Windows.Forms.FlowLayoutPanel
-$grid.SetBounds(273,146,629,454)
+$grid.SetBounds(274,144,661,478)
 $grid.Anchor = 'Top,Bottom,Left,Right'
 $grid.AutoScroll = $true
 $grid.BackColor = $theme.Canvas
 $exchangePage.Controls.Add($grid)
-$gridPrev = Add-Button '上一页' 706 616 92 $exchangePage
-$gridNext = Add-Button '下一页' 810 616 92 $exchangePage
+$gridPrev = Add-Button '上一页' 727 640 98 $exchangePage
+$gridPrev.IconName = 'prev'
+$gridNext = Add-Button '下一页' 837 640 98 $exchangePage
+$gridNext.IconName = 'next'
 $gridNext.Anchor = $gridPrev.Anchor = 'Bottom,Right'
-$dirHelp = Add-Label '双击进入文件夹，单击成图放大预览' 24 612 540 42 $exchangePage
+$dirHelp = Add-Label '双击进入文件夹，单击成图放大预览' 24 638 560 36 $exchangePage
 $dirHelp.Anchor = 'Bottom,Left,Right'
+$dirHelp.Font = $smallFont
 $dirHelp.ForeColor = $theme.Muted
 $browser = @{dir=$root; items=@(); stamp=''; grid=''; page=0; scan=[datetime]::MinValue}
 function Assert-BridgeDirectory($dir) {
@@ -154,13 +164,14 @@ function Update-Exchange([switch]$Force) {
             $dpi = [BridgeGlass]::Density
             for ($i=$browser.page*12; $i -lt $count -and $i -lt ($browser.page+1)*12; $i++) {
                 $file = $album.files[$i]
-                $tile = Add-Button $file.LastWriteTime.ToString('MM-dd  HH:mm:ss') 0 0 ([int](144*$dpi)) $grid
-                $tile.Height = [int](142*$dpi)
+                $tile = Add-Button $file.LastWriteTime.ToString('MM-dd  HH:mm:ss') 0 0 ([int](150*$dpi)) $grid
+                $tile.Height = [int](146*$dpi)
+                $tile.IsGalleryTile = $true
                 $tile.Tag = $file.FullName
                 $tile.Font = $smallFont
                 $tile.TextImageRelation = 'ImageAboveText'
                 $tile.FlatAppearance.BorderSize = 0
-                [BridgeGlass]::Round($tile,12,$true)
+                [BridgeGlass]::Round($tile,12,$false)
                 try { [void](Set-PreviewImage $tile $file ([int](104*$dpi))) } catch { $tile.Text = '图片暂不可用'; $tile.Enabled = $false }
                 $tooltip.SetToolTip($tile,(Format-BridgeTaskName $file.Name))
                 $tile.Add_Click({ Open-ExchangeResult $this.Tag })

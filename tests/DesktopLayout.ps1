@@ -310,8 +310,8 @@ if($grid.Controls.Count -ne 7 -or !$picture.Image){throw "Preview grid missing $
 if(@($workspace.Controls|Where-Object Text -eq '磨砂玻璃').Count){throw 'Extra glass switch'}
 [BridgeMotion]::Enabled=$true
 Show-BridgePage $false
-foreach($warm in $true,$false){
-    if([BridgeGlass]::Native -ne $warm){$styleButton.PerformClick()}
+foreach($skin in 'mac-light','mac-dark','atlas','native'){
+    if([BridgeGlass]::ThemeId -ne $skin){Switch-BridgeTheme $skin}
     foreach($view in 1,2,0,2,1,0,1,2,0){
         Show-BridgePage ($view -eq 1) -Exchange:($view -eq 2)
         [Windows.Forms.Application]::DoEvents()
@@ -319,8 +319,8 @@ foreach($warm in $true,$false){
         if(@($pages|Where-Object Visible).Count -ne 1 -or !$pages[$view].Visible -or $pages[$view].Left -ne $workspace.Left -or [Math]::Abs($workspace.Left-$navigation.Right-1) -gt 1){throw 'Stale page'}
         if($resultSelect.Parent.BackColor.ToArgb() -ne [BridgeGlass]::Paper.ToArgb()){throw 'Stale combo'}
     }
-    if([BridgeGlass]::Native -ne $warm){throw 'Theme switch failed'}
-    if($warm){Save-Probe $form 'warm'}
+    if([BridgeGlass]::ThemeId -ne $skin){throw 'Theme switch failed'}
+    Save-Probe $form ("skin-"+$skin)
 }
 Finish-BridgeMotion
 # Paint into a reused, dirty surface without WM_ERASEBKGND. Even a shorter
@@ -347,8 +347,8 @@ function Test-MeterPages {
     $data[3].name='墨墨代理'
     $data[6].name='短'
     $steps=0
-    foreach($warm in $true,$false){
-        if([BridgeGlass]::Native -ne $warm){$styleButton.PerformClick()}
+    foreach($skin in 'mac-light','mac-dark','atlas','native'){
+        if([BridgeGlass]::ThemeId -ne $skin){Switch-BridgeTheme $skin}
         foreach($size in @([Drawing.Size]::new(1120,716),$form.MinimumSize)){
             $form.Size=$size
             Update-ServiceUsage $data
@@ -391,12 +391,12 @@ function Test-RefreshAction {
     if((@(Get-LayoutOrder 'navigation') -join ',') -ne '9,8,7,6,0,2,1,4,3'){throw 'Old sidebar order changed'}
     $layoutOrders['navigation']=$navSaved
     if($refreshMeters.Parent -ne $workspace -or $refreshMeters.Width -ne $refreshMeters.Height -or $refreshMeters.Region.IsVisible(0,0)){throw 'Refresh shape'}
-    foreach($warm in $true,$false){
-        if([BridgeGlass]::Native -ne $warm){$styleButton.PerformClick()}
+    foreach($skin in 'native','atlas'){
+        if([BridgeGlass]::ThemeId -ne $skin){Switch-BridgeTheme $skin}
         $refreshMeters.PerformClick()
         $refreshMeters.PerformClick()
         if(!$refreshMeters.Busy -or !(Test-Path -LiteralPath $queue)){throw 'Missing refresh'}
-        Save-Probe $refreshMeters "busy-$warm"
+        Save-Probe $refreshMeters "busy-$skin"
         $script:quotaRequested=[DateTimeOffset]::UtcNow.AddSeconds(-3)
         Update-QuotaButton @{updatedAt=[DateTimeOffset]::UtcNow}
         if(!$refreshMeters.Busy){throw 'Premature completion'}
@@ -405,7 +405,7 @@ function Test-RefreshAction {
         if(!$refreshMeters.Busy){throw 'Old heartbeat'}
         Update-QuotaButton @{updatedAt=[DateTimeOffset]::UtcNow}
         if($refreshMeters.Busy){throw 'Stuck after refresh'}
-        Save-Probe $refreshMeters "ready-$warm"
+        Save-Probe $refreshMeters "ready-$skin"
     }
     if($script:refreshCount -ne 2){throw 'Duplicate refresh'}
     'PASS round refresh, pending/ack, debounce, old sidebar order'

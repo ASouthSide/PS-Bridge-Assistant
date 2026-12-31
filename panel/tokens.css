@@ -1,35 +1,66 @@
-/* Shared light palette. The Windows view reads these same named values. */
+/* Shared 4-skin palette: macOS Light, macOS Dark, plus original Atlas (晴蓝) and Native (暖雾). */
 :root {
-  --native-surface: #FFF9F2;
-  --native-inset: #F7EDE0;
-  --native-selected: #F6E3C7;
-  --native-hover: #F9EFDF;
-  --native-accent: #8C5418;
+  /* 1. macOS Light (Apple Sequoia / Tahoe) */
+  --mac-light-canvas: #F5F5F7;
+  --mac-light-well: #EBEBF0;
+  --mac-light-surface: #FFFFFF;
+  --mac-light-inset: #F2F2F7;
+  --mac-light-selected: #DCEBFF;
+  --mac-light-hover: #E7E7EC;
+  --mac-light-accent: #007AFF;
+  --mac-light-accent-dark: #0062D6;
+  --mac-light-line: #DDDDE3;
+  --mac-light-ink: #1D1D1F;
+  --mac-light-text: #1D1D1F;
+  --mac-light-muted: #6E6E73;
+  --mac-light-tertiary: #8E8E93;
+  --mac-light-chip: #EFEFF4;
+  --mac-light-tint: #007AFF;
+  --mac-light-frost: #F5F6F9;
+  --mac-light-bloom: #C7E0FF;
+  --mac-light-haze: #DFDAFF;
+  --mac-light-cool: #C6ECE8;
+  --mac-light-live: #248A3D;
+  --mac-light-warning: #B25000;
+  --mac-light-error: #D70015;
+  --mac-light-error-bg: #FFEBEA;
+
+  /* 2. macOS Dark (Apple Studio Darkroom) */
+  --mac-dark-canvas: #1C1C1E;
+  --mac-dark-well: #242426;
+  --mac-dark-surface: #2C2C2E;
+  --mac-dark-inset: #36363A;
+  --mac-dark-selected: #1C3A5E;
+  --mac-dark-hover: #3A3A3F;
+  --mac-dark-accent: #0A84FF;
+  --mac-dark-accent-dark: #0066D6;
+  --mac-dark-line: #3D3D42;
+  --mac-dark-ink: #F5F5F7;
+  --mac-dark-text: #F5F5F7;
+  --mac-dark-muted: #98989F;
+  --mac-dark-tertiary: #636366;
+  --mac-dark-chip: #323236;
+  --mac-dark-tint: #0A84FF;
+  --mac-dark-frost: #1E1E22;
+  --mac-dark-bloom: #1B365D;
+  --mac-dark-haze: #2B2445;
+  --mac-dark-cool: #183B3E;
+  --mac-dark-live: #30D158;
+  --mac-dark-warning: #FF9F0A;
+  --mac-dark-error: #FF453A;
+  --mac-dark-error-bg: #3D1F21;
+
+  /* 3. Original Atlas (晴蓝 — preserved) */
   --atlas-surface: #F6FAFF;
   --atlas-inset: #E9F1FC;
   --atlas-selected: #D8E9FF;
   --atlas-hover: #E4EFFF;
   --atlas-accent: #105EB3;
-  --native-frost: #FFF8F1;
-  --native-bloom: #F8CC99;
-  --native-haze: #E9DDFD;
-  --native-cool: #BFE3DF;
+  --atlas-accent-dark: #0A4B94;
   --atlas-frost: #F3F8FF;
   --atlas-bloom: #ABCFFF;
   --atlas-haze: #D6CEFF;
   --atlas-cool: #A9EAE4;
-  --native-canvas: #F4EEE6;
-  --native-well: #F7F1EA;
-  --native-line: #DCDCD8;
-  --native-ink: #111113;
-  --native-muted: #4B4541;
-  --native-tertiary: #B4B4B9;
-  --native-tint: #B4791F;
-  --native-glow: #F2C97A;
-  --native-mist: #DCE5EB;
-  --native-glass: rgba(255,255,255,.72);
-  --native-clear: rgba(255,255,255,.50);
-  --native-rim: #FFFFFF;
   --atlas-tint: #0A84FF;
   --atlas-navy: #1A1F6E;
   --atlas-indigo: #2A1E8C;
@@ -37,40 +68,72 @@
   --atlas-red-end: #7E0C22;
   --atlas-teal: #0E6B6B;
   --atlas-teal-end: #0A4C57;
-  --atlas-live: #30B45A;
+  --atlas-live: #248A3D;
+  --atlas-warning: #925200;
+  --atlas-error: #D70015;
+  --atlas-error-bg: #FFEBEA;
   --atlas-canvas: #EAF3FF;
   --atlas-well: #EFF5FD;
   --atlas-chip: #F1F1F4;
-  --atlas-line: #E6E6EB;
+  --atlas-line: #D6E2F2;
   --atlas-ink: #0B0B0F;
   --atlas-text: #1C1C22;
   --atlas-muted: #414B58;
   --atlas-tertiary: #A2A2AA;
   --atlas-control: #FFFFFF8C;
   --atlas-nav: #F2F2F5D9;
-  --sheet-radius: 22px;
-  --passport-radius: 18px;
-  --tile-radius: 14px;
-  --native-panel: 26px;
-  --native-hero: 28px;
-  --native-tile: 24px;
+
+  /* 4. Original Native (暖雾 — preserved) */
+  --native-surface: #FFF9F2;
+  --native-inset: #F7EDE0;
+  --native-selected: #F6E3C7;
+  --native-hover: #F9EFDF;
+  --native-accent: #8C5418;
+  --native-accent-dark: #704110;
+  --native-frost: #FFF8F1;
+  --native-bloom: #F8CC99;
+  --native-haze: #E9DDFD;
+  --native-cool: #BFE3DF;
+  --native-canvas: #F4EEE6;
+  --native-well: #F7F1EA;
+  --native-line: #E3D7C8;
+  --native-ink: #111113;
+  --native-muted: #4B4541;
+  --native-tertiary: #B4B4B9;
+  --native-tint: #B4791F;
+  --native-glow: #F2C97A;
+  --native-mist: #DCE5EB;
+  --native-live: #3F7D58;
+  --native-warning: #925200;
+  --native-error: #C2452D;
+  --native-error-bg: #FCECE8;
+  --native-glass: rgba(255,255,255,.72);
+  --native-clear: rgba(255,255,255,.50);
+  --native-rim: #FFFFFF;
+
+  --sheet-radius: 18px;
+  --passport-radius: 14px;
+  --tile-radius: 12px;
+  --native-panel: 20px;
+  --native-hero: 22px;
+  --native-tile: 16px;
   --glass-blur: 24px;
-  --glass-shadow: 0 10px 30px rgba(17,17,19,.07);
-  --chrome-shadow: 0 4px 12px rgba(0,0,0,.08);
+  --glass-shadow: 0 8px 28px rgba(0, 0, 0, .07);
+  --chrome-shadow: 0 4px 16px rgba(0, 0, 0, .08);
   --dock-ink: #485064;
   --dock-selected: #131A26;
-  --dock-fill: linear-gradient(155deg, #ffffffa8, #ffffff58 68%, #ffffff80);
-  --dock-rim: #ffffffcc;
-  --dock-sheen: #ffffff8c;
-  --dock-shadow: 0 4px 12px #27376116, 0 1px 3px #27376114;
-  --dock-pill: linear-gradient(155deg, #fff, #ffffffde);
-  --dock-pill-shadow: 0 2px 6px #17264a1a, inset 0 1px 1px #fff;
-  --tab-height: 62px;
-  --gutter: 16px;
-  --section-inset: 20px;
-  --number-font: "Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  --dock-fill: linear-gradient(155deg, rgba(255,255,255,.84), rgba(248,248,252,.66) 68%, rgba(255,255,255,.78));
+  --dock-rim: rgba(255,255,255,.92);
+  --dock-sheen: rgba(255,255,255,.65);
+  --dock-shadow: 0 6px 20px rgba(0,0,0,.08), 0 1px 3px rgba(0,0,0,.06);
+  --dock-pill: linear-gradient(180deg, #FFFFFF, #F5F5F7);
+  --dock-pill-shadow: 0 2px 6px rgba(0,0,0,.10), inset 0 1px 0 #FFFFFF;
+  --tab-height: 58px;
+  --gutter: 14px;
+  --section-inset: 16px;
+  --number-font: "SF Pro Display", "Segoe UI Variable Display", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
 }
-@media(max-width:330px){ :root { --gutter:10px; --section-inset:12px; --tab-height:54px; } }
+@media(max-width:330px){ :root { --gutter:10px; --section-inset:12px; --tab-height:52px; } }
 @media(prefers-color-scheme:dark) {
   :root {
     --native-surface:#302921; --native-inset:#3B312A; --native-selected:#55412C; --native-hover:#493929; --native-accent:#F1BA75;
@@ -80,8 +143,8 @@
     --dock-rim:#ffffff21;
     --dock-sheen:#ffffff0d;
     --dock-shadow:0 4px 12px #0004, 0 1px 3px #0003;
-    --dock-pill:linear-gradient(155deg, #fff, #eeeff3);
-    --dock-pill-shadow:0 2px 6px #0004, inset 0 1px 1px #fff;
+    --dock-pill:linear-gradient(155deg, rgba(72,72,78,.92), rgba(56,56,60,.92));
+    --dock-pill-shadow:0 2px 6px #0004, inset 0 1px 1px rgba(255,255,255,.14);
     --native-canvas:#0B0B0D; --native-well:#2A2A2E; --native-line:#303034; --native-ink:#F5F5F7;
     --native-muted:#98989F; --native-tertiary:#4A4A50; --native-tint:#E9B45C; --native-glow:#F3CB84;
     --native-mist:#141A20; --native-glass:rgba(44,44,48,.60); --native-clear:rgba(44,44,48,.40);

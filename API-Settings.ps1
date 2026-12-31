@@ -50,7 +50,9 @@
     $providerList.AccessibleName = '选择供应商'
     $sidebar.Controls.Add($providerList)
     $providerUp = Add-Button '上移' 10 412 68 $sidebar
+    $providerUp.IconName = 'up'
     $providerDown = Add-Button '下移' 86 412 68 $sidebar
+    $providerDown.IconName = 'down'
     function Move-Provider($step) {
         $pos = $providerList.SelectedIndex
         $dest = $pos+$step
@@ -78,12 +80,13 @@
     $providerList.MoveRow=[Action[int,int]]{param($from,$to) Move-Provider ($to-$from)}
     $providerUp.Add_Click({ Move-Provider -1 })
     $providerDown.Add_Click({ Move-Provider 1 })
-    $addProvider = Add-Button '＋ 添加供应商' 10 462 144 $sidebar
-    $removeProvider = Add-Button '删除供应商' 578 16 118 $dialog
+    $addProvider = Add-Button '添加供应商' 10 462 144 $sidebar
+    $addProvider.IconName = 'plus'
+    $removeProvider = Add-Button '删除供应商' 572 16 124 $dialog
+    $removeProvider.IsDanger = $true
+    $removeProvider.IconName = 'trash'
     $removeProvider.ForeColor = $theme.Error
-    $removeProvider.BackColor = Get-Color '#FFF0F1'
     $removeProvider.FlatAppearance.BorderSize = 0
-    $removeProvider.FlatAppearance.MouseOverBackColor = Get-Color '#FFE1E5'
     $nameLabel = Add-Label '显示名称' 188 16 76 34 $dialog
     $serviceName = New-Object Windows.Forms.TextBox
     $serviceName.SetBounds(268,21,296,30)
@@ -132,8 +135,10 @@
     $budget.Text = [string]$config.gemini.monthlyBudgetUsd
     $hint = Add-Label '' 188 386 508 52 $dialog
     $hint.ForeColor = $theme.Muted
-    $detect = Add-Button '检测模型' 190 462 115 $dialog
+    $detect = Add-Button '检测模型' 190 462 118 $dialog
+    $detect.IconName = 'spark'
     $save = Add-Button '保存设置' 578 462 118 $dialog -Primary
+    $save.IconName = 'check'
     $close = Add-Button '关闭' 478 462 90 $dialog
     $close.Width = $save.Width = $detect.Width = 118
     Set-ButtonOrder 'apiActions' @($detect,$close,$save) @(190,450,578)
@@ -146,6 +151,7 @@
     [BridgeGlass]::Round($usageRow,11,$true)
     $showUsage = New-Object BridgeToggle
     $showUsage.Text = '在概览和插件中显示用量'
+    $showUsage.ForeColor = $theme.Text
     $showUsage.SetBounds(10,4,230,36)
     $usageRow.Controls.Add($showUsage)
     $limitLabel = Add-Label '月调用额度' 250 4 92 36 $usageRow
@@ -156,6 +162,7 @@
     $usageHint = Add-Label '填 0 仅统计用量，不限制调用。保存后可在助手概览和 PS「连接」页查看。' 190 488 505 54 $dialog
     $usageHint.ForeColor = $theme.Muted
     $appOptions = Add-Button '额度与用量' 10 516 144 $sidebar
+    $appOptions.IconName = 'gauge'
     $displaySettings = @{}
     if ($config.serviceDisplay) {
         foreach ($prop in $config.serviceDisplay.PSObject.Properties) { $displaySettings[$prop.Name] = $prop.Value }
@@ -213,6 +220,7 @@
             $table.Controls.Add($totalField)
             $tokenQuota = New-Object BridgeToggle
             $tokenQuota.Text = '查询 New API 额度'
+            $tokenQuota.ForeColor = $theme.Text
             $tokenQuota.SetBounds(12,($y+58),184,29)
             $tokenQuota.Visible = $appId -in 'momo','custom','jimengProxy' -or $appId -like 'svc_*'
             $tokenQuota.Checked = [bool]$displaySettings[$appId].tokenQuota

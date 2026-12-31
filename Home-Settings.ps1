@@ -1,11 +1,12 @@
 ﻿$homeFile = Join-Path $env:LOCALAPPDATA 'PS-GPT-Bridge\home.json'
-$homeButton = Add-Button '主页设置' 8 574 171 $navigation
+$homeButton = Add-Button '主页设置' 10 596 180 $navigation
 Set-NavigationItem $homeButton 0xE9D2
 $homeButton.Anchor = 'Bottom, Left'
 $modules = [ordered]@{meters='额度与累计用量'; bridge='桥接状态'; codex='Codex 剩余用量'; gemini='Gemini API'; path='交接目录'; log='运行日志'; latest='最新成图'}
 $cardMap = @{bridge=$bridgeCard;codex=$usageCard;gemini=$geminiCard}
 $homeConfig = @{items=@($modules.Keys);motion=$true;folder=''}
-$folderShortcut = Add-Button '' 704 274 198
+$folderShortcut = Add-Button '' 704 270 198
+$folderShortcut.IconName = 'folder'
 $folderShortcut.Anchor = 'Top,Right'
 $folderShortcut.AutoEllipsis = $true
 $folderShortcut.UseMnemonic = $false
@@ -30,7 +31,8 @@ try {
     }
 } catch {}
 
-$latestTitle = Add-Label '最新成图  ›' 24 324 128 28
+$latestTitle = Add-Label '最新成图  ›' 24 324 148 28
+$latestTitle.IconName = 'photo'
 $latestTitle.Font = $headingFont
 $latestTitle.Cursor = [Windows.Forms.Cursors]::Hand
 $latestTitle.Add_MouseEnter({ $latestTitle.ForeColor = $theme.Accent })
@@ -120,7 +122,8 @@ function Update-HomeLayout {
     $latestTitle.Visible=$latestPicture.Visible=$photoOn
     if($logOn){
         $logArea.SetBounds($left,$top,$logWidth,$height)
-        $logTitle.Width=[Math]::Min(116,[Math]::Max(0,$logWidth-$followLog.Width-8))
+        $minTools=$followLog.Width+$copyLogBtn.Width+16
+        $logFilterPanel.Visible=($logWidth - $minTools - $logTitle.Width) -ge ($logFilterPanel.Width)
     }
     if($photoOn){
         $latestTitle.Left=$photoLeft
@@ -210,6 +213,7 @@ function Show-HomeSettings {
     # Keep drag ordering and advanced layout groups reachable without the
     # dedicated sort entry button; the title's context menu is optional.
     $homeHelp = Add-Label '？' 156 19 28 28 $win
+    $homeHelp.IconName = 'help'
     $homeHelp.ForeColor = $theme.Muted
     $homeHelp.AccessibleName = '主页组件说明'
     $homeHelp.Cursor = [Windows.Forms.Cursors]::Help
@@ -244,6 +248,7 @@ function Show-HomeSettings {
     $animate = New-Object BridgeToggle
     $animate.Text = '启用交互动画'
     $animate.Checked = $homeConfig.motion
+    $animate.ForeColor = $theme.Text
     $animate.SetBounds(8,2,208,32)
     $motionRow.Controls.Add($animate)
     $appearance=Add-Button '背景与效果' 356 278 126 $win

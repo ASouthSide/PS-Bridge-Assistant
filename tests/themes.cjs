@@ -19,7 +19,7 @@ assert.deepEqual(errors,[]);
 assert.equal(await page.locator("#glassSwitch").count(),0);
 if(process.env.RUNPILL){
  for(const design of ["atlas","native"]){
-    if(await page.getAttribute("html","data-design")!==design)await page.click("#themeSwitch");
+    while(await page.getAttribute("html","data-design")!==design)await page.click("#themeSwitch");
     await page.waitForTimeout(400);
     const style=await page.locator("#run").evaluate(e=>{const b=getComputedStyle(e),i=getComputedStyle(e.querySelector("svg"));return {bg:b.backgroundColor,r:b.borderTopLeftRadius,h:e.offsetHeight,icon:i.backgroundColor,fill:i.fill,color:b.color,padding:i.padding}});
     assert.ok(parseFloat(style.r)>=style.h/2);
@@ -65,7 +65,7 @@ if(process.env.FIELDHELP){
  assert.deepEqual(errors,[]);
  if(process.env.PSB_SHOTS){
   for(const design of ["atlas","native"]){
-   if(await page.getAttribute("html","data-design")!==design)await page.click("#themeSwitch");
+   while(await page.getAttribute("html","data-design")!==design)await page.click("#themeSwitch");
    await page.waitForTimeout(350);
    assert.equal(await btn.evaluate(e=>getComputedStyle(e).borderTopWidth),"0px");
    await btn.screenshot({path:process.env.PSB_SHOTS+"/prompt-switch-no-border-"+design+".png"});
@@ -140,7 +140,7 @@ if(process.env.DOCK){
     ]){
         await page.emulateMedia({colorScheme:scheme,reducedMotion:"reduce"});
         await page.setViewportSize({width,height});
-        if(await page.getAttribute("html","data-design")!==design)await page.click("#themeSwitch");
+        while(await page.getAttribute("html","data-design")!==design)await page.click("#themeSwitch");
         for(const i of [1,3,2,0]){
             await tabs.nth(i).click();
             await page.waitForTimeout(80);
@@ -243,6 +243,13 @@ assert.equal(await page.innerText("#themeSwitch"),"暖雾");
 assert.equal(await page.getAttribute("html","data-glass"),"true");
 await snap("native");
 assert.equal(await page.getAttribute("html","data-design"),"native");
+await page.click("#themeSwitch");
+assert.equal(await page.innerText("#themeSwitch"),"Mac 浅色");
+await snap("mac-light");
+await page.click("#themeSwitch");
+assert.equal(await page.innerText("#themeSwitch"),"Mac 深色");
+await snap("mac-dark");
+while(await page.getAttribute("html","data-design")!=="native")await page.click("#themeSwitch");
 assert.equal(await page.locator("#scene,#pageName,.sky-figure,#figureLabel,#figureValue,.sheet-head h1").count(),0);
 await page.click("#tab-references");
 await snap("sources");
@@ -286,7 +293,7 @@ await page.click("#studioClose");
 await page.emulateMedia({colorScheme:"dark",reducedMotion:"reduce"});
 await page.evaluate(()=>revealField("prompt"));
 await snap("dark");
-await page.click("#themeSwitch");
+while(await page.getAttribute("html","data-design")!=="atlas")await page.click("#themeSwitch");
 await snap("darkatlas");
 await page.evaluate(()=>{
     if(document.querySelector(".sheet-head").offsetHeight>58)throw Error("large header");
