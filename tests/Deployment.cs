@@ -36,10 +36,16 @@ class DeploymentChecks {
                 Directory.CreateDirectory(Path.GetDirectoryName(output));
                 File.Copy(file,output);
             }
-            // 1. Default exchange is the same folder as install directory
+            // 1. Default exchange is the same folder as install directory + .psbridge association + progress callback
             Require(d.Home.EndsWith(@"Program Files\PS Bridge") && d.Exchange()==d.Home,"default exchange should match install folder");
-            var sum1=d.Install(stage);
+            int progressCalls=0,lastPct=0;
+            var sum1=d.Install(stage,null,(pct,msg)=>{progressCalls++;Require(pct>=lastPct,"monotonic progress");lastPct=pct;});
             Require(sum1.Home==d.Home && sum1.Exchange==d.Home && !sum1.OverwroteExisting,"initial unified install");
+            Require(progressCalls>=6 && lastPct==100,"progress stages reported: "+progressCalls+"/"+lastPct);
+            using(var ext=Registry.CurrentUser.OpenSubKey(d.ClassesRoot+@"\.psbridge"))
+                Require(ext!=null && (string)ext.GetValue("")=="PSBridge.Config","psbridge ext registered");
+            using(var cmd=Registry.CurrentUser.OpenSubKey(d.ClassesRoot+@"\PSBridge.Config\shell\open\command"))
+                Require(cmd!=null && ((string)cmd.GetValue("")).Contains("--import") && ((string)cmd.GetValue("")).Contains(Path.Combine(d.Home,"PS Bridge.exe")),"psbridge command registered");
             BridgeDirectory.Check(d.Home,d.Home);
             bool badRuntime=false;
             try{BridgeDirectory.Check(Path.Combine(d.Home,"runtime"),d.Home);}catch(IOException){badRuntime=true;}
@@ -133,6 +139,8 @@ class DeploymentChecks {
             }
             using(var reg=Registry.CurrentUser.OpenSubKey(upgrade.Entry))
                 Require((string)reg.GetValue("UninstallString")=="\""+Path.Combine(target,"Uninstall.exe")+"\"","moved uninstall path");
+            using(var cmd=Registry.CurrentUser.OpenSubKey(upgrade.ClassesRoot+@"\PSBridge.Config\shell\open\command"))
+                Require(cmd!=null && ((string)cmd.GetValue("")).Contains(Path.Combine(target,"PS Bridge.exe")),"moved psbridge association updated");
 
             // 4. Uninstall with default (keepConfig=true, keepMedia=true) -> keeps both media & configs
             upgrade.Uninstall(true,true);
@@ -174,7 +182,9 @@ class DeploymentChecks {
             Require(!Directory.Exists(Path.Combine(chosen,"results")),"generated results cleared when keepMedia=false");
             Require(File.ReadAllText(Path.Combine(chosen,"foreign.txt"))=="unrelated","preserve unrelated user files");
             using(var k=Registry.CurrentUser.OpenSubKey(sep.Adobe+11))Require((int)k.GetValue("PlayerDebugMode")==0,"restore CEP");
-            Console.WriteLine("PASS separate exchange, self-uninstall clearing config+media, CEP restored, personal files safe");
+            Require(Registry.CurrentUser.OpenSubKey(sep.ClassesRoot+@"\PSBridge.Config")==null,"psbridge progid cleaned on uninstall");
+            Require(Registry.CurrentUser.OpenSubKey(sep.ClassesRoot+@"\.psbridge")==null,"psbridge ext cleaned on uninstall");
+            Console.WriteLine("PASS separate exchange, self-uninstall clearing config+media, CEP & .psbridge association cleaned, personal files safe");
             return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{Registry.CurrentUser.DeleteSubKeyTree(key,false);Deployment.ClearStage(sandbox);}

@@ -395,23 +395,64 @@ public sealed class BridgeMeterCounter : Control {
 }
 
 public sealed class BridgeMeterArrow : Button {
-    bool hover;
+    bool hover,down;
+    float hoverT,pressT,rippleT;
+    bool rippling;
+    readonly Timer anim=new Timer{Interval=16};
     public BridgeMeterArrow(){
         SetStyle(ControlStyles.Opaque|ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|
             ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
         Cursor=Cursors.Hand;
         BridgeGlass.Round(this,10,false);
+        anim.Tick+=delegate{ StepAnim(); };
     }
-    protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
-    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;Invalidate();}
+    void StepAnim(){
+        bool active=false;
+        float th=hover?1f:0f,tp=down?1f:0f;
+        if(!BridgeMotion.Active){hoverT=th;pressT=tp;rippling=false;rippleT=0f;anim.Stop();Invalidate();return;}
+        hoverT+=(th-hoverT)*0.28f;
+        if(Math.Abs(th-hoverT)<0.015f)hoverT=th; else active=true;
+        pressT+=(tp-pressT)*(down?0.45f:0.26f);
+        if(Math.Abs(tp-pressT)<0.015f)pressT=tp; else active=true;
+        if(rippling){
+            rippleT+=0.075f;
+            if(rippleT>=1f){rippling=false;rippleT=0f;} else active=true;
+        }
+        if(!active)anim.Stop();
+        Invalidate();
+    }
+    void Kick(){ if(!BridgeMotion.Active){hoverT=hover?1f:0f;pressT=down?1f:0f;rippling=false;Invalidate();return;} if(!anim.Enabled)anim.Start(); }
+    protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Kick();}
+    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;down=false;Kick();}
+    protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left&&Enabled){down=true;rippling=true;rippleT=0f;Kick();}}
+    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);if(down){down=false;Kick();}}
+    protected override void Dispose(bool disposing){if(disposing)anim.Dispose();base.Dispose(disposing);}
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
         g.SmoothingMode=SmoothingMode.AntiAlias;
-        Color bg=Enabled && (hover || Focused)?BridgeGlass.Wash:BridgeGlass.Paper;
+        Color rest=BridgeGlass.Paper,wash=BridgeGlass.Wash;
+        float mix=Enabled?Math.Max(Focused?0.65f:0f,Math.Max(hoverT*0.75f,pressT)):0f;
+        Color bg=Color.FromArgb(
+            (int)(rest.R+(wash.R-rest.R)*mix),
+            (int)(rest.G+(wash.G-rest.G)*mix),
+            (int)(rest.B+(wash.B-rest.B)*mix));
         g.Clear(bg);
-        using(var path=BridgeGlass.Shape(new Rectangle(0,0,Width-1,Height-1),10))
-        using(var pen=new Pen(BridgeGlass.Hairline,1f))g.DrawPath(pen,path);
-        float x=Width*.5f,y=Height*.5f,k=Height*.11f,d=Text=="‹"?-k:k;
+        using(var path=BridgeGlass.Shape(new Rectangle(0,0,Width-1,Height-1),10)){
+            if(rippling && Enabled){
+                float rr=Math.Max(Width,Height)*0.75f*rippleT;
+                int a=(int)(78*(1f-rippleT)*(1f-rippleT));
+                if(a>1 && rr>1f){
+                    g.SetClip(path);
+                    using(var rb=new SolidBrush(Color.FromArgb(a,BridgeGlass.Accent)))
+                        g.FillEllipse(rb,Width*0.5f-rr,Height*0.5f-rr,rr*2f,rr*2f);
+                    g.ResetClip();
+                }
+            }
+            Color rim=hoverT>0.05f||Focused?Color.FromArgb((int)(120+100*hoverT),BridgeGlass.Accent):BridgeGlass.Hairline;
+            using(var pen=new Pen(Enabled?rim:BridgeGlass.Hairline,1f))g.DrawPath(pen,path);
+        }
+        float shift=pressT*1.1f*BridgeGlass.Density;
+        float x=Width*.5f,y=Height*.5f+shift,k=Height*.11f,d=Text=="‹"?-k:k;
         using(var p=new Pen(Enabled?BridgeGlass.Accent:BridgeGlass.Tone("muted","#6E6E73"),Math.Max(1.2f,Height*.055f))){
             p.StartCap=p.EndCap=LineCap.Round;
             p.LineJoin=LineJoin.Round;
@@ -482,9 +523,12 @@ public sealed class BridgeRefreshButton : Button {
     protected override void Dispose(bool disposing){if(disposing)ticker.Dispose();base.Dispose(disposing);}
 }
 
-// Apple macOS custom-rendered button with crisp anti-aliased rounded chrome.
+// Apple macOS custom-rendered button with crisp anti-aliased chrome & tactile interactive feedback.
 public sealed class BridgeButton : Button {
-    bool hover,down;
+    bool hover,down,rippling;
+    float hoverT,pressT,rippleT;
+    PointF clickPt;
+    readonly Timer anim=new Timer{Interval=16};
     public bool IsPrimary { get; set; }
     public bool IsNav { get; set; }
     public bool IsDanger { get; set; }
@@ -498,15 +542,72 @@ public sealed class BridgeButton : Button {
             ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
         FlatStyle=FlatStyle.Flat;
         FlatAppearance.BorderSize=0;
+        anim.Tick+=delegate{ StepAnimation(); };
+    }
+    static Color Mix(Color a,Color b,float t){
+        if(t<=0f)return a;if(t>=1f)return b;
+        return Color.FromArgb(
+            (int)(a.A+(b.A-a.A)*t),
+            (int)(a.R+(b.R-a.R)*t),
+            (int)(a.G+(b.G-a.G)*t),
+            (int)(a.B+(b.B-a.B)*t));
+    }
+    void StepAnimation(){
+        if(!BridgeMotion.Active){
+            hoverT=hover?1f:0f;pressT=down?1f:0f;rippling=false;rippleT=0f;
+            anim.Stop();Invalidate();return;
+        }
+        bool keep=false;
+        float th=hover?1f:0f,tp=down?1f:0f;
+        hoverT+=(th-hoverT)*0.26f;
+        if(Math.Abs(th-hoverT)<0.015f)hoverT=th; else keep=true;
+        pressT+=(tp-pressT)*(down?0.48f:0.24f);
+        if(Math.Abs(tp-pressT)<0.015f)pressT=tp; else keep=true;
+        if(rippling){
+            rippleT+=0.055f;
+            if(rippleT>=1f){rippling=false;rippleT=0f;} else keep=true;
+        }
+        if(!keep)anim.Stop();
+        Invalidate();
+    }
+    void Kick(){
+        if(!IsHandleCreated || !Visible){hoverT=hover?1f:0f;pressT=down?1f:0f;rippling=false;return;}
+        if(!BridgeMotion.Active){hoverT=hover?1f:0f;pressT=down?1f:0f;rippling=false;Invalidate();return;}
+        if(!anim.Enabled)anim.Start();
+        Invalidate();
+    }
+    void TriggerRipple(PointF pt){
+        clickPt=pt;
+        if(BridgeMotion.Active && Enabled){rippling=true;rippleT=0f;}
+        Kick();
     }
     protected override bool ShowFocusCues { get { return false; } }
-    protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
-    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;down=false;Invalidate();}
-    protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left){down=true;Invalidate();}}
-    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);if(down){down=false;Invalidate();}}
-    protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);Invalidate();}
+    protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Kick();}
+    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;down=false;Kick();}
+    protected override void OnMouseDown(MouseEventArgs e){
+        base.OnMouseDown(e);
+        if(e.Button==MouseButtons.Left && Enabled){
+            down=true;
+            TriggerRipple(new PointF(e.X,e.Y));
+        }
+    }
+    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);if(down){down=false;Kick();}}
+    protected override void OnKeyDown(KeyEventArgs e){
+        base.OnKeyDown(e);
+        if((e.KeyCode==Keys.Space || e.KeyCode==Keys.Enter) && Enabled){
+            down=true;
+            TriggerRipple(new PointF(Width*0.5f,Height*0.5f));
+        }
+    }
+    protected override void OnKeyUp(KeyEventArgs e){base.OnKeyUp(e);if(down){down=false;Kick();}}
+    protected override void OnClick(EventArgs e){
+        if(!rippling && Enabled && BridgeMotion.Active)TriggerRipple(new PointF(Width*0.5f,Height*0.5f));
+        base.OnClick(e);
+    }
+    protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);if(!Enabled){hover=false;down=false;rippling=false;hoverT=0f;pressT=0f;anim.Stop();}Invalidate();}
     protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
-    protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
+    protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);if(down){down=false;Kick();}else Invalidate();}
+    protected override void Dispose(bool disposing){if(disposing)anim.Dispose();base.Dispose(disposing);}
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
         g.SmoothingMode=SmoothingMode.AntiAlias;
@@ -523,7 +624,7 @@ public sealed class BridgeButton : Button {
         Color canvasBg=Parent!=null && Parent.BackColor.A==255?Parent.BackColor:BridgeGlass.Tone("canvas",BridgeGlass.IsDark?"#1C1C1E":"#F5F5F7");
         if(Parent!=null && Parent.BackColor.A<255) base.OnPaintBackground(e);
         else g.Clear(canvasBg);
-        Color topFill,botFill,borderCol,textCol;
+        Color topFill,botFill,borderCol,textCol,rippleCol=BridgeGlass.Accent;
         if(!Enabled){
             topFill=botFill=BridgeGlass.IsDark?Color.FromArgb(46,46,50):Color.FromArgb(240,240,244);
             borderCol=BridgeGlass.Hairline;
@@ -531,45 +632,44 @@ public sealed class BridgeButton : Button {
         } else if(primary){
             Color baseAcc=BridgeGlass.Accent;
             Color darkAcc=BridgeGlass.Tone("accent-dark",BridgeGlass.IsDark?"#0066D6":"#0062D6");
-            if(down){ topFill=BridgeGlass.Tint(darkAcc,-10); botFill=BridgeGlass.Tint(darkAcc,-18); }
-            else if(hover){ topFill=BridgeGlass.Tint(baseAcc,14); botFill=baseAcc; }
-            else { topFill=BridgeGlass.Tint(baseAcc,6); botFill=darkAcc; }
+            Color restTop=BridgeGlass.Tint(baseAcc,6),restBot=darkAcc;
+            Color hovTop=BridgeGlass.Tint(baseAcc,16),hovBot=baseAcc;
+            Color dnTop=BridgeGlass.Tint(darkAcc,-10),dnBot=BridgeGlass.Tint(darkAcc,-20);
+            topFill=Mix(Mix(restTop,hovTop,hoverT),dnTop,pressT);
+            botFill=Mix(Mix(restBot,hovBot,hoverT),dnBot,pressT);
             borderCol=Color.FromArgb(BridgeGlass.IsDark?70:45,Color.Black);
             textCol=Color.White;
+            rippleCol=Color.White;
         } else if(nav){
             bool active=IsActive || BackColor.ToArgb()==BridgeGlass.Wash.ToArgb();
+            Color hovFill=BridgeGlass.Tone("hover",BridgeGlass.IsDark?"#3A3A3F":"#E5E5EA");
             if(active){
-                topFill=botFill=BridgeGlass.Wash;
-                borderCol=Color.FromArgb(BridgeGlass.IsDark?50:32,BridgeGlass.Accent);
+                topFill=botFill=Mix(BridgeGlass.Wash,BridgeGlass.Tint(BridgeGlass.Wash,BridgeGlass.IsDark?10:-8),pressT);
+                borderCol=Color.FromArgb(BridgeGlass.IsDark?56:36,BridgeGlass.Accent);
                 textCol=BridgeGlass.Accent;
-            } else if(down){
-                topFill=botFill=BridgeGlass.Wash;
-                borderCol=Color.Transparent;
-                textCol=BridgeGlass.Ink;
-            } else if(hover){
-                topFill=botFill=BridgeGlass.Tone("hover",BridgeGlass.IsDark?"#3A3A3F":"#E5E5EA");
-                borderCol=Color.Transparent;
-                textCol=BridgeGlass.Ink;
             } else {
-                topFill=botFill=canvasBg;
-                borderCol=Color.Transparent;
-                textCol=BridgeGlass.Tone("muted","#6E6E73");
+                topFill=botFill=Mix(Mix(canvasBg,hovFill,hoverT),BridgeGlass.Wash,pressT);
+                borderCol=pressT>0.1f?Color.FromArgb((int)(40*pressT),BridgeGlass.Accent):Color.Transparent;
+                textCol=Mix(BridgeGlass.Tone("muted","#6E6E73"),BridgeGlass.Ink,Math.Max(hoverT,pressT));
             }
         } else if(danger){
             Color err=BridgeGlass.Tone("error","#D70015");
             Color errBg=BridgeGlass.Tone("error-bg",BridgeGlass.IsDark?"#3D1F21":"#FFEBEA");
-            topFill=botFill=down?BridgeGlass.Tint(errBg,BridgeGlass.IsDark?18:-16):hover?BridgeGlass.Tint(errBg,BridgeGlass.IsDark?10:-8):errBg;
-            borderCol=Color.FromArgb(BridgeGlass.IsDark?72:56,err);
+            Color hovBg=BridgeGlass.Tint(errBg,BridgeGlass.IsDark?12:-8);
+            Color dnBg=BridgeGlass.Tint(errBg,BridgeGlass.IsDark?22:-18);
+            topFill=botFill=Mix(Mix(errBg,hovBg,hoverT),dnBg,pressT);
+            borderCol=Color.FromArgb((int)((BridgeGlass.IsDark?72:56)+45*hoverT),err);
             textCol=err;
+            rippleCol=err;
         } else {
             Color baseSurf=BackColor==Color.Transparent?BridgeGlass.Paper:BackColor;
-            if(down){ topFill=botFill=BridgeGlass.Wash; }
-            else if(hover){ topFill=botFill=BridgeGlass.Tone("hover",BridgeGlass.IsDark?"#3A3A3F":"#E7E7EC"); }
-            else {
-                topFill=BridgeGlass.IsDark?BridgeGlass.Tint(baseSurf,4):baseSurf;
-                botFill=BridgeGlass.IsDark?baseSurf:BridgeGlass.Tint(baseSurf,-3);
-            }
-            borderCol=Focused?BridgeGlass.Accent:BridgeGlass.Hairline;
+            Color restTop=BridgeGlass.IsDark?BridgeGlass.Tint(baseSurf,4):baseSurf;
+            Color restBot=BridgeGlass.IsDark?baseSurf:BridgeGlass.Tint(baseSurf,-3);
+            Color hovFill=BridgeGlass.Tone("hover",BridgeGlass.IsDark?"#3A3A3F":"#E7E7EC");
+            topFill=Mix(Mix(restTop,hovFill,hoverT),BridgeGlass.Wash,pressT);
+            botFill=Mix(Mix(restBot,hovFill,hoverT),BridgeGlass.Wash,pressT);
+            Color hoverRim=Mix(BridgeGlass.Hairline,BridgeGlass.Accent,0.32f*hoverT);
+            borderCol=Focused?BridgeGlass.Accent:hoverRim;
             textCol=ForeColor.ToArgb()==BridgeGlass.Accent.ToArgb()?BridgeGlass.Accent:
                 ForeColor.ToArgb()==BridgeGlass.Tone("muted","#6E6E73").ToArgb()?ForeColor:BridgeGlass.Ink;
         }
@@ -579,21 +679,48 @@ public sealed class BridgeButton : Button {
             } else {
                 using(var br=new LinearGradientBrush(rect,topFill,botFill,90f))g.FillPath(br,path);
             }
+            // Clipped tactile click ripple wave + press depth inset
+            if(Enabled && (rippling || pressT>0.02f)){
+                g.SetClip(path);
+                if(rippling){
+                    float maxR=(float)Math.Sqrt(w*w+h*h)*0.95f;
+                    float curR=Math.Max(4f,maxR*(float)Math.Pow(rippleT,0.68));
+                    float fade=(1f-rippleT)*(1f-rippleT);
+                    int alpha=(int)((primary?92:74)*fade);
+                    if(alpha>1){
+                        using(var rb=new SolidBrush(Color.FromArgb(alpha,rippleCol)))
+                            g.FillEllipse(rb,clickPt.X-curR,clickPt.Y-curR,curR*2f,curR*2f);
+                    }
+                }
+                if(pressT>0.02f){
+                    using(var inset=new Pen(Color.FromArgb((int)((primary?42:26)*pressT),Color.Black),1.5f))
+                        g.DrawLine(inset,radius*0.6f,1,Math.Max(radius,w-radius*0.6f),1);
+                }
+                g.ResetClip();
+            }
             if(primary && Enabled){
-                using(var sheen=new Pen(Color.FromArgb(72,Color.White),1f))
+                using(var sheen=new Pen(Color.FromArgb((int)((72+32*hoverT)*(1f-0.6f*pressT)),Color.White),1f))
                     g.DrawLine(sheen,radius,1,Math.Max(radius+1,w-radius-1),1);
             } else if(!nav && Enabled && !BridgeGlass.IsDark){
-                using(var sheen=new Pen(Color.FromArgb(190,Color.White),1f))
+                using(var sheen=new Pen(Color.FromArgb((int)(190*(1f-0.55f*pressT)),Color.White),1f))
                     g.DrawLine(sheen,radius,1,Math.Max(radius+1,w-radius-1),1);
             }
+            if(Focused && Enabled && !nav){
+                using(var halo=new Pen(Color.FromArgb(58,primary?Color.White:BridgeGlass.Accent),2.6f))g.DrawPath(halo,path);
+            }
+            if(rippling && Enabled){
+                int pulseA=(int)(110*(1f-rippleT));
+                if(pulseA>2)using(var pp=new Pen(Color.FromArgb(pulseA,primary?Color.White:rippleCol),1.4f))g.DrawPath(pp,path);
+            }
             if(borderCol!=Color.Transparent){
-                using(var pen=new Pen(borderCol,Focused && !nav && !primary?1.6f:1f))g.DrawPath(pen,path);
+                using(var pen=new Pen(borderCol,Focused && !nav && !primary?1.5f:1f))g.DrawPath(pen,path);
             }
         }
+        int pressShift=(int)Math.Round(pressT*1.35f*BridgeGlass.Density);
         if(tile && Image!=null){
             int imgPad=Math.Max(6,(int)Math.Round(8*BridgeGlass.Density));
             int textH=Math.Max(20,(int)Math.Round(24*BridgeGlass.Density));
-            var imgBox=new Rectangle(imgPad,imgPad,Math.Max(1,w-2*imgPad),Math.Max(1,h-textH-imgPad-2));
+            var imgBox=new Rectangle(imgPad,imgPad+pressShift,Math.Max(1,w-2*imgPad),Math.Max(1,h-textH-imgPad-2));
             int iw=Image.Width,ih=Image.Height;
             float sc=Math.Min((float)imgBox.Width/Math.Max(1,iw),(float)imgBox.Height/Math.Max(1,ih));
             int dw=Math.Max(1,(int)Math.Round(iw*sc)),dh=Math.Max(1,(int)Math.Round(ih*sc));
@@ -602,7 +729,7 @@ public sealed class BridgeButton : Button {
             using(var wb=new SolidBrush(BridgeGlass.Inset))g.FillPath(wb,well);
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;
             g.DrawImage(Image,new Rectangle(dx,dy,dw,dh));
-            var textRect=new Rectangle(6,h-textH-2,Math.Max(1,w-12),textH);
+            var textRect=new Rectangle(6,h-textH-2+pressShift,Math.Max(1,w-12),textH);
             BridgeGlass.DrawLine(g,Text,Font,textRect,textCol,true);
             return;
         }
@@ -620,25 +747,25 @@ public sealed class BridgeButton : Button {
                 Size textSize=TextRenderer.MeasureText(Text,Font);
                 float total=iconSize+gap+Math.Min(textSize.Width,Math.Max(0,w-padL-padR-iconSize-gap));
                 float sx=Math.Max(padL,(w-total)/2f);
-                BridgeIcons.Draw(g,IconName,new RectangleF(sx,(h-iconSize)/2f,iconSize,iconSize),iconCol);
+                BridgeIcons.Draw(g,IconName,new RectangleF(sx,(h-iconSize)/2f+pressShift,iconSize,iconSize),iconCol);
                 int tx=(int)Math.Ceiling(sx+iconSize+gap);
-                BridgeGlass.DrawLine(g,Text,Font,new Rectangle(tx,0,Math.Max(1,w-tx-padR),h),textCol,false);
+                BridgeGlass.DrawLine(g,Text,Font,new Rectangle(tx,pressShift,Math.Max(1,w-tx-padR),h),textCol,false);
             } else {
-                BridgeIcons.Draw(g,IconName,new RectangleF(padL,(h-iconSize)/2f,iconSize,iconSize),iconCol);
+                BridgeIcons.Draw(g,IconName,new RectangleF(padL,(h-iconSize)/2f+pressShift,iconSize,iconSize),iconCol);
                 int tx=(int)Math.Ceiling(padL+iconSize+gap+2);
-                BridgeGlass.DrawLine(g,Text,Font,new Rectangle(tx,0,Math.Max(1,w-tx-padR),h),textCol,false);
+                BridgeGlass.DrawLine(g,Text,Font,new Rectangle(tx,pressShift,Math.Max(1,w-tx-padR),h),textCol,false);
             }
             return;
         }
         if(Image!=null && TextImageRelation==TextImageRelation.ImageBeforeText){
-            int iy=(h-Image.Height)/2;
+            int iy=(h-Image.Height)/2+pressShift;
             g.DrawImage(Image,padL,iy,Image.Width,Image.Height);
             int tx=padL+Image.Width+4;
-            var textRect=new Rectangle(tx,0,Math.Max(1,w-tx-padR),h);
+            var textRect=new Rectangle(tx,pressShift,Math.Max(1,w-tx-padR),h);
             BridgeGlass.DrawLine(g,Text,Font,textRect,textCol,false);
         } else {
             bool center=TextAlign==ContentAlignment.MiddleCenter || TextAlign==ContentAlignment.TopCenter || TextAlign==ContentAlignment.BottomCenter;
-            var textRect=new Rectangle(padL,0,Math.Max(1,w-padL-padR),h);
+            var textRect=new Rectangle(padL,pressShift,Math.Max(1,w-padL-padR),h);
             BridgeGlass.DrawLine(g,Text,Font,textRect,textCol,center);
         }
     }

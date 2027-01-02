@@ -627,3 +627,40 @@ textarea[data-grip] { cursor: ns-resize; }
 #studioBody .light-sliders .ts { grid-template-columns: auto minmax(56px, 1fr); gap: 6px; font-size: 12px; padding: 0; }
 #studioBody .light-controls button.primary { background: var(--accent); color: #FFFFFF; }
 @media(max-width:305px) { #studioBody .light-sliders { grid-template-columns: minmax(0, 1fr); } }
+
+/* Unified tactile interaction & click pulse feedback for all panel buttons */
+html[data-design] button:not(.card-grip):not(:disabled) {
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .18s ease, transform .14s cubic-bezier(.22, 1, .36, 1);
+}
+html[data-design] button:not(.card-grip):not(:disabled):active {
+  transform: translateY(1px) scale(.975);
+}
+html[data-design] #studioBody .light-stage button:active {
+  transform: translate(-50%, -50%) scale(1.06);
+}
+html[data-design] button.btn-tap {
+  position: relative;
+  overflow: hidden;
+}
+html[data-design] button.btn-tap::after {
+  content: "";
+  position: absolute;
+  left: var(--tap-x, 50%);
+  top: var(--tap-y, 50%);
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(0, 122, 255, .36) 0%, rgba(0, 122, 255, 0) 72%);
+  transform: translate(-50%, -50%) scale(.4);
+  opacity: 1;
+  animation: bridgeBtnTap .36s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+html[data-design] button.btn-tap#run::after,
+html[data-design] button.btn-tap.primary::after {
+  background: radial-gradient(circle, rgba(255, 255, 255, .52) 0%, rgba(255, 255, 255, 0) 72%);
+}
+@keyframes bridgeBtnTap {
+  0% { transform: translate(-50%, -50%) scale(.4); opacity: .95; }
+  100% { transform: translate(-50%, -50%) scale(16); opacity: 0; }
+}

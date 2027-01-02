@@ -27,7 +27,8 @@ internal sealed class Deployment {
     internal const string App="PS Bridge.exe", RemoveExe="Uninstall.exe", Inventory="installed-files.txt";
     internal string Home;
     string installedHome;
-    internal readonly string Panel, Local, Profile, Entry, Adobe;
+    internal readonly string Panel, Local, Profile, Entry, Adobe, ClassesRoot;
+    readonly bool isTest;
     readonly string[] links;
     internal readonly bool Upgrading;
     readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=64*1024*1024};
@@ -46,6 +47,8 @@ internal sealed class Deployment {
         Panel=P(roaming,@"Adobe\CEP\extensions\"+Id);
         Local=P(local,"PS-GPT-Bridge");Profile=P(roaming,"PS-GPT-Bridge");
         string reg=test==null?@"Software\":@"Software\PSBridgeTests\"+Path.GetFileName(test)+@"\";
+        isTest=test!=null;
+        ClassesRoot=reg+"Classes";
         Entry=reg+@"Microsoft\Windows\CurrentVersion\Uninstall\PS-Bridge-Assistant";
         using(var key=Registry.CurrentUser.OpenSubKey(Entry)){
             string prior=key==null?null:key.GetValue("InstallLocation") as string;
@@ -184,6 +187,63 @@ internal sealed class Deployment {
         dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
         return shell.CreateShortcut(file);
     }
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    static extern void SHChangeNotify(int wEventId,int uFlags,IntPtr dwItem1,IntPtr dwItem2);
+    void NotifyShell(){
+        if(!isTest)try{SHChangeNotify(0x08000000,0x0000,IntPtr.Zero,IntPtr.Zero);}catch{}
+    }
+    internal const string AssocExt=".psbridge", AssocProgId="PSBridge.Config";
+    void RegisterFileAssociation(){
+        string exe=P(Home,App);
+        using(var ext=Registry.CurrentUser.CreateSubKey(ClassesRoot+@"\"+AssocExt)){
+            ext.SetValue("",AssocProgId);
+            ext.SetValue("Content Type","application/x-psbridge");
+            ext.SetValue("PerceivedType","document");
+        }
+        using(var openWith=Registry.CurrentUser.CreateSubKey(ClassesRoot+@"\"+AssocExt+@"\OpenWithProgids")){
+            openWith.SetValue(AssocProgId,"");
+        }
+        using(var prog=Registry.CurrentUser.CreateSubKey(ClassesRoot+@"\"+AssocProgId)){
+            prog.SetValue("","PS Bridge 加密配置文件");
+            prog.SetValue("FriendlyTypeName","PS Bridge 加密配置文件");
+        }
+        using(var icon=Registry.CurrentUser.CreateSubKey(ClassesRoot+@"\"+AssocProgId+@"\DefaultIcon")){
+            icon.SetValue("","\""+exe+"\",0");
+        }
+        using(var open=Registry.CurrentUser.CreateSubKey(ClassesRoot+@"\"+AssocProgId+@"\shell\open")){
+            open.SetValue("","使用 PS Bridge 导入配置");
+        }
+        using(var cmd=Registry.CurrentUser.CreateSubKey(ClassesRoot+@"\"+AssocProgId+@"\shell\open\command")){
+            cmd.SetValue("","\""+exe+"\" --import \"%1\"");
+        }
+        NotifyShell();
+    }
+    void UnregisterFileAssociation(){
+        try{Registry.CurrentUser.DeleteSubKeyTree(ClassesRoot+@"\"+AssocProgId,false);}catch{}
+        try{
+            using(var openWith=Registry.CurrentUser.OpenSubKey(ClassesRoot+@"\"+AssocExt+@"\OpenWithProgids",true)){
+                if(openWith!=null)openWith.DeleteValue(AssocProgId,false);
+            }
+            using(var ext=Registry.CurrentUser.OpenSubKey(ClassesRoot+@"\"+AssocExt,true)){
+                if(ext!=null && string.Equals(ext.GetValue("") as string,AssocProgId,StringComparison.OrdinalIgnoreCase)){
+                    ext.DeleteValue("",false);
+                    if(string.Equals(ext.GetValue("Content Type") as string,"application/x-psbridge",StringComparison.OrdinalIgnoreCase))
+                        ext.DeleteValue("Content Type",false);
+                    if(string.Equals(ext.GetValue("PerceivedType") as string,"document",StringComparison.OrdinalIgnoreCase))
+                        ext.DeleteValue("PerceivedType",false);
+                }
+            }
+            using(var ext=Registry.CurrentUser.OpenSubKey(ClassesRoot+@"\"+AssocExt)){
+                if(ext!=null && ext.ValueCount==0 && (ext.SubKeyCount==0 || (ext.SubKeyCount==1 && ext.GetSubKeyNames()[0].Equals("OpenWithProgids",StringComparison.OrdinalIgnoreCase)))){
+                    using(var ow=ext.OpenSubKey("OpenWithProgids")){
+                        if(ow==null || (ow.ValueCount==0 && ow.SubKeyCount==0))
+                            Registry.CurrentUser.DeleteSubKeyTree(ClassesRoot+@"\"+AssocExt,false);
+                    }
+                }
+            }
+        }catch{}
+        NotifyShell();
+    }
     void Register(long size){
         using(var key=Registry.CurrentUser.CreateSubKey(Entry)){
             key.SetValue("DisplayName",Name);
@@ -197,6 +257,7 @@ internal sealed class Deployment {
             key.SetValue("NoModify",1);key.SetValue("NoRepair",1);
             key.SetValue("UninstallString","\""+P(Home,RemoveExe)+"\"");
         }
+        RegisterFileAssociation();
     }
     static void Copy(string src,string dst){
         Safe(dst);Directory.CreateDirectory(Path.GetDirectoryName(dst));File.Copy(src,dst,true);
@@ -515,7 +576,9 @@ internal sealed class Deployment {
                 (panel?"请保存工作并退出 Photoshop 后重试。":"请从托盘退出 PS Bridge 后重试。"),ex);
         }
     }
-    internal InstallSummary Install(string stage,string selected=null){
+    internal InstallSummary Install(string stage,string selected=null,Action<int,string> onProgress=null){
+        Action<int,string> step=(pct,msg)=>{if(onProgress!=null)onProgress(pct,msg);};
+        step(12,"正在检查程序占用与运行环境…");
         var saved=Original();
         string prevExchange=PreviousExchange();
         string root=BridgeDirectory.Normalize(selected??Exchange());
@@ -576,8 +639,13 @@ internal sealed class Deployment {
             addCandidate(root);
             addCandidate(P(root,"Exchange"));
 
+            step(24,"正在写入桌面助手与核心运行库…");
+            int totalFiles=Math.Max(1,files.Length),copied=0;
             foreach(string f in files){
                 var to=Owned(Home,f);protect(to);Copy(P(stage,f),to);
+                copied++;
+                if(copied==totalFiles || copied%18==0)
+                    step(24+(int)(28.0*copied/totalFiles),"正在写入桌面助手与核心运行库…");
             }
             foreach(string f in previous.Except(files)){
                 if(IsGeneratedSubpath(f))continue;
@@ -586,6 +654,7 @@ internal sealed class Deployment {
             }
             string list=Owned(Home,Inventory);
             protect(list);File.WriteAllLines(list,files);
+            step(58,"正在部署 Photoshop CEP 面板扩展…");
             foreach(string f in panelFiles){
                 string to=Owned(Panel,f);protect(to);Copy(P(stage,@"panel\"+f),to);
             }
@@ -597,6 +666,7 @@ internal sealed class Deployment {
             File.WriteAllText(record,json.Serialize(saved),Encoding.UTF8);
 
             // Merge generated media images & task directories from previous/local folders into active exchange root.
+            step(72,"正在合并本地生成素材与成图缓存…");
             foreach(var srcDir in candidates){
                 if(BridgeDirectory.Same(srcDir,root))continue;
                 bool isNamedExchange=Path.GetFileName(srcDir).Equals("Exchange",StringComparison.OrdinalIgnoreCase)
@@ -606,6 +676,7 @@ internal sealed class Deployment {
             }
 
             // Merge local config files into AppData & exchange root so desktop + PS panel read unified settings.
+            step(84,"正在合并本地配置文件与加密密钥…");
             mergedConfig=MergeConfigs(candidates,root,prevExchange,protect);
 
             string exchange=P(Profile,"exchange.txt");
@@ -613,6 +684,7 @@ internal sealed class Deployment {
             if(!File.Exists(exchange)||!String.Equals(File.ReadAllText(exchange).Trim().Replace('/','\\'),root,StringComparison.OrdinalIgnoreCase)){
                 protect(exchange);BridgeDirectory.Save(exchange,root);
             }
+            step(93,"正在注册快捷方式与 .psbridge 文件关联…");
             foreach(var dir in links){
                 Directory.CreateDirectory(dir);
                 var oldLink=P(dir,"启动 PS 桥接助手.lnk");
@@ -654,6 +726,7 @@ internal sealed class Deployment {
         installedHome=Home;
         ClearStage(backup);
         if(retired.Length>0)try{PruneEmpty(prior,retired);}catch(IOException){}catch(UnauthorizedAccessException){}
+        step(100,"安装完成");
         return new InstallSummary{
             Home=Home,
             Exchange=root,
@@ -698,9 +771,11 @@ internal sealed class Deployment {
         Empty(home);
     }
     internal void Uninstall(bool keepConfig){
-        Uninstall(keepConfig,true);
+        Uninstall(keepConfig,true,null);
     }
-    internal void Uninstall(bool keepConfig,bool keepMedia){
+    internal void Uninstall(bool keepConfig,bool keepMedia,Action<int,string> onProgress=null){
+        Action<int,string> step=(pct,msg)=>{if(onProgress!=null)onProgress(pct,msg);};
+        step(14,"正在检查程序占用状态…");
         var files=Previous(Home,false);
         if(files.Length==0)throw new IOException("没有找到本应用的安装记录。");
         string activeExchange=null;
@@ -729,11 +804,13 @@ internal sealed class Deployment {
             Directory.CreateDirectory(Profile);
             File.WriteAllText(P(Profile,"reset-panel-once"),"1");
         }
+        step(42,"正在移除桌面助手、面板与快捷方式…");
         foreach(var file in targets){
             if(file.Equals(P(Home,RemoveExe),StringComparison.OrdinalIgnoreCase))continue;
             if(File.Exists(file))File.Delete(file);
         }
         if(!keepMedia){
+            step(68,"正在清理生成的素材图片与任务缓存…");
             var mediaDirs=new List<string>();
             if(!string.IsNullOrEmpty(activeExchange))mediaDirs.Add(activeExchange);
             if(!mediaDirs.Any(x=>BridgeDirectory.Same(x,Home)))mediaDirs.Add(Home);
@@ -758,9 +835,12 @@ internal sealed class Deployment {
         }else if(File.Exists(self))File.Delete(self);
         string invPath=P(Home,Inventory);
         if(File.Exists(invPath))File.Delete(invPath);
+        step(88,"正在清理注册表与 .psbridge 文件关联…");
         PruneEmpty(Home,files);
         installedHome=null;
         Registry.CurrentUser.DeleteSubKey(Entry,false);
+        UnregisterFileAssociation();
+        step(100,"卸载完成");
     }
 }
 
@@ -846,51 +926,104 @@ internal sealed class SetupButton : Button {
     public bool Primary { get; set; }
     public bool Danger { get; set; }
     public string IconKind { get; set; }
-    bool hover,pressed;
+    bool hover,pressed,rippling;
+    float hoverT,pressT,rippleT;
+    PointF clickPt;
+    readonly System.Windows.Forms.Timer anim=new System.Windows.Forms.Timer{Interval=16};
     public SetupButton(){
         SetStyle(ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
         FlatStyle=FlatStyle.Flat;
         FlatAppearance.BorderSize=0;
         Cursor=Cursors.Hand;
         Font=new Font("Microsoft YaHei UI",9.5f,FontStyle.Regular);
+        anim.Tick+=(s,e)=>StepAnim();
     }
-    protected override void OnMouseEnter(EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}
-    protected override void OnMouseLeave(EventArgs e){hover=false;pressed=false;Invalidate();base.OnMouseLeave(e);}
-    protected override void OnMouseDown(MouseEventArgs e){if(e.Button==MouseButtons.Left){pressed=true;Invalidate();}base.OnMouseDown(e);}
-    protected override void OnMouseUp(MouseEventArgs e){pressed=false;Invalidate();base.OnMouseUp(e);}
+    static Color Mix(Color a,Color b,float t){
+        if(t<=0f)return a;if(t>=1f)return b;
+        return Color.FromArgb(
+            (int)(a.A+(b.A-a.A)*t),
+            (int)(a.R+(b.R-a.R)*t),
+            (int)(a.G+(b.G-a.G)*t),
+            (int)(a.B+(b.B-a.B)*t));
+    }
+    void StepAnim(){
+        bool keep=false;
+        float th=hover?1f:0f,tp=pressed?1f:0f;
+        hoverT+=(th-hoverT)*0.28f;
+        if(Math.Abs(th-hoverT)<0.015f)hoverT=th;else keep=true;
+        pressT+=(tp-pressT)*(pressed?0.50f:0.25f);
+        if(Math.Abs(tp-pressT)<0.015f)pressT=tp;else keep=true;
+        if(rippling){
+            rippleT+=0.055f;
+            if(rippleT>=1f){rippling=false;rippleT=0f;}else keep=true;
+        }
+        if(!keep)anim.Stop();
+        Invalidate();
+    }
+    void Kick(){if(!IsHandleCreated){hoverT=hover?1f:0f;pressT=pressed?1f:0f;return;}if(!anim.Enabled)anim.Start();Invalidate();}
+    void Pulse(PointF pt){clickPt=pt;if(Enabled){rippling=true;rippleT=0f;}Kick();}
+    protected override bool ShowFocusCues { get { return false; } }
+    protected override void OnMouseEnter(EventArgs e){hover=true;Kick();base.OnMouseEnter(e);}
+    protected override void OnMouseLeave(EventArgs e){hover=false;pressed=false;Kick();base.OnMouseLeave(e);}
+    protected override void OnMouseDown(MouseEventArgs e){if(e.Button==MouseButtons.Left&&Enabled){pressed=true;Pulse(new PointF(e.X,e.Y));}base.OnMouseDown(e);}
+    protected override void OnMouseUp(MouseEventArgs e){if(pressed){pressed=false;Kick();}base.OnMouseUp(e);}
+    protected override void OnKeyDown(KeyEventArgs e){if((e.KeyCode==Keys.Space||e.KeyCode==Keys.Enter)&&Enabled){pressed=true;Pulse(new PointF(Width*0.5f,Height*0.5f));}base.OnKeyDown(e);}
+    protected override void OnKeyUp(KeyEventArgs e){if(pressed){pressed=false;Kick();}base.OnKeyUp(e);}
+    protected override void OnGotFocus(EventArgs e){Invalidate();base.OnGotFocus(e);}
+    protected override void OnLostFocus(EventArgs e){if(pressed){pressed=false;Kick();}else Invalidate();base.OnLostFocus(e);}
+    protected override void OnEnabledChanged(EventArgs e){if(!Enabled){hover=false;pressed=false;rippling=false;hoverT=0f;pressT=0f;anim.Stop();}Invalidate();base.OnEnabledChanged(e);}
+    protected override void Dispose(bool disposing){if(disposing)anim.Dispose();base.Dispose(disposing);}
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
         g.Clear(Parent!=null?Parent.BackColor:BridgeSetupTheme.Canvas);
         var rect=new RectangleF(0.5f,0.5f,Width-1.5f,Height-1.5f);
-        Color bg,fg,border=Color.Transparent;
+        Color bg,fg,border=Color.Transparent,rippleCol=BridgeSetupTheme.Accent;
         if(!Enabled){
             bg=Color.FromArgb(232,232,237);fg=Color.FromArgb(156,156,164);border=Color.FromArgb(218,218,224);
         }else if(Danger){
-            bg=pressed?Color.FromArgb(162,0,16):hover?BridgeSetupTheme.DangerHover:BridgeSetupTheme.Danger;
-            fg=Color.White;
+            bg=Mix(Mix(BridgeSetupTheme.Danger,BridgeSetupTheme.DangerHover,hoverT),Color.FromArgb(156,0,15),pressT);
+            fg=Color.White;rippleCol=Color.White;
         }else if(Primary){
-            bg=pressed?BridgeSetupTheme.AccentPress:hover?BridgeSetupTheme.AccentHover:BridgeSetupTheme.Accent;
-            fg=Color.White;
+            bg=Mix(Mix(BridgeSetupTheme.Accent,BridgeSetupTheme.AccentHover,hoverT),BridgeSetupTheme.AccentPress,pressT);
+            fg=Color.White;rippleCol=Color.White;
         }else{
-            bg=pressed?Color.FromArgb(229,229,235):hover?Color.FromArgb(242,242,247):BridgeSetupTheme.Surface;
+            bg=Mix(Mix(BridgeSetupTheme.Surface,Color.FromArgb(242,244,249),hoverT),Color.FromArgb(228,236,248),pressT);
             fg=BridgeSetupTheme.Ink;
-            border=hover?BridgeSetupTheme.BorderStrong:BridgeSetupTheme.Border;
+            border=Focused?BridgeSetupTheme.Accent:Mix(BridgeSetupTheme.Border,BridgeSetupTheme.Accent,0.35f*hoverT);
         }
         using(var path=BridgeSetupTheme.RoundedRect(rect,10f))
         using(var fill=new SolidBrush(bg)){
             g.FillPath(fill,path);
-            if(border!=Color.Transparent)using(var pen=new Pen(border,1f))g.DrawPath(pen,path);
+            if(Enabled && (rippling || pressT>0.02f)){
+                g.SetClip(path);
+                if(rippling){
+                    float maxR=(float)Math.Sqrt(Width*Width+Height*Height)*0.95f;
+                    float r=Math.Max(4f,maxR*(float)Math.Pow(rippleT,0.68));
+                    int a=(int)((Primary||Danger?96:72)*(1f-rippleT)*(1f-rippleT));
+                    if(a>1)using(var rb=new SolidBrush(Color.FromArgb(a,rippleCol)))g.FillEllipse(rb,clickPt.X-r,clickPt.Y-r,r*2f,r*2f);
+                }
+                if(pressT>0.02f){
+                    using(var inset=new Pen(Color.FromArgb((int)((Primary||Danger?40:24)*pressT),Color.Black),1.4f))
+                        g.DrawLine(inset,6f,1f,Math.Max(8f,Width-7f),1f);
+                }
+                g.ResetClip();
+            }
+            if(Focused && Enabled){
+                using(var halo=new Pen(Color.FromArgb(60,Primary||Danger?Color.White:BridgeSetupTheme.Accent),2.4f))g.DrawPath(halo,path);
+            }
+            if(border!=Color.Transparent)using(var pen=new Pen(border,Focused?1.4f:1f))g.DrawPath(pen,path);
         }
-        var textRect=rect;
+        float shift=pressT*1.3f;
+        var textRect=new RectangleF(rect.X,rect.Y+shift,rect.Width,rect.Height);
         if(!string.IsNullOrEmpty(IconKind)){
             var sz=TextRenderer.MeasureText(Text,Font);
             float iconSize=14f,gap=6f;
             float totalW=iconSize+gap+sz.Width;
             float startX=Math.Max(10f,(Width-totalW)/2f);
-            DrawIcon(g,IconKind,startX,(Height-iconSize)/2f,iconSize,fg);
-            textRect=new RectangleF(startX+iconSize+gap,0,Width-(startX+iconSize+gap)-6f,Height);
+            DrawIcon(g,IconKind,startX,(Height-iconSize)/2f+shift,iconSize,fg);
+            textRect=new RectangleF(startX+iconSize+gap,shift,Width-(startX+iconSize+gap)-6f,Height);
             using(var tb=new SolidBrush(fg))
             using(var sf=new StringFormat{Alignment=StringAlignment.Near,LineAlignment=StringAlignment.Center,Trimming=StringTrimming.EllipsisCharacter})
                 g.DrawString(Text,Font,tb,textRect,sf);
@@ -926,7 +1059,9 @@ internal sealed class SetupButton : Button {
 }
 
 internal sealed class SetupCheckRow : Control {
-    bool isChecked=true,hover;
+    bool isChecked=true,hover,pressed,pulsing;
+    float hoverT,pressT,pulseT;
+    readonly System.Windows.Forms.Timer anim=new System.Windows.Forms.Timer{Interval=16};
     public string Title="";
     public string Subtitle="";
     public Color AccentColor=BridgeSetupTheme.Accent;
@@ -936,7 +1071,8 @@ internal sealed class SetupCheckRow : Control {
         set {
             if(isChecked==value)return;
             isChecked=value;
-            Invalidate();
+            if(IsHandleCreated){pulsing=true;pulseT=0f;Kick();}
+            else Invalidate();
             if(CheckedChanged!=null)CheckedChanged(this,EventArgs.Empty);
         }
     }
@@ -945,14 +1081,33 @@ internal sealed class SetupCheckRow : Control {
         Cursor=Cursors.Hand;
         BackColor=BridgeSetupTheme.Surface;
         Font=new Font("Microsoft YaHei UI",9.5f,FontStyle.Bold);
+        anim.Tick+=(s,e)=>StepAnim();
     }
-    protected override void OnMouseEnter(EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}
-    protected override void OnMouseLeave(EventArgs e){hover=false;Invalidate();base.OnMouseLeave(e);}
+    void StepAnim(){
+        bool keep=false;
+        float th=hover?1f:0f,tp=pressed?1f:0f;
+        hoverT+=(th-hoverT)*0.26f;
+        if(Math.Abs(th-hoverT)<0.015f)hoverT=th;else keep=true;
+        pressT+=(tp-pressT)*0.45f;
+        if(Math.Abs(tp-pressT)<0.015f)pressT=tp;else keep=true;
+        if(pulsing){
+            pulseT+=0.065f;
+            if(pulseT>=1f){pulsing=false;pulseT=0f;}else keep=true;
+        }
+        if(!keep)anim.Stop();
+        Invalidate();
+    }
+    void Kick(){if(!IsHandleCreated)return;if(!anim.Enabled)anim.Start();Invalidate();}
+    protected override void OnMouseEnter(EventArgs e){hover=true;Kick();base.OnMouseEnter(e);}
+    protected override void OnMouseLeave(EventArgs e){hover=false;pressed=false;Kick();base.OnMouseLeave(e);}
+    protected override void OnMouseDown(MouseEventArgs e){if(e.Button==MouseButtons.Left&&Enabled){pressed=true;Kick();}base.OnMouseDown(e);}
+    protected override void OnMouseUp(MouseEventArgs e){if(pressed){pressed=false;Kick();}base.OnMouseUp(e);}
     protected override void OnClick(EventArgs e){if(Enabled)Checked=!Checked;base.OnClick(e);}
     protected override void OnKeyDown(KeyEventArgs e){
         if(Enabled && (e.KeyCode==Keys.Space || e.KeyCode==Keys.Enter)){Checked=!Checked;e.Handled=true;}
         base.OnKeyDown(e);
     }
+    protected override void Dispose(bool disposing){if(disposing)anim.Dispose();base.Dispose(disposing);}
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
         g.SmoothingMode=SmoothingMode.AntiAlias;
@@ -960,21 +1115,30 @@ internal sealed class SetupCheckRow : Control {
         Color parentBg=Parent!=null?Parent.BackColor:BridgeSetupTheme.Surface;
         g.Clear(parentBg);
         var bgRect=new RectangleF(0.5f,0.5f,Width-1.5f,Height-1.5f);
-        if(hover && Enabled){
+        if((hoverT>0.02f || pressT>0.02f) && Enabled){
+            int a=(int)(Math.Min(1f,hoverT*0.7f+pressT*0.6f)*255);
+            Color tint=pressT>0.1f?Color.FromArgb(Math.Min(255,a),234,242,254):Color.FromArgb(Math.Min(255,a),245,247,252);
             using(var path=BridgeSetupTheme.RoundedRect(bgRect,10f))
-            using(var br=new SolidBrush(Color.FromArgb(245,247,252)))g.FillPath(br,path);
+            using(var br=new SolidBrush(tint))g.FillPath(br,path);
         }
-        float boxSize=18f;
-        float boxY=string.IsNullOrEmpty(Subtitle)?(Height-boxSize)/2f:8f;
-        var box=new RectangleF(8f,boxY,boxSize,boxSize);
+        float shrink=pressT*1.2f;
+        float boxSize=18f-shrink;
+        float boxY=(string.IsNullOrEmpty(Subtitle)?(Height-18f)/2f:8f)+shrink*0.5f;
+        var box=new RectangleF(8f+shrink*0.5f,boxY,boxSize,boxSize);
+        if(pulsing && Enabled){
+            float pr=9f+11f*pulseT;
+            int pa=(int)(90*(1f-pulseT)*(1f-pulseT));
+            if(pa>1)using(var pb=new SolidBrush(Color.FromArgb(pa,AccentColor)))
+                g.FillEllipse(pb,box.X+box.Width*0.5f-pr,box.Y+box.Height*0.5f-pr,pr*2f,pr*2f);
+        }
         using(var bp=BridgeSetupTheme.RoundedRect(box,5f)){
             if(isChecked){
                 using(var br=new SolidBrush(Enabled?AccentColor:Color.FromArgb(170,190,220)))g.FillPath(br,bp);
                 using(var pen=new Pen(Color.White,2.1f){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round}){
                     g.DrawLines(pen,new[]{
-                        new PointF(box.X+4.2f,box.Y+9.2f),
-                        new PointF(box.X+7.6f,box.Y+12.8f),
-                        new PointF(box.X+13.8f,box.Y+5.6f)
+                        new PointF(box.X+box.Width*0.23f,box.Y+box.Height*0.51f),
+                        new PointF(box.X+box.Width*0.42f,box.Y+box.Height*0.71f),
+                        new PointF(box.X+box.Width*0.77f,box.Y+box.Height*0.31f)
                     });
                 }
             }else{
@@ -1053,17 +1217,47 @@ internal sealed class SetupPathField : Control {
 }
 
 internal sealed class SetupProgressTrack : Control {
-    readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=18};
-    float phase;
+    readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=16};
+    float shimmer,displayPct,targetPct,doneGlow;
     bool running,completed;
+    public event Action<int> ProgressAnimated;
     public SetupProgressTrack(){
         SetStyle(ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
         BackColor=BridgeSetupTheme.Canvas;
-        timer.Tick+=(s,e)=>{phase=(phase+0.028f)%1.4f;Invalidate();};
+        timer.Tick+=(s,e)=>Tick();
     }
-    public void StartBusy(){completed=false;running=true;Visible=true;timer.Start();Invalidate();}
-    public void SetDone(){running=false;completed=true;timer.Stop();Visible=true;Invalidate();}
-    public void Reset(){running=false;completed=false;timer.Stop();Visible=false;Invalidate();}
+    void Tick(){
+        shimmer=(shimmer+0.022f)%1.45f;
+        if(running || completed){
+            float ease=completed?0.24f:0.13f;
+            float prev=displayPct;
+            displayPct+=(targetPct-displayPct)*ease;
+            if(Math.Abs(targetPct-displayPct)<0.25f)displayPct=targetPct;
+            if(ProgressAnimated!=null && (int)Math.Round(prev)!=(int)Math.Round(displayPct))
+                ProgressAnimated((int)Math.Round(displayPct));
+            if(completed){
+                doneGlow+=0.055f;
+                if(displayPct>=99.8f && doneGlow>=1f){displayPct=100f;doneGlow=1f;timer.Stop();}
+            }
+        }
+        Invalidate();
+    }
+    public void StartBusy(){
+        completed=false;running=true;displayPct=2f;targetPct=8f;shimmer=0f;doneGlow=0f;
+        Visible=true;timer.Start();Invalidate();
+    }
+    public void SetProgress(int percent){
+        targetPct=Math.Max(targetPct,Math.Max(0f,Math.Min(100f,(float)percent)));
+        if(!running && !completed){running=true;Visible=true;timer.Start();}
+    }
+    public void SetDone(){
+        running=false;completed=true;targetPct=100f;doneGlow=0f;
+        Visible=true;if(!timer.Enabled)timer.Start();Invalidate();
+    }
+    public void Reset(){
+        running=false;completed=false;displayPct=0f;targetPct=0f;doneGlow=0f;
+        timer.Stop();Visible=false;Invalidate();
+    }
     protected override void Dispose(bool disposing){if(disposing)timer.Dispose();base.Dispose(disposing);}
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
@@ -1075,15 +1269,37 @@ internal sealed class SetupProgressTrack : Control {
         using(var tb=new SolidBrush(Color.FromArgb(228,228,234))){
             g.FillPath(tb,tp);
             g.SetClip(tp);
-            if(completed){
-                using(var sb=new SolidBrush(BridgeSetupTheme.Success))g.FillPath(sb,tp);
-            }else if(running){
-                float pillW=Math.Max(60f,Width*0.32f);
-                float x=(phase-0.35f)*(Width+pillW);
-                var pill=new RectangleF(x,0,pillW,Height);
-                using(var pp=BridgeSetupTheme.RoundedRect(pill,r))
-                using(var lg=new LinearGradientBrush(pill,Color.FromArgb(40,148,255),BridgeSetupTheme.Accent,0f))
-                    g.FillPath(lg,pp);
+            float pct=Math.Max(0f,Math.Min(100f,displayPct));
+            if(pct>0.5f){
+                float fillW=Math.Max(Height,Width*pct/100f);
+                var fillRect=new RectangleF(0f,0f,fillW,Height);
+                using(var fp=BridgeSetupTheme.RoundedRect(fillRect,r)){
+                    Color leftCol=completed?Color.FromArgb(52,175,86):Color.FromArgb(46,154,255);
+                    Color rightCol=completed?BridgeSetupTheme.Success:BridgeSetupTheme.Accent;
+                    using(var lg=new LinearGradientBrush(fillRect,leftCol,rightCol,0f))
+                        g.FillPath(lg,fp);
+                    // Animated luminous shimmer beam sweeping across the filled bar
+                    if(running || (completed && doneGlow<1f)){
+                        float sweepW=Math.Max(46f,fillW*0.36f);
+                        float progressPos=completed?doneGlow:shimmer;
+                        float sx=-sweepW+progressPos*(fillW+sweepW*1.3f);
+                        var sheen=new RectangleF(sx,0f,sweepW,Height);
+                        using(var sb=new LinearGradientBrush(sheen,Color.FromArgb(0,255,255,255),Color.FromArgb(0,255,255,255),0f)){
+                            var blend=new ColorBlend{
+                                Colors=new[]{Color.FromArgb(0,255,255,255),Color.FromArgb(completed?135:110,255,255,255),Color.FromArgb(0,255,255,255)},
+                                Positions=new[]{0f,0.5f,1f}
+                            };
+                            sb.InterpolationColors=blend;
+                            g.FillPath(sb,fp);
+                        }
+                    }
+                    // Subtle leading-edge glow pulse while active
+                    if(running && fillW<Width-2f){
+                        float pulse=0.55f+0.45f*(float)Math.Sin(shimmer*Math.PI*2f);
+                        using(var cap=new SolidBrush(Color.FromArgb((int)(140*pulse),255,255,255)))
+                            g.FillEllipse(cap,fillW-Height*0.85f,Height*0.18f,Height*0.64f,Height*0.64f);
+                    }
+                }
             }
             g.ResetClip();
         }

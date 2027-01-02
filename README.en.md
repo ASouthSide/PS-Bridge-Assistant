@@ -86,8 +86,10 @@ Both lighting tools run locally. Lighting estimates surface relief from image br
 ## What's new in 1.0.0.8
 
 - **Refreshed Apple macOS UI & 4 skins** across the desktop assistant and Photoshop CEP panel, adding 25+ vector icons, a gallery filmstrip, smooth progress bars, and all existing motion intact with four switchable skins (**Mac Light**, **Mac Dark**, **Atlas**, **Native**).
-- **Commercial installer & uninstaller UI** with a default-checked option to share the install and exchange directory, direct overwrite upgrades, and automatic merging of existing local configs and generated images.
-- **Independent uninstall retention controls** defaulting to keeping both generated artwork/media and configuration files, with safe targeted cleanup when unchecked.
+- **Unified tactile button feedback** across the desktop app, installer/uninstaller, and Photoshop CEP panel with smooth hover transitions, press-down micro-shift, click ripple pulses, and keyboard focus rings.
+- **Automatic `.psbridge` file association** registered per-user during installation with app icon and double-click import handoff (both cold start and running instance), cleanly removed on uninstall.
+- **Commercial installer & uninstaller UI with animated progress** featuring a 60fps eased shimmer progress bar, a default-checked option to share the install and exchange folder, direct overwrite upgrades, and automatic merging of existing local configs (including DPAPI-sealed API keys and presets) and generated images.
+- **Independent uninstall retention controls** defaulting to keeping both generated artwork/media and configuration files, with safe targeted cleanup that leaves unrelated personal files untouched.
 
 ## What's new in 1.0.0.7
 
@@ -101,8 +103,8 @@ Both lighting tools run locally. Lighting estimates surface relief from image br
 - The target environment is Windows x64, .NET Framework 4.8, Windows PowerShell 5.1, and Photoshop 23.x–27.x with CEP 11 or 12. This release passed 31 checks in Photoshop 27.6.0, including eight-light rendering, glow from a selection and layer placement. Menu names vary by version.
 - The installer has no commercial code signature. It enables `PlayerDebugMode` for CSXS.11 and CSXS.12 for the current user. This allows other unsigned extensions to load in those runtimes. Install extensions only from trusted sources.
 - For online generation, configure a provider in **API 设置** or use a supported client. Check the inputs before sending. Third-party services may charge for use. AI color matching sends two thumbnails only after confirmation. Quit the regular Gemini app from the tray before using background mode. Check the original conversation before retrying a timeout.
-- API settings are protected by Windows DPAPI for the current user. Use encrypted export and import under **主页设置** to migrate them. Usage history, preferences and exchange files stay on your computer. Usage reminders do not prevent requests.
-- To uninstall, quit Photoshop and the assistant, then go to **Windows Settings → Apps → Installed apps**. Both keeping generated media and keeping local configuration files are checked by default and can be toggled independently.
+- API settings are protected by Windows DPAPI for the current user. Use encrypted export and import under **主页设置** to migrate them, or double-click any `.psbridge` archive to open the import dialog directly in PS Bridge. Usage history, preferences and exchange files stay on your computer. Usage reminders do not prevent requests.
+- To uninstall, quit Photoshop and the assistant, then go to **Windows Settings → Apps → Installed apps**. Both keeping generated media and keeping local configuration files are checked by default and can be toggled independently; `.psbridge` file associations are cleaned up automatically.
 
 ## Development and feedback
 

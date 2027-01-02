@@ -29,6 +29,7 @@ class Setup : Form {
     };
     readonly Label exchangeState=new Label();
     readonly Label statusText=new Label();
+    readonly Label percentText=new Label();
     readonly SetupProgressTrack progress=new SetupProgressTrack{Visible=false};
     readonly SetupButton install=new SetupButton{Primary=true,IconKind="install"};
     readonly SetupButton exit=new SetupButton{Text="取消"};
@@ -217,17 +218,25 @@ class Setup : Form {
         statusText.Font=new Font("Microsoft YaHei UI",8.8f);
         statusText.ForeColor=BridgeSetupTheme.Muted;
         statusText.BackColor=Color.Transparent;
-        statusText.Text=deploy.Upgrading?"将直接覆盖已有程序文件，并自动合并读取本地配置文件与已有生成素材。":"选择上级目录时自动补全 PS Bridge 子目录；已有本地配置和素材将自动合并读取。";
-        statusText.SetBounds(26,472,628,22);
+        statusText.Text=deploy.Upgrading?"将直接覆盖已有程序文件，自动合并本地配置与生成素材，并关联 .psbridge 配置文件。":"选择上级目录时自动补全 PS Bridge 子目录；自动关联 .psbridge 配置文件并合并已有素材。";
+        statusText.SetBounds(26,472,566,22);
 
-        progress.SetBounds(24,498,632,7);
+        percentText.Font=new Font("Microsoft YaHei UI",8.8f,FontStyle.Bold);
+        percentText.ForeColor=BridgeSetupTheme.Accent;
+        percentText.TextAlign=ContentAlignment.MiddleRight;
+        percentText.BackColor=Color.Transparent;
+        percentText.Visible=false;
+        percentText.SetBounds(596,472,60,22);
+
+        progress.SetBounds(24,497,632,10);
+        progress.ProgressAnimated+=p=>{if(!IsDisposed){percentText.Text=p+"%";}};
 
         // Action bar
-        exit.SetBounds(408,516,108,40);
+        exit.SetBounds(408,518,108,40);
         install.Text=deploy.Upgrading?"覆盖安装":"立即安装";
-        install.SetBounds(526,516,130,40);
+        install.SetBounds(526,518,130,40);
 
-        Controls.AddRange(new Control[]{statusText,progress,exit,install});
+        Controls.AddRange(new Control[]{statusText,percentText,progress,exit,install});
         exit.Click+=(s,e)=>Close();
         install.Click+=Install;
         AcceptButton=install;
@@ -246,32 +255,48 @@ class Setup : Form {
         sameFolder.Enabled=guide.Enabled=false;
         location.Enabled=programBrowse.Enabled=exchangeBrowse.Enabled=exchange.Enabled=false;
         progress.StartBusy();
+        percentText.ForeColor=BridgeSetupTheme.Accent;
+        percentText.Text="5%";
+        percentText.Visible=true;
         statusText.ForeColor=BridgeSetupTheme.Accent;
-        statusText.Text="正在覆盖写入桌面助手与 Photoshop 面板，并合并本地配置与生成素材…";
+        statusText.Text="正在解压安装包资源…";
         try{
             Deployment.CheckRunning();
             SyncLocation();
             deploy.Home=location.Text;
             string selected=BridgeDirectory.Normalize(sameFolder.Checked?location.Text:exchange.Text);
             var dest=deploy.Home;
+            Action<int,string> report=(pct,msg)=>{
+                if(IsDisposed||!IsHandleCreated)return;
+                try{BeginInvoke((Action)(()=>{
+                    progress.SetProgress(pct);
+                    if(!string.IsNullOrEmpty(msg))statusText.Text=msg;
+                }));}catch{}
+            };
             InstallSummary summary=await System.Threading.Tasks.Task.Run(()=>{
                 var stage=Path.Combine(Path.GetTempPath(),"PSBridge-Setup-"+Guid.NewGuid().ToString("N"));
-                try{ Unpack(stage); return deploy.Install(stage,selected); }
-                finally{ Deployment.ClearStage(stage); }
+                try{
+                    report(8,"正在校验并解压安装文件…");
+                    Unpack(stage);
+                    return deploy.Install(stage,selected,report);
+                }finally{ Deployment.ClearStage(stage); }
             });
             home=dest;
             progress.SetDone();
+            percentText.ForeColor=BridgeSetupTheme.Success;
+            percentText.Text="100%";
             statusText.ForeColor=BridgeSetupTheme.Success;
             string mergeDetail="";
             if(summary.MergedMediaCount>0 || summary.MergedConfigCount>0)
                 mergeDetail="（已自动合并 "+summary.MergedMediaCount+" 个素材文件、"+summary.MergedConfigCount+" 项本地配置）";
-            statusText.Text=(summary.OverwroteExisting?"覆盖安装完成":"安装完成")+mergeDetail+"。请重启 Photoshop 并在「窗口 → 扩展功能（旧版）」打开。";
+            statusText.Text=(summary.OverwroteExisting?"覆盖安装完成":"安装完成")+mergeDetail+"，已关联 .psbridge 配置文件。";
             install.IconKind="launch";
             install.Text="启动助手";
             exit.Text="完成";
             guide.Enabled=true;
         }catch(Exception ex){
             progress.Reset();
+            percentText.Visible=false;
             location.Enabled=programBrowse.Enabled=sameFolder.Enabled=guide.Enabled=true;
             exchange.Enabled=true;
             UpdateExchangeMode();

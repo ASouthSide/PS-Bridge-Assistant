@@ -4015,3 +4015,33 @@ installPanelDesign();
             }
         },true);
 })();
+
+// Tactile click-pulse feedback across all interactive panel buttons.
+(function(){
+    const timers=new WeakMap();
+    function pulse(btn,xPct,yPct){
+        if(!btn||btn.disabled||btn.classList.contains("card-grip")||btn.closest(".light-stage"))return;
+        btn.style.setProperty("--tap-x",xPct+"%");
+        btn.style.setProperty("--tap-y",yPct+"%");
+        btn.classList.remove("btn-tap");
+        void btn.offsetWidth;
+        btn.classList.add("btn-tap");
+        const prev=timers.get(btn);
+        if(prev)clearTimeout(prev);
+        timers.set(btn,setTimeout(()=>{btn.classList.remove("btn-tap");timers.delete(btn);},380));
+    }
+    document.addEventListener("pointerdown",e=>{
+        if(e.button!==0)return;
+        const btn=e.target&&e.target.closest&&e.target.closest("button");
+        if(!btn)return;
+        const r=btn.getBoundingClientRect();
+        const x=r.width>0?Math.max(0,Math.min(100,((e.clientX-r.left)/r.width)*100)):50;
+        const y=r.height>0?Math.max(0,Math.min(100,((e.clientY-r.top)/r.height)*100)):50;
+        pulse(btn,x.toFixed(1),y.toFixed(1));
+    },true);
+    document.addEventListener("keydown",e=>{
+        if(e.key!=="Enter"&&e.key!==" ")return;
+        const btn=document.activeElement;
+        if(btn&&btn.tagName==="BUTTON")pulse(btn,50,50);
+    },true);
+})();

@@ -34,7 +34,7 @@
         return ($output.Result | ConvertFrom-Json)
     } finally { $process.Dispose() }
 }
-function Show-SettingsTransfer($owner,[bool]$loading) {
+function Show-SettingsTransfer($owner,[bool]$loading,[string]$initialFile='') {
     $title=if($loading){'导入加密配置'}else{'导出加密配置'}
     $box=New-BridgeDialog $title 472 358
     $filePicker=if($loading){New-Object Windows.Forms.OpenFileDialog}else{New-Object Windows.Forms.SaveFileDialog}
@@ -54,6 +54,11 @@ function Show-SettingsTransfer($owner,[bool]$loading) {
     $pickFile=Add-Button '选择文件' 338 102 110 $box
     $chosenFile=Add-Label '尚未选择文件' 22 103 302 34 $box
     $chosenFile.AutoEllipsis=$true
+    if($loading -and $initialFile -and [IO.File]::Exists($initialFile)){
+        $chosenFile.Tag=[IO.Path]::GetFullPath($initialFile)
+        $chosenFile.Text=[IO.Path]::GetFileName($chosenFile.Tag)
+        if($tooltip){$tooltip.SetToolTip($chosenFile,$chosenFile.Tag)}
+    }
     $pickFile.Add_Click({
         if($filePicker.ShowDialog($box) -eq 'OK'){
             $chosenFile.Tag=$filePicker.FileName
@@ -72,7 +77,7 @@ function Show-SettingsTransfer($owner,[bool]$loading) {
         $box.Controls.Add($field)
         $fields+=$field
     }
-    $tip=Add-Label '' 22 242 426 46 $box
+    $tip=Add-Label $(if($loading -and $chosenFile.Tag){'已关联配置文件，请输入配置密码后点击「校验并导入」。'}else{''}) 22 242 426 46 $box
     $tip.ForeColor=$theme.Muted
     $back=Add-Button '取消' 184 300 108 $box
     $back.DialogResult='Cancel'
@@ -121,6 +126,14 @@ function Show-SettingsTransfer($owner,[bool]$loading) {
     })
     [BridgeGlass]::Surface($box,$false)
     [BridgeGlass]::Style($box)
-    try {if($box.ShowDialog($owner) -eq 'OK' -and $loading){$owner.DialogResult='Retry'}}
+    if($loading -and $chosenFile.Tag){ $box.Add_Shown({ $fields[0].Focus() }) }
+    $imported=$false
+    try {
+        if($box.ShowDialog($owner) -eq 'OK' -and $loading){
+            $imported=$true
+            if($owner -and $owner -ne $form){$owner.DialogResult='Retry'}
+        }
+    }
     finally {foreach($field in $fields){$field.Clear()};$filePicker.Dispose();$box.Dispose()}
+    return $imported
 }

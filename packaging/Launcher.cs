@@ -96,9 +96,38 @@ public sealed class BridgeApplication : Form {
     static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    static string ParseImportArg(string[] args){
+        for(int i=0;i<args.Length;i++){
+            if(string.Equals(args[i],"--import",StringComparison.OrdinalIgnoreCase) && i+1<args.Length){
+                string p=args[i+1].Trim().Trim('"');
+                if(!string.IsNullOrEmpty(p) && p.EndsWith(".psbridge",StringComparison.OrdinalIgnoreCase))
+                    try{return Path.GetFullPath(p);}catch{}
+            }
+        }
+        if(args.Length==1){
+            string single=args[0].Trim().Trim('"');
+            if(!single.StartsWith("-") && single.EndsWith(".psbridge",StringComparison.OrdinalIgnoreCase))
+                try{return Path.GetFullPath(single);}catch{}
+        }
+        return "";
+    }
+    static bool HandOffToRunning(string importFile){
+        if(string.IsNullOrEmpty(importFile))return false;
+        EventWaitHandle wake;
+        if(!EventWaitHandle.TryOpenExisting(@"Local\PSGPTBridge-Desktop",out wake))return false;
+        using(wake){
+            string pending=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"PS-GPT-Bridge\pending-import.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(pending));
+            File.WriteAllText(pending,importFile,new UTF8Encoding(false));
+            wake.Set();
+            return true;
+        }
+    }
     [STAThread] static int Main(string[] args) {
         if(args.Length==1 && args[0]=="--worker-vault")return ReadVault();
         bool test=args.Length==1 && args[0]=="--self-test";
+        string importFile=test?"":ParseImportArg(args);
+        if(!test && !string.IsNullOrEmpty(importFile) && HandOffToRunning(importFile))return 0;
         try {
             var systemAware=new IntPtr(-2);
             if(!SetProcessDpiAwarenessContext(systemAware))SetThreadDpiAwarenessContext(systemAware);
@@ -140,8 +169,9 @@ public sealed class BridgeApplication : Form {
                 using(var view=PowerShell.Create()){
                     view.Runspace=ui;
                     view.AddScript(reader.ReadToEnd()).AddParameter("Directory",root)
-                        .AddParameter("StartInTray",Array.IndexOf(args,"--tray")>=0)
-                        .AddParameter("Tutorial",Array.IndexOf(args,"--tutorial")>=0);
+                        .AddParameter("StartInTray",Array.IndexOf(args,"--tray")>=0 && string.IsNullOrEmpty(importFile))
+                        .AddParameter("Tutorial",Array.IndexOf(args,"--tutorial")>=0)
+                        .AddParameter("ImportFile",importFile);
                     view.Invoke();
                     if(test){
                         foreach(var e in view.Streams.Error)Console.Error.WriteLine(e.Exception.Message+" "+e.ScriptStackTrace);

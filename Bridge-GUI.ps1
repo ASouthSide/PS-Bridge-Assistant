@@ -2,7 +2,8 @@
     [Parameter(Mandatory)][string]$Directory,
     [switch]$Check,
     [switch]$Tutorial,
-    [switch]$StartInTray
+    [switch]$StartInTray,
+    [string]$ImportFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,6 +32,11 @@ if (!$Check) {
         $false, [Threading.EventResetMode]::AutoReset, "Local\PSGPTBridge-$rootHash", [ref]$created
     )
     if (!$created) {
+        if ($ImportFile -and [IO.File]::Exists($ImportFile)) {
+            $pendingFile = Join-Path $env:LOCALAPPDATA 'PS-GPT-Bridge\pending-import.txt'
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $pendingFile))
+            [IO.File]::WriteAllText($pendingFile, [IO.Path]::GetFullPath($ImportFile), [Text.UTF8Encoding]::new($false))
+        }
         [void]$showWindowEvent.Set()
         $showWindowEvent.Dispose()
         return
@@ -1064,9 +1070,26 @@ $timer.Add_Tick({
         if ((Test-Path -LiteralPath $heartbeat) -and $script:smokeTicks -ge 2) { Start-TrayAction 'Exit' }
         if ($script:smokeTicks -gt 12) { [Windows.Forms.Application]::Exit() }
     }
+    $pendingImportPath = Join-Path $env:LOCALAPPDATA 'PS-GPT-Bridge\pending-import.txt'
+    function Invoke-PendingImport([string]$filePath = '') {
+        if ($script:trayAction -or (Get-BridgeDialogCount) -gt 0) { return }
+        if (!$filePath -and [IO.File]::Exists($pendingImportPath)) {
+            try {
+                $filePath = [IO.File]::ReadAllText($pendingImportPath, [Text.UTF8Encoding]::new($false)).Trim()
+                [IO.File]::Delete($pendingImportPath)
+            } catch { $filePath = '' }
+        }
+        if (!$filePath -or ![IO.File]::Exists($filePath) -or ![IO.Path]::GetExtension($filePath).Equals('.psbridge',[StringComparison]::OrdinalIgnoreCase)) { return }
+        Show-BridgeWindow
+        if (Show-SettingsTransfer $form $true $filePath) {
+            Start-TrayAction 'Restart'
+        }
+    }
     if ($showWindowEvent.WaitOne(0)) {
         Show-BridgeWindow
+        Invoke-PendingImport
     } else {
+        if ([IO.File]::Exists($pendingImportPath)) { Invoke-PendingImport }
         Update-BridgeStatus
         Update-PanelStatus
         Update-BridgeLog
@@ -1127,8 +1150,13 @@ try {
     $timer.Start()
     $form.Add_Shown({
         if($startButton.Enabled -and !(Test-BridgeLock)){$startButton.PerformClick()}
-        if($StartInTray){$form.Hide();$form.Opacity=1}
+        if($StartInTray -and !$ImportFile){$form.Hide();$form.Opacity=1}
         if(!$BridgeTest -and $floatBall -and !$floatBall.Visible){$floatBall.Show()}
+        if($ImportFile -and [IO.File]::Exists($ImportFile)){
+            $pendingPath = Join-Path $env:LOCALAPPDATA 'PS-GPT-Bridge\pending-import.txt'
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $pendingPath))
+            [IO.File]::WriteAllText($pendingPath, [IO.Path]::GetFullPath($ImportFile), [Text.UTF8Encoding]::new($false))
+        }
         if($Tutorial){Show-BridgeGuide}
     })
     if ($BridgeWindow) { [BridgeApplication]::RunWindow($form) } else { [Windows.Forms.Application]::Run($form) }

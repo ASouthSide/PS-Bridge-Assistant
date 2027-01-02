@@ -96,7 +96,7 @@ sealed class Uninstall : Form {
         noticeCard.Controls.Add(hint);
         Controls.Add(noticeCard);
 
-        progress.SetBounds(24,384,512,7);
+        progress.SetBounds(24,382,512,10);
 
         cancel.SetBounds(292,406,108,40);
         remove.SetBounds(410,406,126,40);
@@ -151,7 +151,14 @@ sealed class Uninstall : Form {
             keepMedia.Enabled=keepConfig.Enabled=remove.Enabled=cancel.Enabled=ControlBox=false;
             progress.StartBusy();
             hint.Text="正在卸载桌面助手与 Photoshop 面板…";
-            await System.Threading.Tasks.Task.Run(()=>app.Uninstall(preserveConfig,preserveMedia));
+            Action<int,string> report=(pct,msg)=>{
+                if(IsDisposed||!IsHandleCreated)return;
+                try{BeginInvoke((Action)(()=>{
+                    progress.SetProgress(pct);
+                    if(!string.IsNullOrEmpty(msg))hint.Text=msg+" ("+pct+"%)";
+                }));}catch{}
+            };
+            await System.Threading.Tasks.Task.Run(()=>app.Uninstall(preserveConfig,preserveMedia,report));
             progress.SetDone();
             string done=preserveMedia && preserveConfig?"卸载完成。已保留生成素材图片和配置文件。"
                 :(preserveMedia?"卸载完成。已保留生成素材图片，已清除配置文件。"
