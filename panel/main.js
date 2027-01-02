@@ -3,7 +3,7 @@ const disk = node.require("fs");
 const path = node.require("path");
 const buffers = node.require("buffer").Buffer;
 const formats = { binary: "binary" };
-const panelVersion = "1.0.0.7";
+const panelVersion = "1.0.0.8";
 const taskIdPattern = /^(?:PSB|ps bridge|psgpt)-\d{13}-[a-f0-9]+$/;
 function newTaskId() {
     return "PSB-" + Date.now() + "-" + node.require("crypto").randomBytes(8).toString("hex");
@@ -602,9 +602,10 @@ function saveSharedDirectory(value) {
     if(!/^[A-Za-z]:[\\/].+/.test(value)||path.parse(value).root===value||/[<>:"|?*]/.test(value.slice(2)))
         throw Error("请选择本机磁盘上的专用交接文件夹。");
     for(let dir=value;dir!==path.dirname(dir);dir=path.dirname(dir)){
+        const rel=path.relative(dir,value);
         if(disk.existsSync(path.join(dir,"installed-files.txt"))&&disk.existsSync(path.join(dir,"PS Bridge.exe"))
-           &&!/^Exchange([\\/]|$)/i.test(path.relative(dir,value)))
-            throw Error("程序目录内请使用 Exchange 文件夹。");
+           &&rel!==""&&!/^Exchange([\\/]|$)/i.test(rel))
+            throw Error("交接目录不能放在程序内部子目录中，可与安装目录一致或使用 Exchange 文件夹。");
     }
     const suffix=".ps-bridge-"+Date.now()+"-"+Math.random().toString(36).slice(2);
     const test=path.join(value,suffix);

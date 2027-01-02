@@ -49,7 +49,7 @@ foreach($file in (Get-ChildItem $repo -File -Recurse -Force)){
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $icon=Join-Path $payload 'bridge.ico'
 $launcher=Join-Path $payload 'PS Bridge.exe'
-$common=@('/nologo','/target:winexe','/platform:x64','/optimize+','/r:System.Drawing.dll','/r:System.Windows.Forms.dll',"/win32icon:$icon")
+$common=@('/nologo','/target:winexe','/platform:x64','/optimize+','/r:System.Drawing.dll','/r:System.Windows.Forms.dll','/r:System.Security.dll',"/win32icon:$icon")
 $common+=@('/r:System.Web.Extensions.dll','/r:Microsoft.CSharp.dll')
 $automation=(Get-ChildItem -Path "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\System.Management.Automation\*\System.Management.Automation.dll" | Select-Object -First 1).FullName
 if(!$automation){throw 'Windows automation library not found'}
@@ -122,7 +122,7 @@ try{
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$item.FullName,$entryName,[IO.Compression.CompressionLevel]::Optimal)
     }
 }finally{$zip.Dispose()}
-$setup=Join-Path $out 'PS-Bridge-1.0.0.7-win-x64.exe'
+$setup=Join-Path $out 'PS-Bridge-1.0.0.8-win-x64.exe'
 & $csc @common /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/resource:$package,payload" "/out:$setup" (Join-Path $PSScriptRoot 'Setup.cs') $deploy $exchangeSource
 if($LASTEXITCODE){throw 'Setup failed'}
 $test=Start-Process -FilePath $setup -ArgumentList '--verify' -Wait -WindowStyle Hidden -PassThru

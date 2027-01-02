@@ -1,10 +1,10 @@
 # PS Bridge
 
-**简体中文**　·　[English](README.en.md)　｜　Windows x64　·　Photoshop CEP　·　**1.0.0.7 正式版**
+**简体中文**　·　[English](README.en.md)　｜　Windows x64　·　Photoshop CEP　·　**1.0.0.8 正式版**
 
 把 Photoshop 里的照片、选区和提示词交给同一个面板处理。拖动灯点为人像补光，用独立的滤色层勾出轮廓，或把成图中的对象拆成可以单独移动的图层。桌面助手负责连接、任务进度和成图回看。
 
-**[下载 Windows 安装包](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe)**　·　[SHA-256](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe.sha256)　·　[版本说明](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.7)　·　[使用指南](操作指南.md)
+**[下载 Windows 安装包](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.8/PS-Bridge-1.0.0.8-win-x64.exe)**　·　[SHA-256](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.8/PS-Bridge-1.0.0.8-win-x64.exe.sha256)　·　[版本说明](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.8)　·　[使用指南](操作指南.md)
 
 ## 产品宣传片 · 83 秒
 
@@ -64,7 +64,7 @@ https://github.com/user-attachments/assets/89377313-a324-487e-831f-0357c072a317
 
 ## 第一次使用
 
-1. **安装两端。** 保存工作并关闭 Photoshop。升级时从托盘退出旧助手，运行安装包，保留原程序位置和交接目录。新安装默认使用 `D:\Program Files\PS Bridge` 和其中的 `Exchange` 子目录，可自行更改。
+1. **安装两端。** 保存工作并关闭 Photoshop。升级时从托盘退出旧助手，运行安装包即可直接覆盖更新，并自动合并读取本地配置文件与已有生成素材图片。新安装默认将交接目录与安装目录设在同一位置（`D:\Program Files\PS Bridge`），也可取消勾选自定义独立目录。
 2. **检查连接。** 启动桌面助手和 Photoshop，打开「窗口 → 扩展功能（旧版）→ PS Bridge」。在「连接」页点击「检测连接」。若显示等待连接，检查两端是否使用相同的交接目录。
 3. **试一次本地打光。** 选择 RGB 照片图层，打开「生成 → 图层调整 → 3D 自主打光」。拖动灯点，切换「原图」和「效果」，再点「应用打光」。在图层面板中切换新图层的可见性，检查效果。
 4. **给人物加轮廓光。** 建立人物选区或选择带透明度的人物图层。打开「人物辉光」，调整颜色、半径和光向，必要时用画笔加光或减光。点击「确认生成辉光图层」，可单独调节滤色层的不透明度。
@@ -81,6 +81,12 @@ https://github.com/user-attachments/assets/89377313-a324-487e-831f-0357c072a317
 | 再编辑成图 | 选择普通像素层或智能对象，按需启用蒙版和剪贴校色。在「待置入」中回看成图。 |
 | 拆开新增元素 | 预览候选区域，补选、擦除、合并或命名。确认后生成可单独移动的图层。复杂背景需要手动精修，遮挡部分不能从成图直接恢复。 |
 
+## 1.0.0.8 更新
+
+- **桌面端与面板 UI 全面重构**　桌面助手与 Photoshop CEP 面板升级为 Apple macOS 视觉体系，内置 25+ 矢量图标、底部缩略图胶片带与平滑进度条，完整保留既有动画并支持四套皮肤切换（**Mac 浅色** / **Mac 深色** / **晴蓝** / **暖雾**）。
+- **商业化安装与卸载向导**　重构安装与卸载前端界面；安装时默认勾选「交接目录与安装目录在同一位置」（可取消自定义），已有安装直接覆盖并自动合并读取本地配置与生成素材图片。
+- **卸载双项保留控制**　卸载时支持独立勾选「保留已有生成素材与图片」和「保留配置文件」（均默认勾选），清理素材时仅移除 PS Bridge 生成目录，不误删无关个人文件。
+
 ## 1.0.0.7 更新
 
 - **打光**　大图过渡更平滑。查看原图时调参会返回效果预览，渲染期间可以取消，开始写入 Photoshop 后请等待完成。
@@ -94,7 +100,7 @@ https://github.com/user-attachments/assets/89377313-a324-487e-831f-0357c072a317
 - 安装包未进行商业代码签名。安装器会为当前用户启用 CSXS.11 和 CSXS.12 的 `PlayerDebugMode`，同一运行时也可加载其他未签名扩展，请只安装可信扩展。
 - 需要联网生成时，在助手的「API 设置」配置供应商或连接受支持的客户端。先核对提交内容，外部服务可能收费。AI 追色需确认后才向所选服务发送两张缩略图。使用 Gemini App 静默渠道前请从托盘退出普通客户端，超时后先检查原会话。
 - API 配置由当前 Windows 用户的 DPAPI 保护。跨设备迁移请使用「主页设置」的加密导出和导入。用量记录、偏好和交接文件保存在本机，额度提醒不阻止调用。
-- 关闭 Photoshop 和助手后，可从「Windows 设置 → 应用 → 已安装的应用」卸载，选择是否保留本机设置。交接目录、作品和任务记录会保留。切换交接目录不会自动迁移旧文件。
+- 关闭 Photoshop 和助手后，可从「Windows 设置 → 应用 → 已安装的应用」卸载，默认勾选保留已有生成素材图片与本机配置文件，也可按需取消勾选分别清理。
 
 ## 开发与反馈
 

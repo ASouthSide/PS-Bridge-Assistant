@@ -1,9 +1,21 @@
 ﻿using System;
 using Microsoft.Win32;
 using System.IO;
+using System.Text;
+using System.Collections;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Web.Script.Serialization;
 
 class DeploymentChecks {
+    static readonly JavaScriptSerializer Json=new JavaScriptSerializer();
     static void Require(bool v,string detail){if(!v)throw new Exception(detail);}
+    static Dictionary<string,object> UnsealApi(string file){
+        var env=Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file,Encoding.UTF8));
+        Require(env.ContainsKey("dpapiV1"),"api.json must remain DPAPI protected");
+        var bytes=ProtectedData.Unprotect(Convert.FromBase64String((string)env["dpapiV1"]),null,DataProtectionScope.CurrentUser);
+        return Json.Deserialize<Dictionary<string,object>>(Encoding.UTF8.GetString(bytes));
+    }
     [STAThread] static int Main(string[] args){
         if(args.Length==2 && args[0]=="--child"){
             var dir=Path.GetFullPath(args[1]);
@@ -12,7 +24,7 @@ class DeploymentChecks {
             if(Path.Combine(install.Home,"Uninstall.exe")!=System.Windows.Forms.Application.ExecutablePath)return 3;
             Directory.SetCurrentDirectory(dir);
             Environment.SetEnvironmentVariable("TEMP",dir);Environment.SetEnvironmentVariable("TMP",dir);
-            install.Uninstall(false);return 0;
+            install.Uninstall(false,false);return 0;
         }
         string sandbox=Path.Combine(args.Length>1?args[1]:Path.GetTempPath(),"PSBridge-Test-"+Guid.NewGuid().ToString("N"));
         Console.WriteLine(sandbox);string key=@"Software\PSBridgeTests\"+Path.GetFileName(sandbox);
@@ -24,12 +36,27 @@ class DeploymentChecks {
                 Directory.CreateDirectory(Path.GetDirectoryName(output));
                 File.Copy(file,output);
             }
-            Require(d.Home.EndsWith(@"Program Files\PS Bridge")&&d.Exchange()==Path.Combine(d.Home,"Exchange"),"default");
-            d.Install(stage);
-            var defaultExchange=d.Exchange();
-            var art=Path.Combine(defaultExchange,"art.psd");File.WriteAllText(art,"original");
+            // 1. Default exchange is the same folder as install directory
+            Require(d.Home.EndsWith(@"Program Files\PS Bridge") && d.Exchange()==d.Home,"default exchange should match install folder");
+            var sum1=d.Install(stage);
+            Require(sum1.Home==d.Home && sum1.Exchange==d.Home && !sum1.OverwroteExisting,"initial unified install");
+            BridgeDirectory.Check(d.Home,d.Home);
+            bool badRuntime=false;
+            try{BridgeDirectory.Check(Path.Combine(d.Home,"runtime"),d.Home);}catch(IOException){badRuntime=true;}
+            Require(badRuntime,"runtime subdirectory must still be rejected as exchange");
+            Console.WriteLine("PASS default unified install & exchange directory validation");
+
+            // 2. Generated media inside unified dir + lock protection on direct overwrite
+            string resultsDir=Path.Combine(d.Home,"results");
+            Directory.CreateDirectory(resultsDir);
+            string art=Path.Combine(resultsDir,"PSB-1735000000001-a1b2c3.png");
+            File.WriteAllText(art,"original-image");
+            string taskDir=Path.Combine(d.Home,"PSB-1735000000001-a1b2c3");
+            Directory.CreateDirectory(taskDir);
+            File.WriteAllText(Path.Combine(taskDir,"task.json"),"{\"id\":\"PSB-1735000000001-a1b2c3\"}");
+
             var upgrade=new Deployment(sandbox);
-            Require(upgrade.Upgrading&&upgrade.Home==d.Home&&upgrade.Exchange()==defaultExchange,"upgrade detection");
+            Require(upgrade.Upgrading && upgrade.Home==d.Home && upgrade.Exchange()==d.Home,"upgrade detection");
             string panelHelper=Path.Combine(d.Panel,"PS Bridge Panel.exe");
             string mainExe=Path.Combine(d.Home,Deployment.App);
             string inventory=Path.Combine(d.Home,Deployment.Inventory);
@@ -42,30 +69,63 @@ class DeploymentChecks {
                         ex.Message.Contains(locked==panelHelper?"Photoshop":"PS Bridge");}
                 }
                 Require(warned&&!Directory.Exists(stage+".rollback")&&
-                    File.GetLastWriteTimeUtc(inventory)==originalTime&&File.ReadAllText(art)=="original",
+                    File.GetLastWriteTimeUtc(inventory)==originalTime&&File.ReadAllText(art)=="original-image",
                     "locked application must stop upgrade before first write");
             }
             Console.WriteLine("PASS panel and desktop locks prevent partial upgrades before file replacement");
+
+            // 3. Direct overwrite on existing/unlisted directory + media & config merge across directories
+            var legacyExchange=Path.Combine(d.Home,"Exchange");
+            Directory.CreateDirectory(Path.Combine(legacyExchange,"results"));
+            File.WriteAllText(Path.Combine(legacyExchange,"results","PSB-1735000000002-d4e5f6.png"),"legacy-image");
+            File.WriteAllText(Path.Combine(legacyExchange,"art.psd"),"psd-data");
+            File.WriteAllText(Path.Combine(legacyExchange,"api.json"),"{\"openai\":{\"apiKey\":\"sk-local-only\"},\"gemini\":{\"apiKey\":\"from-local\"}}");
+            File.WriteAllText(Path.Combine(legacyExchange,"panel-settings.json"),
+                "{\"ps-gpt-presets-v1\":\"[{\\\"name\\\":\\\"本地预设\\\",\\\"category\\\":\\\"人像\\\",\\\"prompt\\\":\\\"local\\\"}]\",\"ps-gpt-tab\":\"connection\",\"ps-gpt-folder-v1\":\"D:/stale\"}");
+            File.WriteAllText(Path.Combine(legacyExchange,"desktop-design.txt"),"mac-dark\non");
+            File.WriteAllText(Path.Combine(legacyExchange,"home.json"),"{\"localOnly\":true}");
+
+            // Pre-existing active AppData settings (must merge with local, not wipe)
+            Directory.CreateDirectory(d.Local);Directory.CreateDirectory(d.Profile);
+            File.WriteAllText(Path.Combine(d.Local,"api.json"),"{\"gemini\":{\"apiKey\":\"existing-active\"}}");
+            File.WriteAllText(Path.Combine(d.Profile,"panel-settings.json"),
+                "{\"ps-gpt-presets-v1\":\"[{\\\"name\\\":\\\"已有预设\\\",\\\"category\\\":\\\"人像\\\",\\\"prompt\\\":\\\"active\\\"}]\",\"ps-gpt-theme-v1\":\"mac-dark\"}");
+            File.WriteAllText(Path.Combine(d.Profile,"reset-panel-once"),"1");
+
+            // Move to a new target that already contains an unlisted old PS Bridge.exe -> should overwrite directly & merge
             var original=upgrade.Home;
             var target=upgrade.ProgramFolder(Path.Combine(sandbox,"新程序 目录"));
             Require(target==Path.Combine(sandbox,@"新程序 目录\PS Bridge") && upgrade.ProgramFolder(target)==target,"choose parent or app folder");
             var unrelated=Path.Combine(original,"保留.txt");File.WriteAllText(unrelated,"ok");
             upgrade.Home=target;
             Directory.CreateDirectory(target);
-            var conflict=Path.Combine(target,"PS Bridge.exe");File.WriteAllText(conflict,"foreign");
-            bool blocked=false;
-            try{upgrade.Install(stage);}catch(IOException){blocked=true;}
-            Require(blocked && File.ReadAllText(conflict)=="foreign" && File.Exists(Path.Combine(original,"PS Bridge.exe")),"conflict");
-            File.Delete(conflict);
-            blocked=false;
-            using(var running=File.Open(mainExe,FileMode.Open,FileAccess.Read,FileShare.Read)){
-                try{upgrade.Install(stage);}catch(IOException){blocked=true;}
-            }
-            Require(blocked&&!File.Exists(conflict)&&!Directory.Exists(stage+".rollback"),"locked relocation");
-            upgrade.Install(stage);
-            upgrade=new Deployment(sandbox);
-            Require(upgrade.Home==target && upgrade.Exchange()==defaultExchange && File.ReadAllText(art)=="original","move and keep artwork");
-            Require(!File.Exists(Path.Combine(original,"PS Bridge.exe")) && File.ReadAllText(unrelated)=="ok","remove only previous payload");
+            File.WriteAllText(Path.Combine(target,"PS Bridge.exe"),"old-unlisted-binary");
+
+            var sum2=upgrade.Install(stage,target);
+            Require(sum2.OverwroteExisting,"should report overwrite");
+            Require(sum2.MergedMediaCount>=3,"should merge results, task dir and legacy Exchange media: "+sum2.MergedMediaCount);
+            Require(sum2.MergedConfigCount>=4,"should merge api, panel-settings, home and desktop-design: "+sum2.MergedConfigCount);
+            Require(File.ReadAllText(Path.Combine(target,"results","PSB-1735000000001-a1b2c3.png"))=="original-image","merged image 1");
+            Require(File.ReadAllText(Path.Combine(target,"results","PSB-1735000000002-d4e5f6.png"))=="legacy-image","merged image 2");
+            Require(File.ReadAllText(Path.Combine(target,"PSB-1735000000001-a1b2c3","task.json")).Contains("PSB-1735000000001-a1b2c3"),"merged task dir");
+            Require(File.ReadAllText(Path.Combine(target,"art.psd"))=="psd-data","merged psd");
+            Require(!File.Exists(Path.Combine(original,"PS Bridge.exe")) && File.ReadAllText(unrelated)=="ok","retire only old payload");
+
+            // Verify merged configs & DPAPI seal
+            var mergedApi=UnsealApi(Path.Combine(d.Local,"api.json"));
+            Require(((Dictionary<string,object>)mergedApi["gemini"])["apiKey"].ToString()=="existing-active","active api preserved");
+            Require(((Dictionary<string,object>)mergedApi["openai"])["apiKey"].ToString()=="sk-local-only","local api merged in");
+            var mergedPanel=Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(Path.Combine(d.Profile,"panel-settings.json"),Encoding.UTF8));
+            Require(mergedPanel["ps-gpt-folder-v1"].ToString()==target,"panel folder synced to new root");
+            Require(mergedPanel["ps-gpt-tab"].ToString()=="connection" && mergedPanel["ps-gpt-theme-v1"].ToString()=="mac-dark","panel keys merged");
+            var mergedPresets=Json.Deserialize<ArrayList>(mergedPanel["ps-gpt-presets-v1"].ToString());
+            Require(mergedPresets.Count==2,"custom presets from both active and local merged: "+mergedPresets.Count);
+            Require(!File.Exists(Path.Combine(d.Profile,"reset-panel-once")),"reset-panel-once cleared after config merge");
+            Require(File.ReadAllText(Path.Combine(d.Local,"desktop-design.txt")).StartsWith("mac-dark"),"desktop-design merged");
+            Require(File.ReadAllText(Path.Combine(d.Local,"home.json")).Contains("localOnly"),"home.json merged");
+            Console.WriteLine("PASS direct overwrite, media merge, config/preset merge & DPAPI protection");
+
+            // Verify shortcuts & registry
             dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
             foreach(string dir in new[]{"desktop","start"}){
                 dynamic link=shell.CreateShortcut(Path.Combine(sandbox,dir,"PS Bridge.lnk"));
@@ -73,63 +133,48 @@ class DeploymentChecks {
             }
             using(var reg=Registry.CurrentUser.OpenSubKey(upgrade.Entry))
                 Require((string)reg.GetValue("UninstallString")=="\""+Path.Combine(target,"Uninstall.exe")+"\"","moved uninstall path");
-            File.Delete(unrelated);
-            Console.WriteLine("PASS relocation, conflict protection, original Exchange, shortcut and uninstall targets");
-            upgrade.Uninstall(true);
-            Require(File.ReadAllText(art)=="original","keep exchange inside app");
-            d=new Deployment(sandbox);
-            d.Install(stage);
-            Require(File.ReadAllText(art)=="original","reinstall alongside retained work");
-            d.Uninstall(false);
-            File.Delete(art);Directory.Delete(defaultExchange);Directory.Delete(d.Home);
-            Console.WriteLine("PASS default installation, uninstall and reinstall with artwork under Exchange");
-            Directory.CreateDirectory(d.Local);Directory.CreateDirectory(d.Profile);
-            string api=Path.Combine(d.Local,"api.json"),settings=Path.Combine(d.Profile,"panel-settings.json");
-            string foreign=Path.Combine(d.Profile,"foreign.txt"),image=Path.Combine(sandbox,"art","sample.psd");
-            Directory.CreateDirectory(Path.GetDirectoryName(image));
-            File.WriteAllText(image,"test");
-            const string sample="{\"ps-gpt-panel-draft-v2\":\"{\\\"prompt\\\":\\\"保留中文\\\"}\",\"ps-gpt-tab\":\"connection\",\"ps-gpt-folder-v1\":\"D:/stale\"}";
-            string backup=Path.Combine(d.Profile,"panel-settings.backup.json");
-            File.WriteAllText(api,"test");File.WriteAllText(settings,sample);File.WriteAllText(backup,sample);
-            File.WriteAllText(foreign,"unrelated");
-            File.WriteAllText(Path.Combine(d.Profile,"exchange.txt"),Path.GetDirectoryName(image));
-            using(var k=Registry.CurrentUser.CreateSubKey(d.Adobe+11))k.SetValue("PlayerDebugMode",0);
-            Require(d.Exchange()==Path.GetDirectoryName(image),"shared pointer takes priority");
+
+            // 4. Uninstall with default (keepConfig=true, keepMedia=true) -> keeps both media & configs
+            upgrade.Uninstall(true,true);
+            Require(!File.Exists(Path.Combine(target,"PS Bridge.exe")),"program removed");
+            Require(File.ReadAllText(Path.Combine(target,"results","PSB-1735000000001-a1b2c3.png"))=="original-image","media retained on default uninstall");
+            Require(File.Exists(Path.Combine(d.Local,"api.json")) && File.Exists(Path.Combine(d.Profile,"panel-settings.json")),"config retained on default uninstall");
+            Console.WriteLine("PASS default uninstall retains both generated media and configs");
+
+            // 5. Reinstall over retained folder & test uninstall with keepConfig=true, keepMedia=false
+            var reinstall=new Deployment(sandbox);
+            reinstall.Home=target;
+            File.WriteAllText(Path.Combine(target,"personal-note.txt"),"keep-me");
+            reinstall.Install(stage,target);
+            Require(File.ReadAllText(Path.Combine(target,"results","PSB-1735000000001-a1b2c3.png"))=="original-image","reinstall keeps retained media");
+            reinstall.Uninstall(true,false);
+            Require(!Directory.Exists(Path.Combine(target,"results")) && !Directory.Exists(Path.Combine(target,"PSB-1735000000001-a1b2c3")),"generated media removed when unchecked");
+            Require(File.ReadAllText(Path.Combine(target,"personal-note.txt"))=="keep-me","unrelated personal file untouched");
+            Require(File.Exists(Path.Combine(d.Local,"api.json")) && File.Exists(Path.Combine(d.Profile,"panel-settings.json")),"configs still kept when keepConfig=true");
+            Console.WriteLine("PASS selective uninstall (keepConfig=true, keepMedia=false)");
+
+            // 6. Custom separate exchange dir + self-uninstall clearing both config & media
             string chosen=Path.Combine(sandbox,"工作室 图片");
-            d.Home=Path.Combine(sandbox,@"自定义程序\PS Bridge");
-            d.Install(stage,chosen);
-            var next=new Deployment(sandbox);
-            Require(next.Home==d.Home && next.Exchange()==chosen,"custom directories persisted");
-            bool invalid=false;
-            try{BridgeDirectory.Check(d.Home,d.Home);}catch(IOException){invalid=true;}
-            Require(invalid&&next.Exchange()==chosen,"app directory rejected");
-            using(var k=Registry.CurrentUser.OpenSubKey(d.Entry)){
-                Require((string)k.GetValue("UninstallString")=="\""+Path.Combine(d.Home,"Uninstall.exe")+"\"","uninstall path");
-                Require((string)k.GetValue("DisplayName")=="PS Bridge","branding");
-                Require((string)k.GetValue("DisplayVersion")==Deployment.Version,"version");
-            }
-            Require(File.Exists(Path.Combine(d.Panel,"main.js")),"panel");
-            Require(File.Exists(Path.Combine(sandbox,@"desktop\PS Bridge.lnk")),"shortcut");
-            Console.WriteLine("PASS install, registration, shortcuts, CEP");
-            d.Install(stage);
-            Require(d.Exchange()==chosen&&File.Exists(Path.Combine(d.Home,"PS Bridge.exe")),"unchanged after upgrade");
-            d.Uninstall(true);
-            Require(File.ReadAllText(api)=="test" && File.ReadAllText(settings)==sample && File.ReadAllText(backup)==sample && d.Exchange()==chosen,"retention");
-            Require(!Directory.Exists(d.Panel) && !Directory.Exists(d.Home) && Registry.CurrentUser.OpenSubKey(d.Entry)==null,"removal");
-            Require(!File.Exists(Path.Combine(sandbox,@"desktop\PS Bridge.lnk")),"remove shortcut");
-            using(var k=Registry.CurrentUser.OpenSubKey(d.Adobe+11))Require((int)k.GetValue("PlayerDebugMode")==0,"restore CEP");
-            Console.WriteLine("PASS upgrade, uninstall with preferences, restore CEP");
-            d.Install(stage);
-            Require(File.ReadAllText(api)=="test","reinstall");
-            string exe=Path.Combine(d.Home,"Uninstall.exe");
+            Directory.CreateDirectory(Path.Combine(chosen,"results"));
+            File.WriteAllText(Path.Combine(chosen,"results","PSB-1735000000003-abcdef.png"),"gen3");
+            File.WriteAllText(Path.Combine(chosen,"foreign.txt"),"unrelated");
+            var sep=new Deployment(sandbox);
+            sep.Home=Path.Combine(sandbox,@"自定义程序\PS Bridge");
+            using(var k=Registry.CurrentUser.CreateSubKey(sep.Adobe+11))k.SetValue("PlayerDebugMode",0);
+            sep.Install(stage,chosen);
+            var verifySep=new Deployment(sandbox);
+            Require(verifySep.Home==sep.Home && verifySep.Exchange()==chosen,"custom separate exchange persisted");
+            string exe=Path.Combine(sep.Home,"Uninstall.exe");
             File.Copy(System.Windows.Forms.Application.ExecutablePath,exe,true);
             using(var proc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe,"--child \""+sandbox+"\""){WorkingDirectory=sandbox,UseShellExecute=false,CreateNoWindow=true})){
                 Require(proc.WaitForExit(20000)&&proc.ExitCode==0,"self-uninstall");
             }
-            Require(!Directory.Exists(d.Home),"remove running uninstaller");
-            Require(!File.Exists(api)&&!File.Exists(settings)&&!File.Exists(backup)&&File.Exists(Path.Combine(d.Profile,"reset-panel-once")),"reset");
-            Require(File.ReadAllText(image)=="test" && File.ReadAllText(foreign)=="unrelated","preserve documents");
-            Console.WriteLine("PASS reinstall, clear preferences, retain artwork and unrelated files");
+            Require(!Directory.Exists(sep.Home),"remove running uninstaller");
+            Require(!File.Exists(Path.Combine(sep.Local,"api.json")) && !File.Exists(Path.Combine(sep.Profile,"panel-settings.json")) && File.Exists(Path.Combine(sep.Profile,"reset-panel-once")),"config cleared");
+            Require(!Directory.Exists(Path.Combine(chosen,"results")),"generated results cleared when keepMedia=false");
+            Require(File.ReadAllText(Path.Combine(chosen,"foreign.txt"))=="unrelated","preserve unrelated user files");
+            using(var k=Registry.CurrentUser.OpenSubKey(sep.Adobe+11))Require((int)k.GetValue("PlayerDebugMode")==0,"restore CEP");
+            Console.WriteLine("PASS separate exchange, self-uninstall clearing config+media, CEP restored, personal files safe");
             return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{Registry.CurrentUser.DeleteSubKeyTree(key,false);Deployment.ClearStage(sandbox);}

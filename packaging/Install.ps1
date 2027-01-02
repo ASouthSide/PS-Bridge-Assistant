@@ -4,7 +4,7 @@ if($TestOnly){throw 'Use Setup.exe --verify for package validation.'}
 $profileDir=Join-Path $env:APPDATA 'PS-GPT-Bridge'
 $settings=Join-Path $profileDir 'panel-settings.json'
 $shared=Join-Path $profileDir 'exchange.txt'
-$root=Join-Path $PSScriptRoot 'Exchange'
+$root=$PSScriptRoot
 if(Test-Path -LiteralPath $shared){$root=[IO.File]::ReadAllText($shared).Trim()}
 elseif(Test-Path -LiteralPath $settings){
     $old=([IO.File]::ReadAllText($settings)|ConvertFrom-Json).'ps-gpt-folder-v1'

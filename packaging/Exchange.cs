@@ -26,11 +26,12 @@ public static class BridgeDirectory {
     public static void Check(string path,string home) {
         path=Normalize(path);
         home=Normalize(home);
-        if(Same(path,home) || home.StartsWith(path+"\\",StringComparison.OrdinalIgnoreCase)
-            || (path.StartsWith(home+"\\",StringComparison.OrdinalIgnoreCase)
-                && !path.StartsWith(home+@"\Exchange\",StringComparison.OrdinalIgnoreCase)
-                && !Same(path,Path.Combine(home,"Exchange"))))
-            throw new IOException("请选择单独的交接目录。程序目录内请使用 Exchange 文件夹。");
+        bool insideHome=path.StartsWith(home+"\\",StringComparison.OrdinalIgnoreCase);
+        bool underExchange=Same(path,Path.Combine(home,"Exchange"))
+            || path.StartsWith(home+@"\Exchange\",StringComparison.OrdinalIgnoreCase);
+        if(home.StartsWith(path+"\\",StringComparison.OrdinalIgnoreCase)
+            || (insideHome && !underExchange))
+            throw new IOException("交接目录不能位于程序上级目录或程序内部子目录中，可与安装目录一致、使用 Exchange 文件夹或选择其他单独目录。");
         if(!Directory.Exists(path))throw new DirectoryNotFoundException("交接目录暂不可用，请检查磁盘。");
         var probe=Path.Combine(path,".ps-bridge-"+Guid.NewGuid().ToString("N"));
         using(var stream=new FileStream(probe,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose))

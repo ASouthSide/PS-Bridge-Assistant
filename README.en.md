@@ -1,10 +1,10 @@
 # PS Bridge
 
-[简体中文](README.md)　·　**English**　｜　Windows x64　·　Photoshop CEP　·　**1.0.0.7 Stable**
+[简体中文](README.md)　·　**English**　｜　Windows x64　·　Photoshop CEP　·　**1.0.0.8 Stable**
 
 Light a portrait in Photoshop, add a rim glow on a separate Screen layer, or turn objects in a finished image into layers you can move. The Photoshop panel handles the edits. The companion Windows app tracks the connection, tasks and finished images.
 
-**[Download for Windows](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe)**　·　[SHA-256](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.7/PS-Bridge-1.0.0.7-win-x64.exe.sha256)　·　[Release notes](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.7)　·　[Full guide in Chinese](操作指南.md)
+**[Download for Windows](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.8/PS-Bridge-1.0.0.8-win-x64.exe)**　·　[SHA-256](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/download/v1.0.0.8/PS-Bridge-1.0.0.8-win-x64.exe.sha256)　·　[Release notes](https://github.com/ASouthSide/PS-Bridge-Assistant/releases/tag/v1.0.0.8)　·　[Full guide in Chinese](操作指南.md)
 
 ## Product film · 83 seconds
 
@@ -66,7 +66,7 @@ For the rim glow, choose wide diffusion, intensity 80, radius 67 and direction 3
 
 The interface uses Chinese. The labels below match what you will see in the panel.
 
-1. **Install the app and panel.** Save your work and close Photoshop. When upgrading, quit the assistant from the system tray and keep your existing installation and exchange folders. A new installation defaults to `D:\Program Files\PS Bridge` and its `Exchange` subfolder. Both paths are configurable.
+1. **Install the app and panel.** Save your work and close Photoshop. When upgrading, quit the assistant from the system tray and run the installer to overwrite in place while automatically merging local settings and generated images. A new installation defaults to using the same folder (`D:\Program Files\PS Bridge`) for both the app and exchange directory, and you can uncheck that option to pick a separate folder.
 2. **Check the connection.** Start the assistant and Photoshop. Open **Window → Extensions (Legacy) → PS Bridge**. In **连接** (Connection), click **检测连接** (Check connection). If the panel is waiting, check that both apps point to the same exchange folder.
 3. **Place a light.** Select an RGB photo layer. Open **生成 → 图层调整 → 3D 自主打光** (Generate → Layer adjustments → 3D lighting). Drag a light, switch between **原图** (Original) and **效果** (Preview), then click **应用打光** (Apply lighting). Toggle the new layer in Photoshop to compare.
 4. **Add rim light.** Select your subject or use a layer with transparency. Open **人物辉光** (Subject glow). Set the color, radius and direction. Brush light in or out, then click **确认生成辉光图层** (Create glow layer). Adjust the separate Screen layer's opacity in Photoshop.
@@ -83,6 +83,12 @@ Both lighting tools run locally. Lighting estimates surface relief from image br
 | Edit the result | Choose a pixel layer or a Smart Object, with optional masks and clipped color correction. Revisit results in **待置入** (Pending placement). |
 | Separate objects | Refine candidate masks with the brush, erase, merge or rename objects, then place them as movable layers. Complex backgrounds may need manual cleanup. Hidden pixels cannot be recovered from the flattened image alone. |
 
+## What's new in 1.0.0.8
+
+- **Refreshed Apple macOS UI & 4 skins** across the desktop assistant and Photoshop CEP panel, adding 25+ vector icons, a gallery filmstrip, smooth progress bars, and all existing motion intact with four switchable skins (**Mac Light**, **Mac Dark**, **Atlas**, **Native**).
+- **Commercial installer & uninstaller UI** with a default-checked option to share the install and exchange directory, direct overwrite upgrades, and automatic merging of existing local configs and generated images.
+- **Independent uninstall retention controls** defaulting to keeping both generated artwork/media and configuration files, with safe targeted cleanup when unchecked.
+
 ## What's new in 1.0.0.7
 
 - **Lighting** now interpolates surface data for smoother large-image output. Editing a parameter switches from the original to the preview. Cancel is available during rendering until Photoshop starts placing the layer.
@@ -96,7 +102,7 @@ Both lighting tools run locally. Lighting estimates surface relief from image br
 - The installer has no commercial code signature. It enables `PlayerDebugMode` for CSXS.11 and CSXS.12 for the current user. This allows other unsigned extensions to load in those runtimes. Install extensions only from trusted sources.
 - For online generation, configure a provider in **API 设置** or use a supported client. Check the inputs before sending. Third-party services may charge for use. AI color matching sends two thumbnails only after confirmation. Quit the regular Gemini app from the tray before using background mode. Check the original conversation before retrying a timeout.
 - API settings are protected by Windows DPAPI for the current user. Use encrypted export and import under **主页设置** to migrate them. Usage history, preferences and exchange files stay on your computer. Usage reminders do not prevent requests.
-- To uninstall, quit Photoshop and the assistant, then go to **Windows Settings → Apps → Installed apps**. You can keep local settings. Artwork and job records remain in the exchange folder. Changing that folder does not move old files.
+- To uninstall, quit Photoshop and the assistant, then go to **Windows Settings → Apps → Installed apps**. Both keeping generated media and keeping local configuration files are checked by default and can be toggled independently.
 
 ## Development and feedback
 
